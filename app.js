@@ -1,6 +1,7 @@
 /* Shelf — app shell, Drive, Photos, sharing, uploads and settings.
-   UI only: everything is sample data held in this browser tab (sessionStorage);
-   settings are saved on this device (localStorage). Nothing leaves the device. */
+   Backed by Supabase: Auth (email), Postgres with Row Level Security, and a private Storage bucket.
+   Only the publishable key is in the browser; every read and write is checked by RLS on the server.
+   UI settings (layout, theme, sample Domains and Connections) are saved on this device (localStorage). */
 (() => {
 'use strict';
 
@@ -9,7 +10,6 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const uid = (p = 'u') => p + Math.random().toString(36).slice(2, 9);
-const SESSION = uid('s');
 const KB = 1024, MB = KB * 1024, GB = MB * 1024;
 const QUOTA = 15 * GB;
 
@@ -99,28 +99,34 @@ function dateGroup(t) {
 }
 const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 
+// ---------- Backend (Supabase) ----------
+// The publishable (anon) key is meant for browsers: it can only do what RLS allows a signed-in user.
+const SB_URL = 'https://kludemjewcxntajkyvly.supabase.co';
+const SB_KEY = 'sb_publishable_Xr6py8EZt5wo59sI9K5JAg_yYNEnI_1';
+const BUCKET = 'files';
+const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+const errMsg = (e) => { const m = (e && (e.message || e.error_description || e.error)) || String(e || 'Something went wrong'); return /Failed to fetch|NetworkError|Load failed/i.test(m) ? 'Can’t reach Shelf right now. Check your connection.' : m; };
+const fail = (e, what) => { console.warn(what, e); toast(`${what ? what + ': ' : ''}${errMsg(e)}`); };
+async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
+
 // ---------- State ----------
-const DRIVE_KEY = 'shelf.drive.v2', SET_KEY = 'shelf.settings.v1';
-let S, CFG;
-function loadDrive() {
-  try { const raw = sessionStorage.getItem(DRIVE_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
-  return window.SHELF_SAMPLE();
-}
+const SET_KEY = 'shelf.settings.v1';
+let S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: 15 * GB } }, CFG;
+let ME = null; // auth user
 function loadSettings() {
   const def = window.SHELF_SETTINGS();
   try { const raw = localStorage.getItem(SET_KEY); if (raw) return Object.assign(def, JSON.parse(raw)); } catch (e) {}
   return def;
 }
-let saveT;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { sessionStorage.setItem(DRIVE_KEY, JSON.stringify(S)); } catch (e) {} }, 150); }
+function save() {} // data lives on the server; kept so callers read the same
 function saveCfg() { try { localStorage.setItem(SET_KEY, JSON.stringify(CFG)); } catch (e) {} }
-S = loadDrive(); CFG = loadSettings();
+CFG = loadSettings();
 
 const UI = {
   route: { view: 'drive', id: 'root' }, q: '', layout: CFG.defaultLayout || 'grid',
   sorts: { drive: { key: 'name', dir: 1 }, shared: { key: 'date', dir: -1 }, starred: { key: 'name', dir: 1 }, recent: { key: 'date', dir: -1 }, trash: { key: 'date', dir: -1 }, search: { key: 'name', dir: 1 } },
-  expanded: new Set(['root', 'f-school']), sel: new Set(),
-  uploads: [], upMin: false, dragId: null,
+  expanded: new Set(['root']), sel: new Set(),
+  uploads: [], upMin: false, dragId: null, loaded: false,
 };
 
 // One sort control per section; the Sort button and list headers share it
@@ -130,30 +136,120 @@ Object.defineProperty(UI, 'sort', { get() { const k = UI.q ? 'search' : UI.route
 const it = (id) => S.items[id];
 const all = () => Object.values(S.items);
 const kids = (id) => all().filter((x) => x.parent === id);
-const mine = (x) => x.owner === 'me';
+const mine = (x) => !!x && x.owner === S.me.id;
 function isGone(x) { let c = x; let guard = 0; while (c && guard++ < 64) { if (c.trashed) return true; c = S.items[c.parent]; } return false; }
 const live = (x) => x && !isGone(x) && !x.removed;
 function chain(id) { const out = []; let c = it(id); let g = 0; while (c && g++ < 64) { out.unshift(c); c = it(c.parent); } return out; }
 function isInside(id, ancestorId) { let c = it(id); let g = 0; while (c && g++ < 64) { if (c.id === ancestorId) return true; c = it(c.parent); } return false; }
-const personName = (email) => (S.people.find((p) => p.email === email) || {}).name || email;
+const person = (id) => S.people[id] || { name: '', email: '' };
+const personName = (id) => person(id).name || person(id).email || 'Someone';
 const ownerLabel = (x) => mine(x) ? 'me' : personName(x.owner);
-const photoSrc = (x, w, h) => x.src || (x.seed ? `https://picsum.photos/seed/${x.seed}/${w}/${h}` : '');
-const isLostUpload = (x) => x.uploaded && x.session !== SESSION;
 function displayName(x) {
   if (x.type === 'folder' || CFG.showExtensions) return x.name;
   const i = x.name.lastIndexOf('.'); return i > 0 ? x.name.slice(0, i) : x.name;
 }
 function folderSize(id) { return kids(id).filter((x) => !x.trashed).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0); }
-const photos = () => all().filter((x) => x.type === 'file' && x.kind === 'image' && x.inPhotos !== false && mine(x) && live(x)).sort((a, b) => b.modified - a.modified);
-const used = () => all().filter((x) => mine(x) && x.type === 'file').reduce((a, x) => a + (x.size || 0), 0);
+const photos = () => all().filter((x) => x.type === 'file' && x.kind === 'image' && mine(x) && live(x)).sort((a, b) => b.modified - a.modified);
+const used = () => S.usage.bytes || 0;
 function canEdit(x) { if (mine(x)) return true; let c = x, g = 0; while (c && g++ < 64) { if (c.myPerm) return c.myPerm === 'edit'; c = it(c.parent); } return false; }
+const dbParent = (p) => (p === 'root' || !p ? null : p);
 
-function touch(x) { x.modified = Date.now(); }
-function newItem(o) {
-  const id = uid('i');
-  S.items[id] = Object.assign({ id, owner: 'me', starred: false, trashed: false, shares: [], link: CFG.defaultLink, linkPerm: CFG.defaultPerm, color: null, modified: Date.now() }, o, { id });
-  return S.items[id];
+// ---------- Load from the server ----------
+const ms = (t) => (t ? new Date(t).getTime() : 0);
+function fromFolder(r) {
+  return { id: r.id, type: 'folder', name: r.name, owner: r.owner, parentDb: r.parent_id, color: r.color, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
 }
+function fromFile(r) {
+  return { id: r.id, type: 'file', name: r.name, owner: r.owner, parentDb: r.folder_id, size: Number(r.size) || 0, mime: r.mime, kind: kindOf(r.name, r.mime), path: r.storage_path, w: r.width, h: r.height, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
+}
+let loadSeq = 0;
+async function loadAll() {
+  const seq = ++loadSeq;
+  const [folders, files, shares, swm, profiles, usage, albums, aphotos] = await Promise.all([
+    q(sb.from('folders').select('*')),
+    q(sb.from('files').select('*').eq('ready', true)),
+    q(sb.from('shares').select('id,file_id,folder_id,kind,grantee_email,grantee_id,permission,token,created_at').eq('owner', S.me.id)),
+    q(sb.rpc('shared_with_me')),
+    q(sb.from('profiles').select('id,email,display_name')),
+    q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()),
+    q(sb.from('albums').select('id,name,created_at').order('created_at', { ascending: false })),
+    q(sb.from('album_photos').select('album_id,file_id,added_at').order('added_at')),
+  ]);
+  if (seq !== loadSeq) return false;
+  const items = {};
+  folders.forEach((r) => { items[r.id] = fromFolder(r); });
+  files.forEach((r) => { items[r.id] = fromFile(r); });
+  const people = {};
+  profiles.forEach((p) => { people[p.id] = { name: p.display_name || '', email: p.email }; });
+  swm.forEach((s) => { if (!people[s.owner_id]) people[s.owner_id] = { name: s.owner_name || '', email: s.owner_email || '' }; });
+  // Where each item sits: owned top-level items are in My Drive; shared items whose folder you can't see are in Shared with me
+  Object.values(items).forEach((x) => { x.parent = x.parentDb ? (items[x.parentDb] ? x.parentDb : null) : (x.owner === S.me.id ? 'root' : null); x.sharedWithMe = x.owner !== S.me.id && !x.parent; });
+  const rank = { view: 1, edit: 2 };
+  swm.forEach((s) => {
+    const x = items[s.item_id]; if (!x) return;
+    if (!x.myPerm || rank[s.permission] > rank[x.myPerm]) x.myPerm = s.permission;
+    x.sharedAt = Math.max(x.sharedAt || 0, ms(s.shared_at));
+    (x.via || (x.via = [])).push({ id: s.share_id, kind: s.kind });
+  });
+  shares.forEach((s) => {
+    const x = items[s.file_id || s.folder_id]; if (!x) return;
+    if (s.kind === 'link') { x.link = 'anyone'; x.linkPerm = s.permission; x.linkShare = s; }
+    else x.shares.push({ id: s.id, email: s.grantee_email, uid: s.grantee_id, perm: s.permission, name: (people[s.grantee_id] || {}).name || '' });
+  });
+  S.items = items; S.people = people;
+  if (usage) S.usage = { bytes: Number(usage.bytes) || 0, quota: Number(usage.quota) || 15 * GB };
+  S.albums = albums.map((a) => ({ id: a.id, name: a.name, created: ms(a.created_at), photos: aphotos.filter((p) => p.album_id === a.id).map((p) => p.file_id) }));
+  const me = people[S.me.id]; if (me) S.me.name = me.name || S.me.email.split('@')[0];
+  UI.loaded = true;
+  return true;
+}
+async function refreshUsage() { try { const u = await q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
+// Pick up changes made by other people (shares, revokes, edits) without a reload
+let syncing = false;
+async function sync() {
+  if (!S.me.id || syncing || document.hidden || UI.uploads.some((u) => u.state === 'up')) return;
+  syncing = true;
+  try { if (await loadAll()) { pruneSel(); if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (V && !V.ids.every((id) => it(id) && live(it(id)))) refreshViewer(); } } catch (e) { console.warn('sync', e); }
+  finally { syncing = false; }
+}
+function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(id); }); }
+setInterval(sync, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+
+// ---------- File contents (private bucket) ----------
+// Images are fetched with your session, so access is checked on every request and a revoked share stops working at once.
+const BLOBS = new Map(); // file id -> object URL
+const pending = new Map();
+let active = 0; const waitQ = [];
+async function authHeaders() { const { data } = await sb.auth.getSession(); const t = data.session && data.session.access_token; return { Authorization: `Bearer ${t}`, apikey: SB_KEY }; }
+function slot() { return new Promise((res) => { if (active < 6) { active++; res(); } else waitQ.push(res); }); }
+function release() { const n = waitQ.shift(); if (n) n(); else active--; }
+async function fetchObject(x) {
+  await slot();
+  try {
+    const r = await fetch(`${SB_URL}/storage/v1/object/authenticated/${BUCKET}/${x.path.split('/').map(encodeURIComponent).join('/')}`, { headers: await authHeaders() });
+    if (!r.ok) throw new Error(r.status === 400 || r.status === 404 || r.status === 403 ? 'You don’t have access to this file anymore' : `Couldn’t load the file (${r.status})`);
+    return await r.blob();
+  } finally { release(); }
+}
+function blobUrl(x) {
+  if (BLOBS.has(x.id)) return Promise.resolve(BLOBS.get(x.id));
+  if (pending.has(x.id)) return pending.get(x.id);
+  const p = fetchObject(x).then((b) => { const u = URL.createObjectURL(b); BLOBS.set(x.id, u); pending.delete(x.id); return u; }, (e) => { pending.delete(x.id); throw e; });
+  pending.set(x.id, p); return p;
+}
+// Short-lived signed link for streaming (video, audio, PDF) and for downloads
+async function signedUrl(x, opts) { const d = await q(sb.storage.from(BUCKET).createSignedUrl(x.path, 600, opts)); return d.signedUrl; }
+const isrc = (x) => `data-fid="${x.id}"${BLOBS.has(x.id) ? ` src="${BLOBS.get(x.id)}"` : ''}`;
+function hydrate(root = document) {
+  $$('img[data-fid]:not([src])', root).forEach((img) => {
+    if (img._h) return; img._h = 1;
+    if (BLOBS.has(img.dataset.fid) || !io || img.closest('.viewer')) loadImg(img); else io.observe(img);
+  });
+}
+new MutationObserver((ms) => { if (ms.some((m) => m.addedNodes.length)) hydrate(); }).observe(document.body, { childList: true, subtree: true });
+const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); loadImg(e.target); } }), { rootMargin: '600px' }) : null;
+function loadImg(img) { const x = it(img.dataset.fid); if (!x) return; blobUrl(x).then((u) => { img.src = u; }, () => { img.classList.add('broken', 'loaded'); }); }
 
 // ---------- Routing ----------
 function parseHash() {
@@ -165,22 +261,38 @@ function parseHash() {
     if (b === 'album' && S.albums.some((x) => x.id === c)) return { view: 'photos', tab: 'album', album: c };
     return { view: 'photos', tab: ['favorites', 'albums'].includes(b) ? b : 'library' };
   }
-  if (a === 's' && b) return { view: 'link', id: b };
+  if (a === 's' && b) return { view: 'link', token: b };
+  if (a === 'i' && b) return { view: 'item', id: b };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
   return { view: 'drive', id: 'root' };
 }
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+function openFound(x) {
+  if (x.type === 'folder') { history.replaceState(null, '', '#/drive/' + x.id); return { view: 'drive', id: x.id }; }
+  history.replaceState(null, '', x.parent ? '#/drive/' + x.parent : '#/shared'); const r = parseHash(); setTimeout(() => openViewer([x.id], 0), 60); return r;
+}
+async function redeem(token) {
+  try {
+    const rows = await q(sb.rpc('redeem_share_link', { p_token: token }));
+    const row = rows && rows[0]; if (!row) throw new Error('This link was turned off or doesn’t exist');
+    await loadAll();
+    const x = it(row.item_id);
+    if (!x || !live(x)) throw new Error('This item is no longer available');
+    if (!mine(x)) toast(`Opened “${x.name}” · you can ${row.permission === 'edit' ? 'edit' : 'view'}`);
+    UI.route = openFound(x);
+  } catch (e) { history.replaceState(null, '', '#/drive'); UI.route = { view: 'drive', id: 'root' }; toast(errMsg(e)); }
+  render();
+}
 function route() {
+  if (!S.me.id) return; // signed out: the sign-in screen is showing
   let r = parseHash();
-  if (r.view === 'link') {
+  if (r.view === 'link') { $('#content').innerHTML = `<div class="empty"><b>Opening shared link…</b></div>`; return redeem(r.token); }
+  if (r.view === 'item') {
     const x = it(r.id);
-    if (x && live(x)) {
-      if (x.type === 'folder') { history.replaceState(null, '', '#/drive/' + x.id); r = { view: 'drive', id: x.id }; }
-      else { const p = x.parent || 'root'; history.replaceState(null, '', x.sharedWithMe && !x.parent ? '#/shared' : '#/drive/' + p); r = parseHash(); setTimeout(() => openViewer([x.id], 0), 60); }
-    } else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('That shared link points to an item that is not in this preview'), 60); }
+    if (x && live(x)) r = openFound(x);
+    else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('You don’t have access to that item, or it was deleted'), 60); }
   }
   if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
-  if (r.view === 'drive' && r.id !== 'root') chain(r.id).forEach((x) => UI.expanded.add(x.parent || 'root'));
   UI.route = r; UI.sel.clear();
   if (UI.q) { UI.q = ''; const s = $('#q'); if (s) s.value = ''; }
   document.body.classList.remove('side-open');
@@ -189,7 +301,6 @@ function route() {
 function uploadTarget() {
   const r = UI.route;
   if (r.view === 'drive' && !UI.q) { const f = it(r.id); if (r.id === 'root' || (f && canEdit(f))) return r.id; }
-  if (r.view === 'photos' && it('f-photos') && live(it('f-photos'))) return 'f-photos';
   return 'root';
 }
 const folderLabel = (id) => id === 'root' ? 'My Drive' : (it(id) ? it(id).name : 'My Drive');
@@ -215,13 +326,13 @@ function renderSide() {
     <div class="storage">
       <button class="storage-main" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used">
         <div class="row1">${ic('disk', 'sm')}<span>Storage</span></div>
-        <div class="meter"><i style="width:${Math.max(1.5, u / QUOTA * 100).toFixed(1)}%"></i></div>
-        <small>${fmtSize(u)} of 15 GB used</small>
+        <div class="meter"><i style="width:${Math.min(100, Math.max(1.5, u / QUOTA * 100)).toFixed(1)}%"></i></div>
+        <small>${UI.loaded ? `${fmtSize(u)} of 15 GB used` : 'Loading…'}</small>
       </button>
       <button class="more-storage" data-act="more-storage">Get more storage</button>
     </div>
     <div class="me">
-      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(CFG.name)}"><span class="av s32">${esc((CFG.name.trim()[0] || '?').toUpperCase())}</span><span class="who"><b>${esc(CFG.name)}</b><span>${esc(S.me.email)}</span></span></button>
+      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}"><span class="av s32">${esc((S.me.name.trim()[0] || '?').toUpperCase())}</span><span class="who"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></button>
       <button class="icon-btn sm tip" data-act="settings" data-sec="general" aria-label="Settings" title="Settings" data-tip="Settings">${ic('gear')}</button>
     </div>`;
 }
@@ -281,7 +392,7 @@ const sortLabel = () => ({ name: 'Name', date: dateWord(), size: 'Size' }[UI.sor
 const sortBtn = () => `<button class="btn sm ghost" data-act="sort-menu">${sortLabel()} ${ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs')}</button>`;
 
 function thumbHtml(x) {
-  if (x.kind === 'image' && !isLostUpload(x)) return `<img src="${esc(photoSrc(x, 320, 240))}" alt="" loading="${imgN++ < 12 ? 'eager' : 'lazy'}" decoding="async" draggable="false">`;
+  if (x.kind === 'image') return `<img ${isrc(x)} alt="" loading="${imgN++ < 12 ? 'eager' : 'lazy'}" decoding="async" draggable="false">`;
   return docPreview(x);
 }
 let imgN = 0;
@@ -318,7 +429,7 @@ function fileCard(x, sub) {
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div></div>`;
 }
 function listRow(x, opts = {}) {
-  const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' && !isLostUpload(x) ? `<img class="mini-img" src="${esc(photoSrc(x, 80, 80))}" alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
+  const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' ? `<img class="mini-img" ${isrc(x)} alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
   const n = x.type === 'folder' ? kids(x.id).filter(live).length : 0;
   const size = x.type === 'folder' ? (n === 1 ? '1 item' : `${n} items`) : fmtSize(x.size);
   const where = opts.where ? ` · ${esc(whereLabel(x))}` : '';
@@ -405,7 +516,7 @@ function photoList(r) {
 }
 function photoTile(x, i = 99) {
   return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" data-ctx="${x.id}" tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
-    <img src="${esc(photoSrc(x, 300, 300))}" alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">
+    <img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">
     <button class="pick" data-act="pick" data-id="${x.id}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>
     ${x.starred ? ic('heart', 'fav filled') : ''}</div>`;
 }
@@ -422,7 +533,7 @@ function photosView(r) {
     return head + `<div class="agrid">
       <div class="album new" data-act="new-album" role="button" tabindex="0"><div class="cover">${ic('plus', 'lg')}</div><b>New album</b><span>Group photos together</span></div>
       ${S.albums.map((a) => { const ps = a.photos.map(it).filter((x) => x && live(x)); const cover = ps[0];
-        return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0"><div class="cover">${cover ? `<img src="${esc(photoSrc(cover, 300, 300))}" alt="" loading="lazy" decoding="async">` : ic('album', 'lg')}</div><b class="ell">${esc(a.name)}</b><span>${ps.length} ${ps.length === 1 ? 'photo' : 'photos'}</span></div>`; }).join('')}
+        return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0"><div class="cover">${cover ? `<img ${isrc(cover)} alt="" loading="lazy" decoding="async">` : ic('album', 'lg')}</div><b class="ell">${esc(a.name)}</b><span>${ps.length} ${ps.length === 1 ? 'photo' : 'photos'}</span></div>`; }).join('')}
     </div>`;
   }
   const list = photoList(r);
@@ -527,15 +638,15 @@ function itemMenu(id, at) {
   if (x.trashed) return openMenu(at, [{ label: 'Restore', icon: 'restore', run: () => restore(id) }, { label: 'Delete forever', icon: 'trash', danger: true, run: () => forever(id) }]);
   openMenu(at, [
     folder ? { label: 'Open', icon: 'drive', run: () => go('#/drive/' + id) } : { label: 'Preview', icon: 'eye', run: () => openFile(id) },
-    !folder && { label: 'Download', icon: 'download', run: () => download(id) },
+    { label: folder ? 'Download as zip' : 'Download', icon: 'download', run: () => download(id) },
     { sep: true },
     { label: 'Rename', icon: 'pencil', disabled: !canEdit(x), run: () => rename(id) },
     own && { label: 'Move to…', icon: 'move', run: () => moveDialog(id) },
     { label: 'Share', icon: 'share', run: () => shareDialog(id) },
-    { label: x.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => star(id) },
-    folder && own && { head: 'Folder color' }, folder && own && { swatches: true, value: x.color, pick: (c, i) => { x.color = c; save(); render(); toast(c ? `${x.name} is now ${COLOR_NAMES[i].toLowerCase()}` : `Removed color from ${x.name}`); } },
+    own && { label: x.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => star(id) },
+    folder && own && { head: 'Folder color' }, folder && own && { swatches: true, value: x.color, pick: (c, i) => setColor(x, c, i) },
     { sep: true },
-    own ? { label: 'Move to Trash', icon: 'trash', danger: true, run: () => trash(id) } : { label: 'Remove from Shared with me', icon: 'x', danger: true, run: () => unshareMe(id) },
+    own ? { label: 'Move to Trash', icon: 'trash', danger: true, run: () => trash(id) } : x.sharedWithMe ? { label: 'Remove from Shared with me', icon: 'x', danger: true, run: () => unshareMe(id) } : null,
   ]);
 }
 function openItem(id) { const x = it(id); if (!x) return; if (x.type === 'folder') go('#/drive/' + id); else openFile(id); }
@@ -545,51 +656,100 @@ function openFile(id) {
   let ctx;
   if (UI.q) ctx = all().filter((y) => live(y) && y.type === 'file' && y.name.toLowerCase().includes(UI.q.toLowerCase()));
   else if (r.view === 'drive') ctx = sorted(kids(r.id).filter((y) => live(y) && y.type === 'file'));
-  else if (r.view === 'shared') ctx = sorted(all().filter((y) => y.sharedWithMe && !y.parent && live(y) && y.type === 'file'));
-  else if (r.view === 'starred') ctx = sorted(all().filter((y) => y.starred && live(y) && y.type === 'file'));
+  else if (r.view === 'shared') ctx = sorted(all().filter((y) => y.sharedWithMe && live(y) && y.type === 'file'));
+  else if (r.view === 'starred') ctx = sorted(all().filter((y) => y.starred && mine(y) && live(y) && y.type === 'file'));
   else if (r.view === 'recent') ctx = all().filter((y) => y.type === 'file' && live(y)).sort((a, b) => b.modified - a.modified).slice(0, 40);
   else ctx = [x];
   if (!ctx.includes(x)) ctx = [x];
   openViewer(ctx.map((y) => y.id), ctx.indexOf(x));
 }
-function star(id, quiet) { const x = it(id); x.starred = !x.starred; save(); render(); refreshViewer(); if (!quiet) toast(x.starred ? `Added “${x.name}” to Starred` : `Removed “${x.name}” from Starred`); }
+// Writes go to the server first-hand: the screen changes right away and goes back if the server says no.
+const table = (x) => (x.type === 'folder' ? 'folders' : 'files');
+async function patch(x, fields, local, undoLocal) {
+  local(); render(); refreshViewer();
+  try { const rows = await q(sb.from(table(x)).update(fields).eq('id', x.id).select('updated_at')); if (!rows.length) throw new Error('You don’t have permission to change this'); if (fields.starred === undefined || Object.keys(fields).length > 1) x.modified = ms(rows[0].updated_at); return true; }
+  catch (e) { undoLocal(); render(); refreshViewer(); fail(e, 'Couldn’t save'); return false; }
+}
+async function setColor(x, c, i) {
+  const old = x.color;
+  if (await patch(x, { color: c }, () => { x.color = c; }, () => { x.color = old; })) toast(c ? `${x.name} is now ${COLOR_NAMES[i].toLowerCase()}` : `Removed color from ${x.name}`);
+}
+async function star(id, quiet) {
+  const x = it(id); if (!mine(x)) return toast('Only the owner can star this');
+  const v = !x.starred;
+  if (await patch(x, { starred: v }, () => { x.starred = v; }, () => { x.starred = !v; }) && !quiet) toast(v ? `Added “${x.name}” to Starred` : `Removed “${x.name}” from Starred`);
+}
 function rename(id) {
   const x = it(id);
   promptDialog({ title: x.type === 'folder' ? 'Rename folder' : 'Rename file', label: 'Name', value: x.name, ok: 'Rename', selectStem: x.type !== 'folder',
-    run: (v) => { const old = x.name; x.name = v; touch(x); save(); render(); refreshViewer(); toast(`Renamed to “${v}”`, () => { x.name = old; save(); render(); }); } });
+    validate: (v) => (v.length > 255 ? 'Name is too long' : /[\/]/.test(v) ? 'Names can’t contain /' : ''),
+    run: async (v) => {
+      const old = x.name; if (v === old) return;
+      const kind = x.kind;
+      if (await patch(x, { name: v }, () => { x.name = v; if (x.type === 'file') x.kind = kindOf(v, x.mime); }, () => { x.name = old; x.kind = kind; }))
+        toast(`Renamed to “${v}”`, () => patch(x, { name: old }, () => { x.name = old; if (x.type === 'file') x.kind = kindOf(old, x.mime); }, () => { x.name = v; }));
+    } });
 }
-function trash(id, quiet) {
-  const x = it(id); x.trashed = true; x.trashedAt = Date.now(); save();
-  if (UI.route.view === 'drive' && isInside(UI.route.id, id)) go('#/drive/' + (x.parent || 'root')); else render();
-  if (!quiet) toast(`Moved “${x.name}” to Trash`, () => { x.trashed = false; save(); render(); });
+async function trash(id, quiet) {
+  const x = it(id); const at = new Date().toISOString();
+  const leave = UI.route.view === 'drive' && isInside(UI.route.id, id);
+  const ok = await patch(x, { trashed_at: at }, () => { x.trashed = true; x.trashedAt = Date.now(); if (leave) history.replaceState(null, '', '#/drive/' + (x.parent || 'root')), UI.route = parseHash(); }, () => { x.trashed = false; });
+  if (ok && !quiet) toast(`Moved “${x.name}” to Trash`, () => patch(x, { trashed_at: null }, () => { x.trashed = false; }, () => { x.trashed = true; }));
+  return ok;
 }
-function restore(id) {
-  const x = it(id); x.trashed = false;
-  if (x.parent !== 'root' && (!it(x.parent) || isGone(it(x.parent)))) x.parent = 'root';
-  save(); render(); toast(`Restored “${x.name}”`);
+async function restore(id) {
+  const x = it(id); const toRoot = x.parent !== 'root' && (!it(x.parent) || isGone(it(x.parent)));
+  const fields = { trashed_at: null }; if (toRoot) fields[x.type === 'folder' ? 'parent_id' : 'folder_id'] = null;
+  const oldP = x.parent;
+  if (await patch(x, fields, () => { x.trashed = false; if (toRoot) x.parent = 'root'; }, () => { x.trashed = true; x.parent = oldP; })) toast(`Restored “${x.name}”${toRoot ? ' to My Drive' : ''}`);
 }
-function purge(id) {
-  kids(id).forEach((k) => purge(k.id));
-  const x = it(id); if (x && x.src && x.src.startsWith('blob:')) URL.revokeObjectURL(x.src);
-  delete S.items[id];
-  S.albums.forEach((a) => { a.photos = a.photos.filter((p) => p !== id); });
+// Deleting forever removes the stored contents too. Only the owner can do this (RLS).
+function descendants(id) { const out = []; const walk = (pid) => kids(pid).forEach((k) => { out.push(k); if (k.type === 'folder') walk(k.id); }); walk(id); return out; }
+async function purgeMany(list) {
+  const files = [], folders = [];
+  list.forEach((x) => { if (x.type === 'folder') { folders.push(x); descendants(x.id).forEach((d) => (d.type === 'folder' ? folders : files).push(d)); } else files.push(x); });
+  // Files inside the folders that this browser doesn't have loaded (for example not-ready uploads) are found on the server
+  const fids = folders.map((f) => f.id);
+  let extra = [];
+  if (fids.length) extra = await q(sb.from('files').select('id,storage_path').in('folder_id', fids));
+  const paths = [...new Set([...files.map((f) => f.path), ...extra.map((f) => f.storage_path)])].filter(Boolean);
+  for (let i = 0; i < paths.length; i += 100) await q(sb.storage.from(BUCKET).remove(paths.slice(i, i + 100)));
+  const topFolders = list.filter((x) => x.type === 'folder').map((x) => x.id), topFiles = files.map((x) => x.id);
+  for (let i = 0; i < topFiles.length; i += 100) await q(sb.from('files').delete().in('id', topFiles.slice(i, i + 100)));
+  if (topFolders.length) await q(sb.from('folders').delete().in('id', topFolders));
+  [...files, ...folders].forEach((x) => { if (BLOBS.has(x.id)) { URL.revokeObjectURL(BLOBS.get(x.id)); BLOBS.delete(x.id); } delete S.items[x.id]; S.albums.forEach((a) => { a.photos = a.photos.filter((p) => p !== x.id); }); });
 }
 function forever(id) {
   const x = it(id);
-  const doIt = () => { purge(id); save(); render(); toast(`Deleted “${x.name}” forever`); };
+  const doIt = async () => { try { await purgeMany([x]); render(); refreshUsage(); toast(`Deleted “${x.name}” forever`); } catch (e) { fail(e, 'Couldn’t delete'); sync(); } };
   if (CFG.confirmForever) confirmDialog({ title: 'Delete forever?', text: `“${x.name}” will be deleted forever. You can’t undo this.`, ok: 'Delete forever', run: doIt }); else doIt();
 }
+function trashList() { return all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))); }
 function emptyTrash(after) {
-  const list = all().filter((x) => x.trashed && mine(x));
-  const doIt = () => { list.forEach((x) => it(x.id) && purge(x.id)); save(); render(); toast(`Deleted ${list.length} ${list.length === 1 ? 'item' : 'items'} forever`); after && after(); };
+  const list = trashList();
+  const doIt = async () => { try { await purgeMany(list); render(); refreshUsage(); toast(`Deleted ${list.length} ${list.length === 1 ? 'item' : 'items'} forever`); } catch (e) { fail(e, 'Couldn’t empty Trash'); sync(); } after && after(); };
   if (CFG.confirmForever) confirmDialog({ title: 'Empty trash?', text: `All ${list.length} ${list.length === 1 ? 'item' : 'items'} in Trash will be deleted forever. You can’t undo this.`, ok: 'Empty trash', run: doIt }); else doIt();
 }
-function unshareMe(id) { const x = it(id); x.removed = true; save(); render(); toast(`Removed “${x.name}” from Shared with me`, () => { x.removed = false; save(); render(); }); }
+// Leave a share: a share sent to your email is deleted; for a link you opened, you leave the link.
+function unshareMe(id) {
+  const x = it(id);
+  confirmDialog({ title: 'Remove from Shared with me?', text: `You’ll lose access to “${x.name}”. To get it back, the owner has to share it again or send the link again.`, ok: 'Remove', run: async () => {
+    try {
+      for (const v of x.via || []) {
+        if (v.kind === 'person') await q(sb.from('shares').delete().eq('id', v.id));
+        else await q(sb.from('share_link_members').delete().eq('share_id', v.id).eq('user_id', S.me.id));
+      }
+      await loadAll(); render(); closeViewerIfGone(); toast(`Removed “${x.name}” from Shared with me`);
+    } catch (e) { fail(e, 'Couldn’t remove it'); }
+  } });
+}
+function closeViewerIfGone() { refreshViewer(); }
 function canMoveTo(id, target) { const x = it(id); if (!x || !mine(x)) return false; if (target === x.parent) return false; if (target === 'root') return true; const t = it(target); if (!t || t.type !== 'folder' || !mine(t) || !live(t)) return false; return !(x.type === 'folder' && isInside(target, id)); }
-function moveTo(id, target) {
+async function moveTo(id, target) {
   const x = it(id); if (!canMoveTo(id, target)) { if (target === x.parent) toast(`“${x.name}” is already in ${folderLabel(target)}`); else toast('Can’t move a folder into itself'); return; }
-  const from = x.parent; x.parent = target; touch(x); save(); render();
-  toast(`Moved “${x.name}” to ${folderLabel(target)}`, () => { x.parent = from; save(); render(); });
+  const from = x.parent; const col = x.type === 'folder' ? 'parent_id' : 'folder_id';
+  if (await patch(x, { [col]: dbParent(target) }, () => { x.parent = target; }, () => { x.parent = from; }))
+    toast(`Moved “${x.name}” to ${folderLabel(target)}`, () => patch(x, { [col]: dbParent(from) }, () => { x.parent = from; }, () => { x.parent = target; }));
 }
 function moveDialog(id) {
   const x = it(id); let pick = null;
@@ -609,46 +769,84 @@ function newFolder(parent = uploadTarget(), after) {
   let color = null;
   promptDialog({ title: 'New folder', label: `Name · in ${folderLabel(parent)}`, value: 'Untitled folder', ok: 'Create',
     extra: `<label class="field-l">Color</label><div class="swatches" id="nf-sw">${COLORS.map((c, i) => `<button class="sw ${c ? '' : 'none'} ${i === 0 ? 'on' : ''}" style="--c:${c || 'transparent'}" data-c="${c || ''}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"><i></i></button>`).join('')}</div>`,
-    run: (v) => {
-      const f = newItem({ type: 'folder', name: v, parent, color });
-      UI.expanded.add(parent); save();
-      if (after) after(f); else { render(); toast(`Created “${v}” in ${folderLabel(parent)}`); }
-      flash(f.id);
+    validate: (v) => (v.length > 255 ? 'Name is too long' : ''),
+    run: async (v) => {
+      try {
+        const f = await createFolder(v, parent, color);
+        if (after) after(f); else { render(); toast(`Created “${v}” in ${folderLabel(parent)}`); }
+        flash(f.id);
+      } catch (e) { fail(e, 'Couldn’t create the folder'); }
     } });
   const sw = $('#nf-sw'); if (sw) sw.onclick = (e) => { const b = e.target.closest('.sw'); if (!b) return; $$('.sw', sw).forEach((s) => s.classList.remove('on')); b.classList.add('on'); color = b.dataset.c || null; };
+}
+async function createFolder(name, parent, color = null) {
+  const row = await q(sb.from('folders').insert({ name, parent_id: dbParent(parent), color }).select().single());
+  const f = fromFolder(row); f.parent = parent; S.items[f.id] = f;
+  if (parent !== 'root' && !mine(f)) f.sharedWithMe = false;
+  await applyDefaultLink(f);
+  return f;
+}
+// Settings → Sharing → "Link access for new items"
+async function applyDefaultLink(x) {
+  if (CFG.defaultLink !== 'anyone' || !mine(x)) return;
+  try { const s = await q(sb.from('shares').insert({ kind: 'link', [x.type === 'folder' ? 'folder_id' : 'file_id']: x.id, permission: CFG.defaultPerm }).select().single()); x.link = 'anyone'; x.linkPerm = s.permission; x.linkShare = s; } catch (e) { console.warn('default link', e); }
 }
 function flash(id) { requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px #4C8DFF' }, { boxShadow: 'inset 0 0 0 1px rgba(255,255,255,.08)' }], { duration: 1400 }); } }); }
 
 // ---------- Download ----------
-function pdfBlob(title, lines) {
-  const map = { '—': '-', '–': '-', '’': "'", '‘': "'", '“': '"', '”': '"', '²': '^2', '×': 'x', '−': '-', '…': '...' };
-  const clean = (s) => s.replace(/[—–’‘“”²×−…]/g, (c) => map[c]).replace(/[^\x20-\x7e]/g, '?').replace(/[\\()]/g, '\\$&');
-  const wrap = []; lines.forEach((l) => { let s = l; while (s.length > 84) { let i = s.lastIndexOf(' ', 84); if (i < 20) i = 84; wrap.push(s.slice(0, i)); s = s.slice(i + 1); } wrap.push(s, ''); });
-  let y = 740, body = `BT /F1 20 Tf 60 ${y} Td (${clean(title)}) Tj ET\n`; y -= 40;
-  wrap.forEach((l) => { if (y > 60 && l) body += `BT /F1 12 Tf 60 ${y} Td (${clean(l)}) Tj ET\n`; y -= l ? 18 : 8; });
-  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', `<< /Length ${body.length} >>\nstream\n${body}endstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
-  let out = '%PDF-1.4\n'; const offs = [];
-  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
-  const xref = out.length;
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return new Blob([out], { type: 'application/pdf' });
-}
 function saveBlob(blob, name) { const a = document.createElement('a'); const u = URL.createObjectURL(blob); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
 async function download(id) {
-  const x = it(id);
-  if (x.uploaded) {
-    if (isLostUpload(x)) return toast('This upload was held in an earlier session, so its contents are gone');
-    const a = document.createElement('a'); a.href = x.src; a.download = x.name; a.click(); return toast(`Downloading “${x.name}”`);
-  }
-  if (x.kind === 'text') { saveBlob(new Blob([x.text || ''], { type: 'text/plain' }), x.name); return toast(`Downloading “${x.name}”`); }
-  if (x.kind === 'pdf') { saveBlob(pdfBlob(x.docTitle || x.name, x.body || []), x.name); return toast(`Downloading “${x.name}”`); }
-  if (x.kind === 'image') {
+  const x = it(id); if (!x) return;
+  if (x.type === 'folder') return downloadZip(x);
+  try {
+    // A signed link made just now, for this file only; the server checks your access before making it
+    const url = await signedUrl(x, { download: x.name });
+    const a = document.createElement('a'); a.href = url; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
     toast(`Downloading “${x.name}”`);
-    try { const r = await fetch(photoSrc(x, x.w || 1600, x.h || 1067)); if (!r.ok) throw 0; saveBlob(await r.blob(), x.name); }
-    catch (e) { window.open(photoSrc(x, x.w || 1600, x.h || 1067), '_blank', 'noopener'); }
-    return;
-  }
-  toast(`“${x.name}” is a sample with no contents to download yet`);
+  } catch (e) { fail(e, 'Couldn’t download'); }
+}
+// Folder → .zip, built in the browser from the files you can open (stored, not compressed)
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function makeZip(entries) {
+  const enc = new TextEncoder(); const parts = [], central = []; let off = 0;
+  const dt = new Date(); const dosT = (dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1); const dosD = ((dt.getFullYear() - 1980) << 9) | ((dt.getMonth() + 1) << 5) | dt.getDate();
+  entries.forEach(({ name, data }) => {
+    const nm = enc.encode(name); const crc = crc32(data); const dir = name.endsWith('/');
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dosT, true); h.setUint16(12, dosD, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+    parts.push(new Uint8Array(h.buffer), nm, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dosT, true); c.setUint16(14, dosD, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true);
+    c.setUint32(38, dir ? 0x10 : 0, true); c.setUint32(42, off, true);
+    central.push(new Uint8Array(c.buffer), nm);
+    off += 30 + nm.length + data.length;
+  });
+  const csize = central.reduce((a, b) => a + b.length, 0);
+  const e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, entries.length, true); e.setUint16(10, entries.length, true); e.setUint32(12, csize, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: 'application/zip' });
+}
+async function downloadZip(f) {
+  const files = [], dirs = [];
+  const walk = (id, prefix) => kids(id).filter((k) => !k.trashed).sort((a, b) => a.name.localeCompare(b.name)).forEach((k) => { if (k.type === 'folder') { dirs.push(prefix + k.name + '/'); walk(k.id, prefix + k.name + '/'); } else files.push({ x: k, name: prefix + k.name }); });
+  walk(f.id, f.name + '/');
+  const total = files.reduce((a, y) => a + (y.x.size || 0), 0);
+  if (total > 2 * GB) return toast('This folder is over 2 GB. Download its files one by one for now.');
+  toast(`Preparing “${f.name}.zip” · ${files.length} ${files.length === 1 ? 'file' : 'files'}`);
+  try {
+    const entries = [{ name: f.name + '/', data: new Uint8Array(0) }, ...dirs.map((d) => ({ name: d, data: new Uint8Array(0) }))];
+    const seen = new Set(); let skipped = 0;
+    for (const y of files) {
+      let nm = y.name; let n = 1; while (seen.has(nm)) { const i = y.name.lastIndexOf('.'); nm = i > y.name.lastIndexOf('/') ? `${y.name.slice(0, i)} (${n})${y.name.slice(i)}` : `${y.name} (${n})`; n++; }
+      seen.add(nm);
+      try { entries.push({ name: nm, data: new Uint8Array(await (await fetchObject(y.x)).arrayBuffer()) }); } catch (e) { skipped++; }
+    }
+    saveBlob(makeZip(entries), f.name + '.zip');
+    toast(skipped ? `Downloaded “${f.name}.zip” · ${skipped} ${skipped === 1 ? 'file' : 'files'} you can’t open were left out` : `Downloaded “${f.name}.zip”`);
+  } catch (e) { fail(e, 'Couldn’t make the zip'); }
 }
 
 // ---------- Viewer / lightbox ----------
@@ -663,20 +861,22 @@ function closeViewer() { if (!V) return; V.el.remove(); const i = layers.findInd
 function refreshViewer() { if (!V) return; V.ids = V.ids.filter((id) => it(id) && live(it(id))); if (!V.ids.length) return closeViewer(); V.index = Math.min(V.index, V.ids.length - 1); drawViewer(); }
 function stepViewer(d) { if (!V) return; const n = V.index + d; if (n < 0 || n >= V.ids.length) return; V.index = n; drawViewer(); }
 function stageHtml(x) {
-  const lost = isLostUpload(x);
-  if (lost) return `<div class="no-prev"><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>This upload was held in an earlier session of this tab, so its contents are gone. Real storage comes later.</span></div>`;
-  if (x.kind === 'image') return `<img src="${esc(photoSrc(x, x.w || 1600, x.h || 1067))}" alt="${esc(x.name)}">`;
-  if (x.kind === 'pdf') {
-    if (x.uploaded) return `<iframe src="${esc(x.src)}" title="${esc(x.name)}"></iframe>`;
-    const body = x.body || []; const pages = []; for (let i = 0; i < body.length; i += 6) pages.push(body.slice(i, i + 6));
-    if (!pages.length) pages.push([]);
-    return `<div class="doc-pages">${pages.map((p, i) => `<div class="doc-page">${i === 0 ? `<h2>${esc(x.docTitle || x.name)}</h2>` : ''}${p.map((t) => `<p>${esc(t)}</p>`).join('')}<div class="pg">Page ${i + 1} of ${pages.length}</div></div>`).join('')}</div>`;
-  }
-  if (x.kind === 'text') return `<pre class="text-view">${esc(x.text != null ? x.text : '(This text file is too large to preview.)')}</pre>`;
-  if (x.uploaded && x.kind === 'video') return `<video src="${esc(x.src)}" controls playsinline></video>`;
-  if (x.uploaded && x.kind === 'audio') return `<div class="no-prev"><div class="ring">${ic('audio', 'lg')}</div><b>${esc(x.name)}</b><audio src="${esc(x.src)}" controls style="margin-top:12px"></audio></div>`;
-  const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', zip: 'archive' }[x.kind] || 'file';
-  return `<div class="no-prev"><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>${fmtSize(x.size)} · No preview for this ${what} in the sample library. Files you upload can be previewed.</span><button class="btn" data-v="download">${ic('download')}Download</button></div>`;
+  if (x.kind === 'image') return `<img ${isrc(x)} alt="${esc(x.name)}">`;
+  const wait = `<div class="no-prev" data-stage><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>Loading…</span></div>`;
+  if (x.kind === 'pdf' || (x.kind === 'text' && x.size <= 2 * MB) || x.kind === 'video' || x.kind === 'audio') return wait;
+  const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', zip: 'archive', text: 'large text file' }[x.kind] || 'file';
+  return `<div class="no-prev"><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>${fmtSize(x.size)} · No preview for this ${what}. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button></div>`;
+}
+// Fill in previews that need the file's contents
+async function fillStage(x) {
+  const el = V && V.el.querySelector('[data-stage]'); if (!el) return;
+  const id = x.id; const still = () => V && V.ids[V.index] === id && el.isConnected;
+  try {
+    if (x.kind === 'pdf') { const u = await blobUrl(x); if (still()) el.outerHTML = `<iframe src="${u}" title="${esc(x.name)}"></iframe>`; }
+    else if (x.kind === 'text') { const u = await blobUrl(x); const t = await (await fetch(u)).text(); if (still()) el.outerHTML = `<pre class="text-view">${esc(t)}</pre>`; }
+    else if (x.kind === 'video') { const u = await signedUrl(x); if (still()) el.outerHTML = `<video src="${esc(u)}" controls playsinline></video>`; }
+    else if (x.kind === 'audio') { const u = await signedUrl(x); if (still()) el.innerHTML = `<div class="ring">${ic('audio', 'lg')}</div><b>${esc(x.name)}</b><audio src="${esc(u)}" controls style="margin-top:12px"></audio>`; }
+  } catch (e) { if (still()) el.querySelector('span').textContent = errMsg(e); }
 }
 function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
@@ -688,7 +888,7 @@ function drawViewer() {
     <div class="v-top">
       <button class="icon-btn" data-v="close" aria-label="Close">${ic('x')}</button>
       <div class="t"><b>${esc(x.name)}</b><span>${fmtLong(x.modified)} · ${fmtSize(x.size)}${V.ids.length > 1 ? ` · ${V.index + 1} of ${V.ids.length}` : ''}</span></div>
-      <button class="icon-btn ${x.starred ? 'on' : ''}" data-v="star" aria-label="${x.starred ? 'Remove from favorites' : 'Add to favorites'}" title="${isPhoto ? 'Favorite' : 'Star'}">${ic(isPhoto ? 'heart' : 'star', x.starred ? 'filled' : '')}</button>
+      ${own ? `<button class="icon-btn ${x.starred ? 'on' : ''}" data-v="star" aria-label="${x.starred ? 'Remove from favorites' : 'Add to favorites'}" title="${isPhoto ? 'Favorite' : 'Star'}">${ic(isPhoto ? 'heart' : 'star', x.starred ? 'filled' : '')}</button>` : ''}
       ${isPhoto && own ? `<button class="icon-btn" data-v="album" aria-label="Add to album" title="Add to album">${ic('album')}</button>` : ''}
       <button class="icon-btn" data-v="share" aria-label="Share" title="Share">${ic('share')}</button>
       <button class="icon-btn hide-sm" data-v="download" aria-label="Download" title="Download">${ic('download')}</button>
@@ -709,14 +909,13 @@ function drawViewer() {
       <dt>Owner</dt><dd>${esc(mine(x) ? S.me.name + ' (you)' : personName(x.owner))}</dd>
       <dt>Access</dt><dd>${mine(x) ? (x.shares.length ? x.shares.length + (x.shares.length === 1 ? ' person' : ' people') : 'Only you') + (x.link === 'anyone' ? ' · Anyone with the link' : '') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view')}</dd>
       ${isPhoto ? `<dt>Albums</dt><dd>${esc(S.albums.filter((a) => a.photos.includes(x.id)).map((a) => a.name).join(', ') || 'None')}</dd>` : ''}
-      ${x.uploaded ? '<dt>Source</dt><dd>Uploaded in this browser session</dd>' : '<dt>Source</dt><dd>Sample data</dd>'}
     </dl></aside>` : ''}`;
   V.el.onclick = (e) => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     const a = b.dataset.v;
     if (a === 'close') closeViewer();
     else if (a === 'prev') stepViewer(-1); else if (a === 'next') stepViewer(1);
-    else if (a === 'star') { star(x.id, true); toast(x.starred ? (isPhoto ? 'Added to favorites' : 'Added to Starred') : (isPhoto ? 'Removed from favorites' : 'Removed from Starred')); }
+    else if (a === 'star') { const v = !x.starred; star(x.id, true).then(() => { if (x.starred === v) toast(v ? (isPhoto ? 'Added to favorites' : 'Added to Starred') : (isPhoto ? 'Removed from favorites' : 'Removed from Starred')); }); }
     else if (a === 'album') albumMenu(b, [x.id]);
     else if (a === 'share') shareDialog(x.id);
     else if (a === 'download') download(x.id);
@@ -727,10 +926,11 @@ function drawViewer() {
       own && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
       { label: 'Download', icon: 'download', run: () => download(x.id) },
       { label: 'Copy link', icon: 'link', run: () => copy(shareUrl(x), 'Link copied') },
-      album && { label: `Remove from “${album.name}”`, icon: 'minus', run: () => { album.photos = album.photos.filter((p) => p !== x.id); save(); render(); V.ids = V.ids.filter((p) => p !== x.id); toast(`Removed from “${album.name}”`); refreshViewer(); } },
+      album && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
       { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
   };
+  fillStage(x);
 }
 function bindSwipe(el) {
   let sx = null, sy = 0;
@@ -742,31 +942,47 @@ function bindSwipe(el) {
 function albumMenu(anchor, ids) {
   openMenu(anchor, [{ head: 'Add to album' }, ...S.albums.map((a) => ({ label: a.name, icon: 'album', check: ids.every((i) => a.photos.includes(i)), run: () => addToAlbum(a.id, ids) })), { sep: true }, { label: 'New album…', icon: 'plus', run: () => newAlbum(ids) }]);
 }
-function addToAlbum(aid, ids) {
+async function addToAlbum(aid, ids) {
   const a = S.albums.find((x) => x.id === aid); const add = ids.filter((i) => !a.photos.includes(i));
-  a.photos.push(...add); save(); UI.sel.clear(); render(); refreshViewer();
-  toast(add.length ? `Added ${add.length} ${add.length === 1 ? 'photo' : 'photos'} to “${a.name}”` : `Already in “${a.name}”`);
+  UI.sel.clear();
+  if (!add.length) { render(); return toast(`Already in “${a.name}”`); }
+  try { await q(sb.from('album_photos').insert(add.map((file_id) => ({ album_id: aid, file_id })))); a.photos.push(...add); render(); refreshViewer(); toast(`Added ${add.length} ${add.length === 1 ? 'photo' : 'photos'} to “${a.name}”`); }
+  catch (e) { render(); fail(e, 'Couldn’t add to the album'); }
+}
+async function removeFromAlbum(a, ids) {
+  try { await q(sb.from('album_photos').delete().eq('album_id', a.id).in('file_id', ids)); a.photos = a.photos.filter((p) => !ids.includes(p)); render(); toast(ids.length === 1 ? `Removed from “${a.name}”` : `Removed ${ids.length} from “${a.name}”`); return true; }
+  catch (e) { fail(e, 'Couldn’t remove from the album'); return false; }
 }
 function newAlbum(ids = []) {
-  promptDialog({ title: 'New album', label: 'Album name', value: '', placeholder: 'e.g. Winter break', ok: 'Create', run: (v) => {
-    const a = { id: uid('a'), name: v, photos: ids.slice(), created: Date.now() }; S.albums.unshift(a); save(); UI.sel.clear();
-    if (V) { refreshViewer(); render(); toast(`Created “${v}” with 1 photo`); }
-    else { go('#/photos/album/' + a.id); toast(ids.length ? `Created “${v}” with ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : `Created “${v}”. Add some photos.`); }
+  promptDialog({ title: 'New album', label: 'Album name', value: '', placeholder: 'e.g. Winter break', ok: 'Create', validate: (v) => (v.length > 120 ? 'Name is too long' : ''), run: async (v) => {
+    try {
+      const row = await q(sb.from('albums').insert({ name: v }).select().single());
+      const a = { id: row.id, name: row.name, photos: [], created: ms(row.created_at) }; S.albums.unshift(a);
+      if (ids.length) { await q(sb.from('album_photos').insert(ids.map((file_id) => ({ album_id: a.id, file_id })))); a.photos = ids.slice(); }
+      UI.sel.clear();
+      if (V) { refreshViewer(); render(); toast(`Created “${v}” with 1 photo`); }
+      else { go('#/photos/album/' + a.id); toast(ids.length ? `Created “${v}” with ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : `Created “${v}”. Add some photos.`); }
+    } catch (e) { fail(e, 'Couldn’t create the album'); sync(); }
   } });
 }
 function albumActions(aid, at) {
   const a = S.albums.find((x) => x.id === aid);
   openMenu(at, [
     { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
-    { label: 'Rename album', icon: 'pencil', run: () => promptDialog({ title: 'Rename album', label: 'Album name', value: a.name, ok: 'Rename', run: (v) => { const old = a.name; a.name = v; save(); render(); toast(`Renamed to “${v}”`, () => { a.name = old; save(); render(); }); } }) },
+    { label: 'Rename album', icon: 'pencil', run: () => promptDialog({ title: 'Rename album', label: 'Album name', value: a.name, ok: 'Rename', run: async (v) => {
+      const old = a.name; a.name = v; render();
+      try { await q(sb.from('albums').update({ name: v }).eq('id', a.id)); toast(`Renamed to “${v}”`); } catch (e) { a.name = old; render(); fail(e, 'Couldn’t rename'); }
+    } }) },
     { sep: true },
-    { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted. The photos stay in your library.`, ok: 'Delete album', run: () => { const i = S.albums.indexOf(a); S.albums.splice(i, 1); save(); go('#/photos/albums'); toast(`Deleted album “${a.name}”`, () => { S.albums.splice(i, 0, a); save(); render(); }); } }) },
+    { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted. The photos stay in your library.`, ok: 'Delete album', run: async () => {
+      try { await q(sb.from('albums').delete().eq('id', a.id)); S.albums.splice(S.albums.indexOf(a), 1); go('#/photos/albums'); toast(`Deleted album “${a.name}”`); } catch (e) { fail(e, 'Couldn’t delete the album'); }
+    } }) },
   ]);
 }
 function addPhotosDialog(aid) {
   const a = S.albums.find((x) => x.id === aid); const pick = new Set();
   const list = photos();
-  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: `<p>Select photos from your library.</p><div class="pgrid" style="--thumb:110px">${list.map((x) => `<div class="ph ${a.photos.includes(x.id) ? 'on' : ''}" data-p="${x.id}" ${a.photos.includes(x.id) ? 'aria-disabled="true" style="opacity:.45;cursor:default"' : ''} role="button" tabindex="0"><img src="${esc(photoSrc(x, 200, 200))}" alt="" loading="lazy" decoding="async"><span class="pick" style="opacity:1">${ic('check')}</span></div>`).join('')}</div>`,
+  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: `<p>Select photos from your library.</p><div class="pgrid" style="--thumb:110px">${list.map((x) => `<div class="ph ${a.photos.includes(x.id) ? 'on' : ''}" data-p="${x.id}" ${a.photos.includes(x.id) ? 'aria-disabled="true" style="opacity:.45;cursor:default"' : ''} role="button" tabindex="0"><img ${isrc(x)} alt="" loading="lazy" decoding="async"><span class="pick" style="opacity:1">${ic('check')}</span></div>`).join('')}</div>`,
     foot: `<span class="note" id="ap-n">Nothing selected</span><button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Add</button>`,
     onMount: (d, close) => {
       const ok = d.querySelector('[data-ok]'), n = d.querySelector('#ap-n');
@@ -776,55 +992,69 @@ function addPhotosDialog(aid) {
 }
 
 // ---------- Sharing ----------
-function primaryDomain() { return (CFG.domains || []).find((d) => d.status === 'verified' && d.primary); }
-function shareUrl(x) { const d = primaryDomain(); return d ? `https://${d.domain}/s/${x.id}` : `${location.origin}${location.pathname}#/s/${x.id}`; }
+// Links always use the Shelf address. "Anyone with the link" means anyone signed in to Shelf who has the link.
+function primaryDomain() { return null; }
+const appUrl = () => `${location.origin}${location.pathname}`;
+function shareUrl(x) { return x.linkShare ? `${appUrl()}#/s/${x.linkShare.token}` : `${appUrl()}#/i/${x.id}`; }
 async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg); }
   catch (e) { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (er) {} t.remove(); toast(ok ? msg : 'Couldn’t copy. Select the text and copy it.'); }
 }
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+let peopleCache = null;
+async function sharePeople() { if (!peopleCache) { try { peopleCache = await q(sb.rpc('share_people')); } catch (e) { peopleCache = []; } } return peopleCache; }
 function shareDialog(id) {
-  const x = it(id); const own = mine(x); let newPerm = CFG.defaultPerm;
+  const x = it(id); const own = mine(x); let newPerm = CFG.defaultPerm; let busy = false;
   const permLbl = (p) => p === 'edit' ? 'Editor' : 'Viewer';
+  const key = x.type === 'folder' ? 'folder_id' : 'file_id';
   const people = () => own
-    ? `<div class="person"><span class="av s32">${esc(initials(CFG.name))}</span><div class="k"><b>${esc(CFG.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">Owner</span></div>` +
-      x.shares.map((s, i) => `<div class="person"><span class="av s32">${esc(initials(s.name || s.email))}</span><div class="k"><b>${esc(s.name || s.email)}</b><span>${esc(s.email)}</span></div><button class="perm-dd" data-perm="${i}">${permLbl(s.perm)}${ic('chevD')}</button></div>`).join('')
-    : `<div class="person"><span class="av s32">${esc(initials(personName(x.owner)))}</span><div class="k"><b>${esc(personName(x.owner))}</b><span>${esc(x.owner)}</span></div><span class="perm-dd static">Owner</span></div>
-       <div class="person"><span class="av s32">${esc(initials(CFG.name))}</span><div class="k"><b>${esc(CFG.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">${canEdit(x) ? 'Editor' : 'Viewer'}</span></div>`;
+    ? `<div class="person"><span class="av s32">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">Owner</span></div>` +
+      x.shares.map((s, i) => `<div class="person"><span class="av s32">${esc(initials(s.name || s.email))}</span><div class="k"><b>${esc(s.name || s.email)}</b><span>${esc(s.email)}${s.uid ? '' : ' · hasn’t signed up yet'}</span></div><button class="perm-dd" data-perm="${i}">${permLbl(s.perm)}${ic('chevD')}</button></div>`).join('')
+    : `<div class="person"><span class="av s32">${esc(initials(personName(x.owner)))}</span><div class="k"><b>${esc(personName(x.owner))}</b><span>${esc(person(x.owner).email)}</span></div><span class="perm-dd static">Owner</span></div>
+       <div class="person"><span class="av s32">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">${canEdit(x) ? 'Editor' : 'Viewer'}</span></div>`;
   const general = () => `<div class="linkbox"><span class="ring ${x.link === 'anyone' ? 'on' : ''}">${ic(x.link === 'anyone' ? 'globe' : 'lock')}</span><div class="k">
       ${own ? `<button class="perm-dd" data-link style="margin-left:-12px;background:none">${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}${ic('chevD')}</button>` : `<b>${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}</b>`}
-      <span>${x.link === 'anyone' ? `Anyone on the internet with the link can ${x.linkPerm === 'edit' ? 'edit' : 'view'}` : 'Only people with access can open with the link'}</span></div>
+      <span>${x.link === 'anyone' ? `Anyone signed in to Shelf with the link can ${x.linkPerm === 'edit' ? 'edit' : 'view'}` : 'Only people with access can open with the link'}</span></div>
       ${x.link === 'anyone' && own ? `<button class="perm-dd" data-linkperm>${permLbl(x.linkPerm)}${ic('chevD')}</button>` : ''}</div>`;
   const body = () => `${own ? `<div class="add-line"><input class="inp" id="sh-email" type="email" list="sh-people" placeholder="Add people by email" autocomplete="off"><button class="perm-dd" data-newperm>${permLbl(newPerm)}${ic('chevD')}</button><button class="btn primary" data-add>Add</button></div>
-      <datalist id="sh-people">${S.people.map((p) => `<option value="${esc(p.email)}">${esc(p.name)}</option>`).join('')}</datalist><div class="err" id="sh-err"></div>` : `<p>Only the owner can change who has access.</p>`}
+      <datalist id="sh-people">${(peopleCache || []).map((p) => `<option value="${esc(p.email)}">${esc(p.display_name)}</option>`).join('')}</datalist><div class="err" id="sh-err"></div>` : `<p>Only the owner can change who has access.</p>`}
     <div class="group-t">People with access</div><div class="people">${people()}</div>
     <div class="group-t" style="margin-bottom:8px">General access</div>${general()}
     <div class="copy-line"><code title="${esc(shareUrl(x))}">${esc(shareUrl(x))}</code><button class="btn" data-copy>${ic('copy')}Copy link</button></div>`;
-  openDialog({ title: `Share “${x.name}”`, cls: 'wide', body: '<div id="sh-body"></div>', foot: `<span class="note">Preview: sharing is sample-only. No invites are sent.</span><button class="btn primary" data-cancel>Done</button>`,
+  openDialog({ title: `Share “${x.name}”`, cls: 'wide', body: '<div id="sh-body"></div>', foot: `<span class="note">${own ? 'No email is sent. They’ll find it in Shared with me when they sign in with that email.' : ''}</span><button class="btn primary" data-cancel>Done</button>`,
     onMount: (d) => {
       const host = d.querySelector('#sh-body');
-      const draw = (focus) => { const v = host.querySelector('#sh-email'); const val = v ? v.value : ''; host.innerHTML = body(); const e = host.querySelector('#sh-email'); if (e) { e.value = val; if (focus) e.focus(); e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addP(); }); e.addEventListener('input', () => { host.querySelector('#sh-err').textContent = ''; e.classList.remove('bad'); }); } };
+      const draw = (focus) => { if (!host.isConnected) return; const v = host.querySelector('#sh-email'); const val = v ? v.value : ''; host.innerHTML = body(); const e = host.querySelector('#sh-email'); if (e) { e.value = val; if (focus) e.focus(); e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addP(); }); e.addEventListener('input', () => { host.querySelector('#sh-err').textContent = ''; e.classList.remove('bad'); }); } };
+      const run = async (fn, what) => { if (busy) return; busy = true; try { await fn(); } catch (e) { fail(e, what); } finally { busy = false; render(); draw(); } };
       const addP = () => {
         const e = host.querySelector('#sh-email'); const v = e.value.trim().toLowerCase(); const err = host.querySelector('#sh-err');
         if (!EMAIL_RE.test(v)) { err.textContent = 'Enter a valid email address'; e.classList.add('bad'); e.focus(); return; }
-        if (v === S.me.email) { err.textContent = 'You already own this'; e.classList.add('bad'); return; }
+        if (v === S.me.email.toLowerCase()) { err.textContent = 'You already own this'; e.classList.add('bad'); return; }
         const ex = x.shares.find((s) => s.email === v);
-        if (ex) ex.perm = newPerm; else x.shares.push({ email: v, name: (S.people.find((p) => p.email === v) || {}).name || '', perm: newPerm });
-        e.value = ''; save(); render(); draw(true); toast(`${ex ? 'Updated' : 'Added'} ${v} as ${permLbl(newPerm).toLowerCase()}. No invite was sent.`);
+        run(async () => {
+          if (ex) { await q(sb.from('shares').update({ permission: newPerm }).eq('id', ex.id)); ex.perm = newPerm; }
+          else { const r = await q(sb.from('shares').insert({ kind: 'person', [key]: x.id, grantee_email: v, permission: newPerm }).select().single()); x.shares.push({ id: r.id, email: r.grantee_email, uid: r.grantee_id, perm: r.permission, name: ((peopleCache || []).find((p) => p.email === r.grantee_email) || {}).display_name || '' }); }
+          host.querySelector('#sh-email').value = '';
+          toast(`${ex ? 'Updated' : 'Shared with'} ${v} · ${permLbl(newPerm).toLowerCase()}`);
+        }, 'Couldn’t share');
       };
+      const setPerm = (s, p) => run(async () => { await q(sb.from('shares').update({ permission: p }).eq('id', s.id)); s.perm = p; toast(`${s.name || s.email} can now ${p}`); }, 'Couldn’t change access');
       host.addEventListener('click', (ev) => {
         const t = ev.target.closest('button'); if (!t) return;
         if (t.hasAttribute('data-add')) addP();
         else if (t.hasAttribute('data-copy')) copy(shareUrl(x), 'Link copied');
         else if (t.hasAttribute('data-newperm')) openMenu(t, [{ label: 'Viewer', hint: 'Can view', check: newPerm === 'view', run: () => { newPerm = 'view'; draw(); } }, { label: 'Editor', hint: 'Can edit', check: newPerm === 'edit', run: () => { newPerm = 'edit'; draw(); } }]);
         else if (t.dataset.perm != null) { const s = x.shares[+t.dataset.perm]; openMenu(t, [
-          { label: 'Viewer', check: s.perm === 'view', run: () => { s.perm = 'view'; save(); draw(); toast(`${s.name || s.email} can now view`); } },
-          { label: 'Editor', check: s.perm === 'edit', run: () => { s.perm = 'edit'; save(); draw(); toast(`${s.name || s.email} can now edit`); } },
-          { sep: true }, { label: 'Remove access', icon: 'x', danger: true, run: () => { const i = x.shares.indexOf(s); x.shares.splice(i, 1); save(); render(); draw(); toast(`Removed ${s.name || s.email}`, () => { x.shares.splice(i, 0, s); save(); render(); draw(); }); } }]); }
-        else if (t.hasAttribute('data-link')) openMenu(t, [{ label: 'Restricted', icon: 'lock', check: x.link !== 'anyone', run: () => { x.link = 'restricted'; save(); render(); draw(); toast('Link access: restricted'); } }, { label: 'Anyone with the link', icon: 'globe', check: x.link === 'anyone', run: () => { x.link = 'anyone'; save(); render(); draw(); toast('Anyone with the link can now ' + (x.linkPerm === 'edit' ? 'edit' : 'view')); } }]);
-        else if (t.hasAttribute('data-linkperm')) openMenu(t, [{ label: 'Viewer', check: x.linkPerm !== 'edit', run: () => { x.linkPerm = 'view'; save(); draw(); } }, { label: 'Editor', check: x.linkPerm === 'edit', run: () => { x.linkPerm = 'edit'; save(); draw(); } }]);
+          { label: 'Viewer', check: s.perm === 'view', run: () => setPerm(s, 'view') },
+          { label: 'Editor', check: s.perm === 'edit', run: () => setPerm(s, 'edit') },
+          { sep: true }, { label: 'Remove access', icon: 'x', danger: true, run: () => run(async () => { await q(sb.from('shares').delete().eq('id', s.id)); x.shares.splice(x.shares.indexOf(s), 1); toast(`Removed ${s.name || s.email}. Their access ended now.`); }, 'Couldn’t remove access') }]); }
+        else if (t.hasAttribute('data-link')) openMenu(t, [
+          { label: 'Restricted', icon: 'lock', check: x.link !== 'anyone', run: () => { if (!x.linkShare) return; run(async () => { await q(sb.from('shares').delete().eq('id', x.linkShare.id)); x.link = 'restricted'; x.linkShare = null; toast('Link turned off. Anyone who opened it has lost access.'); }, 'Couldn’t turn off the link'); } },
+          { label: 'Anyone with the link', icon: 'globe', check: x.link === 'anyone', run: () => { if (x.linkShare) return; run(async () => { const r = await q(sb.from('shares').insert({ kind: 'link', [key]: x.id, permission: x.linkPerm || 'view' }).select().single()); x.link = 'anyone'; x.linkPerm = r.permission; x.linkShare = r; toast('Anyone with the link can now ' + (r.permission === 'edit' ? 'edit' : 'view')); }, 'Couldn’t make a link'); } }]);
+        else if (t.hasAttribute('data-linkperm')) openMenu(t, ['view', 'edit'].map((p) => ({ label: permLbl(p), check: x.linkPerm === p, run: () => run(async () => { await q(sb.from('shares').update({ permission: p }).eq('id', x.linkShare.id)); x.linkPerm = p; x.linkShare.permission = p; }, 'Couldn’t change the link') })));
       });
       draw(); setTimeout(() => { const e = host.querySelector('#sh-email'); if (e) e.focus(); }, 40);
+      if (own && !peopleCache) sharePeople().then(() => draw());
     } });
 }
 
@@ -841,60 +1071,84 @@ function kindOf(name, type = '') {
   if (type.startsWith('text/') || ['txt', 'md', 'json', 'js', 'css', 'html', 'py', 'xml', 'yml', 'yaml', 'm3u', 'log'].includes(ext)) return 'text';
   return 'file';
 }
-function ensurePath(parent, dirs) {
-  let cur = parent;
-  dirs.forEach((name) => {
+// Folder uploads: make (or reuse) the folders on the server, one level at a time
+async function ensurePath(parent, dirs, made) {
+  let cur = parent; let key = parent;
+  for (const name of dirs) {
+    key += '/' + name;
+    if (made.has(key)) { cur = made.get(key); continue; }
     let f = kids(cur).find((x) => x.type === 'folder' && x.name === name && live(x));
-    if (!f) f = newItem({ type: 'folder', name, parent: cur });
-    cur = f.id;
-  });
+    if (!f) f = await createFolder(name, cur);
+    made.set(key, f.id); cur = f.id;
+  }
   return cur;
 }
-function startUploads(entries, target = uploadTarget()) {
+async function startUploads(entries, target = uploadTarget()) {
   if (!entries.length) return;
-  const tgt = target;
-  const roots = new Set();
-  entries.forEach(({ file, path }) => {
-    const dest = path.length ? ensurePath(tgt, path) : tgt;
-    if (path.length) roots.add(path[0]);
-    UI.uploads.push({ id: uid('up'), file, name: file.name, size: file.size, dest, loaded: 0, state: 'queued', speed: (6 + Math.random() * 10) * MB });
-  });
-  if (roots.size) { UI.expanded.add(tgt); save(); render(); }
-  UI.upMin = false; UI.upTarget = tgt;
-  drawUploads(); tickUploads();
-  toast(`Uploading ${entries.length} ${entries.length === 1 ? 'file' : 'files'} to ${folderLabel(tgt)}`);
+  const total = entries.reduce((a, e) => a + e.file.size, 0);
+  if (it(target) && !mine(it(target))) { /* uploads into someone else's folder count toward their storage */ }
+  else if (used() + total > QUOTA) return toast(`Not enough storage: these files need ${fmtSize(total)} and ${fmtSize(Math.max(0, QUOTA - used()))} is free`);
+  const made = new Map(); const ups = [];
+  entries.forEach(({ file, path }) => { const u = { id: uid('up'), file, name: file.name, size: file.size, path, tgt: target, dest: null, loaded: 0, state: 'queued' }; UI.uploads.push(u); ups.push(u); });
+  UI.upMin = false; UI.upTarget = target;
+  drawUploads();
+  toast(`Uploading ${entries.length} ${entries.length === 1 ? 'file' : 'files'} to ${folderLabel(target)}`);
+  try { for (const u of ups) u.dest = u.path.length ? await ensurePath(target, u.path, made) : target; }
+  catch (e) { ups.forEach((u) => { if (!u.dest) { u.state = 'error'; u.err = errMsg(e); } }); }
+  if (made.size) render();
+  pump();
 }
-let upTimer = null, upLast = 0;
-function tickUploads() {
-  if (upTimer) return;
-  upLast = performance.now();
-  upTimer = setInterval(() => {
-    const now = performance.now(), dt = (now - upLast) / 1000; upLast = now;
-    let active = UI.uploads.filter((u) => u.state === 'up');
-    UI.uploads.filter((u) => u.state === 'queued').slice(0, Math.max(0, 3 - active.length)).forEach((u) => { u.state = 'up'; });
-    active = UI.uploads.filter((u) => u.state === 'up');
-    active.forEach((u) => {
-      if (!u.dur) u.dur = Math.min(6, Math.max(1.2, (u.size || 1) / u.speed)) + Math.random() * .8; // seconds: long enough to see, never slow
-      u.loaded = Math.min(u.size || 1, u.loaded + (u.size || 1) * dt / u.dur);
-      if (u.loaded >= (u.size || 1)) finishUpload(u);
+// Up to three at a time, with real progress from the browser
+function pump() {
+  const busy = UI.uploads.filter((u) => u.state === 'up').length;
+  UI.uploads.filter((u) => u.state === 'queued' && u.dest).slice(0, Math.max(0, 3 - busy)).forEach(uploadOne);
+  drawUploads();
+}
+function readImageSize(file) {
+  return new Promise((res) => { const url = URL.createObjectURL(file); const img = new Image(); img.onload = () => { res([img.naturalWidth, img.naturalHeight]); URL.revokeObjectURL(url); }; img.onerror = () => { res([null, null]); URL.revokeObjectURL(url); }; img.src = url; });
+}
+async function uploadOne(u) {
+  u.state = 'up'; drawUploads();
+  let row = null;
+  try {
+    const mime = u.file.type || 'application/octet-stream';
+    row = await q(sb.from('files').insert({ id: crypto.randomUUID(), folder_id: dbParent(u.dest), name: u.name.slice(0, 255), size: u.size, mime }).select().single());
+    if (u.state === 'canceled') throw new Error('Canceled');
+    const headers = await authHeaders();
+    await new Promise((res, rej) => {
+      const xhr = new XMLHttpRequest(); u.xhr = xhr;
+      xhr.open('POST', `${SB_URL}/storage/v1/object/${BUCKET}/${row.storage_path}`);
+      xhr.setRequestHeader('Authorization', headers.Authorization); xhr.setRequestHeader('apikey', headers.apikey);
+      xhr.setRequestHeader('x-upsert', 'false'); xhr.setRequestHeader('cache-control', 'max-age=3600'); xhr.setRequestHeader('content-type', mime);
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) { u.loaded = e.loaded; drawUploads(true); } };
+      xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) return res(); let m = ''; try { const j = JSON.parse(xhr.responseText); m = j.message || j.error; } catch (er) {} rej(new Error(xhr.status === 413 || /maximum allowed size|too large/i.test(m) ? 'This file is larger than the upload limit' : m || `Upload failed (${xhr.status})`)); };
+      xhr.onerror = () => rej(new Error('Upload failed. Check your connection.'));
+      xhr.onabort = () => rej(new Error('Canceled'));
+      xhr.send(u.file);
     });
-    drawUploads(true);
-    if (!UI.uploads.some((u) => u.state === 'up' || u.state === 'queued')) { clearInterval(upTimer); upTimer = null; drawUploads(); }
-  }, 100);
+    const kind = kindOf(u.name, mime);
+    const fields = { ready: true };
+    if (kind === 'image') { const [w, h] = await readImageSize(u.file); if (w) { fields.width = w; fields.height = h; } }
+    const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
+    const x = fromFile(done); x.parent = u.dest; S.items[x.id] = x; u.itemId = x.id;
+    if (kind === 'image') BLOBS.set(x.id, URL.createObjectURL(u.file));
+    await applyDefaultLink(x);
+    u.state = 'done'; u.loaded = u.size;
+    renderSide(); renderContent();
+  } catch (e) {
+    if (u.state !== 'canceled') { u.state = 'error'; u.err = errMsg(e); }
+    if (row) { try { await q(sb.storage.from(BUCKET).remove([row.storage_path])); } catch (er) {} try { await q(sb.from('files').delete().eq('id', row.id)); } catch (er) {} }
+  }
+  u.xhr = null;
+  if (!UI.uploads.some((y) => y.state === 'up' || y.state === 'queued')) refreshUsage();
+  pump();
 }
-function finishUpload(u) {
-  u.state = 'done';
-  const kind = kindOf(u.name, u.file.type);
-  const o = { type: 'file', name: u.name, parent: it(u.dest) || u.dest === 'root' ? u.dest : 'root', kind, size: u.size, uploaded: true, session: SESSION, src: URL.createObjectURL(u.file), modified: Date.now() };
-  const x = newItem(o); u.itemId = x.id;
-  if (kind === 'image') { const img = new Image(); img.onload = () => { x.w = img.naturalWidth; x.h = img.naturalHeight; save(); }; img.src = x.src; }
-  if (kind === 'text' && u.size < 1 * MB) u.file.text().then((t) => { x.text = t; save(); });
-  save(); renderSide(); renderContent();
-}
+function cancelUpload(u) { if (u.state === 'done' || u.state === 'error') return; u.state = 'canceled'; if (u.xhr) u.xhr.abort(); }
 function drawUploads(progressOnly) {
   const box = $('#uploads');
   if (!UI.uploads.length) { box.hidden = true; return; }
-  const total = UI.uploads.length, done = UI.uploads.filter((u) => u.state === 'done').length, busy = done < total;
+  const total = UI.uploads.length, done = UI.uploads.filter((u) => u.state === 'done').length, bad = UI.uploads.filter((u) => u.state === 'error').length;
+  const busy = UI.uploads.some((u) => u.state === 'up' || u.state === 'queued');
   const sig = UI.uploads.map((u) => u.id + u.state).join('|') + UI.upMin;
   if (progressOnly && box.dataset.sig === sig && !box.hidden) {
     UI.uploads.forEach((u) => { const row = box.querySelector(`[data-up="${u.id}"]`); if (!row) return; row.querySelector('.bar i').style.width = (u.loaded / (u.size || 1) * 100).toFixed(1) + '%'; if (u.state === 'up') row.querySelector('.t span').textContent = `${fmtSize(u.loaded)} of ${fmtSize(u.size)}`; });
@@ -902,25 +1156,26 @@ function drawUploads(progressOnly) {
   }
   box.dataset.sig = sig;
   box.hidden = false; box.dataset.n = total; box.classList.toggle('min', UI.upMin);
-  box.innerHTML = `<div class="up-h"><b>${busy ? `Uploading ${done + 1} of ${total}` : `${total} ${total === 1 ? 'upload' : 'uploads'} complete`}</b>
+  const status = (u) => u.state === 'done' ? `${fmtSize(u.size)} · Done` : u.state === 'queued' ? `${fmtSize(u.size)} · Waiting` : u.state === 'error' ? esc(u.err || 'Failed') : u.state === 'canceled' ? 'Canceled' : `${fmtSize(u.loaded)} of ${fmtSize(u.size)}`;
+  box.innerHTML = `<div class="up-h"><b>${busy ? `Uploading ${Math.min(total, done + bad + 1)} of ${total}` : bad ? `${done} of ${total} uploaded · ${bad} failed` : `${total} ${total === 1 ? 'upload' : 'uploads'} complete`}</b>
       <button class="icon-btn sm" data-up-act="min" aria-label="${UI.upMin ? 'Expand' : 'Collapse'} uploads">${ic(UI.upMin ? 'chevU' : 'chevD')}</button>
       <button class="icon-btn sm" data-up-act="close" aria-label="${busy ? 'Cancel uploads' : 'Close'}">${ic('x')}</button></div>
-    <div class="up-sub">To ${esc(folderLabel(UI.upTarget))} · held in this browser tab, nothing leaves your device</div>
+    <div class="up-sub">To ${esc(folderLabel(UI.upTarget))}</div>
     <div class="up-list">${UI.uploads.map((u) => `<div class="up-row ${u.state === 'done' ? 'done' : ''}" data-up="${u.id}" ${u.state === 'done' ? 'role="button" tabindex="0" title="Show file"' : ''}>${ic(kindOf(u.name, u.file.type), 'sm')}
-      <div class="t"><b>${esc(u.name)}</b><span>${u.state === 'done' ? `${fmtSize(u.size)} · Done` : u.state === 'queued' ? `${fmtSize(u.size)} · Waiting` : `${fmtSize(u.loaded)} of ${fmtSize(u.size)}`}</span><div class="bar"><i style="width:${(u.loaded / (u.size || 1) * 100).toFixed(1)}%"></i></div></div>
-      ${u.state === 'done' ? `<span class="ok">${ic('check2')}</span>` : `<button class="icon-btn sm" data-up-act="cancel" data-id="${u.id}" aria-label="Cancel ${esc(u.name)}">${ic('x')}</button>`}</div>`).join('')}</div>`;
+      <div class="t"><b>${esc(u.name)}</b><span${u.state === 'error' ? ' style="color:var(--danger)"' : ''}>${status(u)}</span><div class="bar"><i style="width:${(u.loaded / (u.size || 1) * 100).toFixed(1)}%"></i></div></div>
+      ${u.state === 'done' ? `<span class="ok">${ic('check2')}</span>` : u.state === 'up' || u.state === 'queued' ? `<button class="icon-btn sm" data-up-act="cancel" data-id="${u.id}" aria-label="Cancel ${esc(u.name)}">${ic('x')}</button>` : ''}</div>`).join('')}</div>`;
 }
 $('#uploads').addEventListener('click', (e) => {
   const b = e.target.closest('[data-up-act]');
   if (b) {
     const a = b.dataset.upAct;
     if (a === 'min') { UI.upMin = !UI.upMin; drawUploads(); }
-    else if (a === 'close') { const n = UI.uploads.filter((u) => u.state !== 'done').length; UI.uploads = []; drawUploads(); if (n) toast(`Canceled ${n} ${n === 1 ? 'upload' : 'uploads'}`); }
-    else if (a === 'cancel') { const u = UI.uploads.find((x) => x.id === b.dataset.id); UI.uploads = UI.uploads.filter((x) => x !== u); drawUploads(); toast(`Canceled “${u.name}”`); }
+    else if (a === 'close') { const open = UI.uploads.filter((u) => u.state === 'up' || u.state === 'queued'); open.forEach(cancelUpload); UI.uploads = []; drawUploads(); if (open.length) toast(`Canceled ${open.length} ${open.length === 1 ? 'upload' : 'uploads'}`); }
+    else if (a === 'cancel') { const u = UI.uploads.find((x) => x.id === b.dataset.id); cancelUpload(u); UI.uploads = UI.uploads.filter((x) => x !== u); drawUploads(); toast(`Canceled “${u.name}”`); }
     return;
   }
   const row = e.target.closest('.up-row.done');
-  if (row) { const u = UI.uploads.find((x) => x.id === row.dataset.up); const x = u && it(u.itemId); if (!x || !live(x)) return toast('That file is no longer in Drive'); go('#/drive/' + x.parent); setTimeout(() => openFile(x.id), 40); }
+  if (row) { const u = UI.uploads.find((x) => x.id === row.dataset.up); const x = u && it(u.itemId); if (!x || !live(x)) return toast('That file is no longer in Drive'); go(x.parent && x.parent !== 'root' ? '#/drive/' + x.parent : '#/drive'); setTimeout(() => openFile(x.id), 40); }
 });
 async function entriesFromDrop(dt) {
   const out = [];
@@ -1022,8 +1277,8 @@ function drawSettings() {
 }
 function setGeneral() {
   return `<h2>General</h2><p class="lede">Your profile and how Shelf opens.</p>
-  <div class="set-group"><div class="identity"><span class="av s56">${esc(initials(CFG.name))}</span><div class="k"><b>${esc(CFG.name)}</b><span>${esc(S.me.email)} · sample account</span></div></div>
-    <div class="set-row"><div class="k"><b>Display name</b><span>Shown in the sidebar and when you share</span></div><input class="inp inline" data-cfg="name" value="${esc(CFG.name)}" maxlength="60" aria-label="Display name"></div></div>
+  <div class="set-group"><div class="identity"><span class="av s56">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div></div>
+    <div class="set-row"><div class="k"><b>Display name</b><span>Shown in the sidebar and when you share</span></div><input class="inp inline" data-cfg="name" value="${esc(S.me.name)}" maxlength="60" aria-label="Display name"></div></div>
   <div class="set-group"><div class="set-group-title">Drive</div>
     <div class="set-row"><div class="k"><b>Start page</b><span>What opens when you launch Shelf</span></div>${seg('startPage', CFG.startPage, [['drive', 'My Drive'], ['photos', 'Photos']])}</div>
     <div class="set-row"><div class="k"><b>Default layout</b><span>Grid or list for files and folders</span></div>${seg('defaultLayout', CFG.defaultLayout, [['grid', 'Grid'], ['list', 'List']])}</div>
@@ -1039,8 +1294,8 @@ function setStorage() {
   const u = used(); const b = breakdown();
   const trashSize = all().filter((x) => x.trashed && mine(x)).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0);
   const big = all().filter((x) => mine(x) && x.type === 'file' && live(x)).sort((a, c) => c.size - a.size).slice(0, 5);
-  return `<h2>Storage</h2><p class="lede">Sample numbers: your files here are sample data.</p>
-  <div class="set-group"><div class="storage-num"><b>${fmtSize(u)}</b><span>of 15 GB used · ${(u / QUOTA * 100).toFixed(0)}%</span></div>
+  return `<h2>Storage</h2><p class="lede">Everything you own counts, including Trash and files other people add to folders you own.</p>
+  <div class="set-group"><div class="storage-num"><b>${fmtSize(u)}</b><span>of 15 GB used · ${Math.min(100, u / QUOTA * 100).toFixed(0)}%</span></div>
     <div class="big-meter">${b.filter((x) => x.s).map((x) => `<i style="width:${(x.s / QUOTA * 100).toFixed(2)}%;background:${x.c}" title="${x.n}: ${fmtSize(x.s)}"></i>`).join('')}</div>
     <div class="legend">${b.map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
   <div class="set-group"><div class="set-group-title">Largest files</div>
@@ -1049,11 +1304,11 @@ function setStorage() {
 }
 function setSharing() {
   const sharedByMe = all().filter((x) => mine(x) && live(x) && (x.shares.length || x.link === 'anyone'));
-  return `<h2>Sharing</h2><p class="lede">Defaults for new shares, and everything you’ve shared. Sharing is sample-only for now: no invites are sent.</p>
+  return `<h2>Sharing</h2><p class="lede">Defaults for new shares, and everything you’ve shared. Shelf doesn’t send invite emails yet: people find what you share in Shared with me when they sign in with that email.</p>
   <div class="set-group">
     <div class="set-row"><div class="k"><b>Default permission</b><span>Used when you add people to a file or folder</span></div>${seg('defaultPerm', CFG.defaultPerm, [['view', 'Viewer'], ['edit', 'Editor']])}</div>
     <div class="set-row"><div class="k"><b>Link access for new items</b><span>Applies to folders you create and files you upload</span></div>${seg('defaultLink', CFG.defaultLink, [['restricted', 'Restricted'], ['anyone', 'Anyone with link']])}</div>
-    <div class="set-row"><div class="k"><b>Share link address</b><span>${primaryDomain() ? `Links use ${esc(primaryDomain().domain)}` : 'Links use the Shelf address. Add a custom domain in Domains.'}</span></div><button class="btn sm" data-sec-go="domains">Domains</button></div></div>
+    <div class="set-row"><div class="k"><b>Share link address</b><span>Links use the Shelf address. Custom domains are a preview for now.</span></div><button class="btn sm" data-sec-go="domains">Domains</button></div></div>
   <div class="set-group"><div class="set-group-title">Shared by you · ${sharedByMe.length}</div>
     ${sharedByMe.length ? sharedByMe.map((x) => `<div class="set-row">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${[x.shares.length ? `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}` : '', x.link === 'anyone' ? 'Anyone with the link' : ''].filter(Boolean).join(' · ')}</span></div><button class="btn sm" data-s="share" data-id="${x.id}">Manage</button></div>`).join('') : '<div class="set-row"><div class="k"><span>You haven’t shared anything yet.</span></div></div>'}</div>`;
 }
@@ -1102,17 +1357,17 @@ function setAppearance() {
     <div class="set-row"><div class="k"><b>Reduce motion</b><span>Turn off animations</span></div>${tog('reduceMotion', CFG.reduceMotion)}</div></div>`;
 }
 function setAbout() {
-  const n = all().filter((x) => x.type === 'file' && mine(x)).length, up = all().filter((x) => x.uploaded).length;
-  return `<h2>About & data</h2><p class="lede">Where your data lives in this preview.</p>
+  const n = all().filter((x) => x.type === 'file' && mine(x)).length;
+  return `<h2>About & data</h2><p class="lede">Where your data lives.</p>
   <div class="set-group">
-    <div class="set-row"><div class="k"><b>Shelf</b><span>Preview build · UI only</span></div><span class="v">v1 preview</span></div>
-    <div class="set-row"><div class="k"><b>Files and photos</b><span>${n} files (${up} uploaded by you) held in this browser tab. Closing the tab clears uploads and changes.</span></div></div>
-    <div class="set-row"><div class="k"><b>Settings</b><span>Saved on this device only</span></div></div>
-    <div class="set-row"><div class="k"><b>Coming later</b><span>Real storage, sign-in, real sharing and the Shelf MCP server</span></div></div></div>
+    <div class="set-row"><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">v1</span></div>
+    <div class="set-row"><div class="k"><b>Files and photos</b><span>${n} ${n === 1 ? 'file' : 'files'} stored privately in Shelf’s storage. Only you and the people you share with can open them.</span></div></div>
+    <div class="set-row"><div class="k"><b>Account</b><span>Signed in as ${esc(S.me.email)}. You stay signed in on this device until you sign out.</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
+    <div class="set-row"><div class="k"><b>Settings</b><span>Layout, theme, Domains and Connections are saved on this device only</span></div></div>
+    <div class="set-row"><div class="k"><b>Coming later</b><span>Google sign-in, custom domains and the Shelf MCP server</span></div></div></div>
   <div class="set-group"><div class="set-group-title">Data</div>
     <div class="set-row"><div class="k"><b>Export settings</b><span>Download your settings as a JSON file</span></div><button class="btn sm" data-s="export">${ic('download')}Export</button></div>
-    <div class="set-row"><div class="k"><b>Reset sample data</b><span>Restore the original sample files, photos and albums</span></div><button class="btn sm" data-s="reset-data">Reset</button></div>
-    <div class="set-row"><div class="k"><b>Reset settings</b><span>Go back to the default settings</span></div><button class="btn sm danger" data-s="reset-cfg">Reset</button></div></div>`;
+    <div class="set-row"><div class="k"><b>Reset settings</b><span>Go back to the default settings on this device</span></div><button class="btn sm danger" data-s="reset-cfg">Reset</button></div></div>`;
 }
 function applyCfg() {
   document.body.classList.toggle('compact', CFG.thumbSize === 'compact');
@@ -1121,7 +1376,11 @@ function applyCfg() {
 function logAct(who, text) { CFG.log.push({ t: Date.now(), who, text }); }
 function settingsChange(e) {
   const t = e.target;
-  if (t.dataset.cfg === 'name') { const v = t.value.trim(); if (!v) { t.value = CFG.name; return toast('Name can’t be empty'); } CFG.name = v; renderSide(); drawSettings(); savedPill(); }
+  if (t.dataset.cfg === 'name') {
+    const v = t.value.trim().slice(0, 60); const old = S.me.name; if (!v) { t.value = old; return toast('Name can’t be empty'); }
+    S.me.name = v; renderSide(); drawSettings();
+    q(sb.from('profiles').update({ display_name: v }).eq('id', S.me.id)).then(() => { if (S.people[S.me.id]) S.people[S.me.id].name = v; toast('Name saved'); }, (e) => { S.me.name = old; renderSide(); if (SET) drawSettings(); fail(e, 'Couldn’t save your name'); });
+  }
 }
 function settingsClick(e) {
   const t = e.target.closest('button'); if (!t) return;
@@ -1174,7 +1433,7 @@ function settingsClick(e) {
   else if (a === 'conn-add') addConnection();
   else if (a === 'theme-dark') toast('Dark theme is on');
   else if (a === 'export') { saveBlob(new Blob([JSON.stringify(CFG, null, 2)], { type: 'application/json' }), 'shelf-settings.json'); toast('Exported shelf-settings.json'); }
-  else if (a === 'reset-data') confirmDialog({ title: 'Reset sample data?', text: 'Your changes and uploads in this tab are replaced with the original sample files, photos and albums.', ok: 'Reset', run: () => { S = window.SHELF_SAMPLE(); save(); UI.uploads = []; drawUploads(); go('#/drive'); drawSettings(); toast('Sample data restored'); } });
+  else if (a === 'signout') signOut();
   else if (a === 'reset-cfg') confirmDialog({ title: 'Reset settings?', text: 'All settings, domains and connections go back to their defaults.', ok: 'Reset', run: () => { CFG = window.SHELF_SETTINGS(); saveCfg(); applyCfg(); UI.layout = CFG.defaultLayout; render(); drawSettings(); toast('Settings reset'); } });
 }
 function addConnection() {
@@ -1224,7 +1483,7 @@ const ACT = {
   profile: (b) => openMenu(b, [{ head: S.me.email }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Storage', icon: 'disk', run: () => openSettings('storage') }, { sep: true }, { label: 'Sign out', icon: 'signout', run: signOut }]),
   'upload-photos': () => $('#pick-photos').click(),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
-  'more-storage': () => { openSettings('storage'); toast('Preview: there are no storage plans yet. You can free up space from Largest files.'); },
+  'more-storage': () => { openSettings('storage'); toast('There are no storage plans yet. You can free up space from Largest files.'); },
   'sort-menu': (b) => openMenu(b, [{ head: 'Sort by' }, ...[['name', 'Name'], ['date', 'Date ' + dateWord().toLowerCase()], ['size', 'Size']].map(([k, l]) => ({ label: l, check: UI.sort.key === k, run: () => { if (UI.sort.key !== k) { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); } })), { sep: true }, { label: 'Ascending', icon: 'chevU', check: UI.sort.dir > 0, run: () => { UI.sort.dir = 1; renderContent(); } }, { label: 'Descending', icon: 'chevD', check: UI.sort.dir < 0, run: () => { UI.sort.dir = -1; renderContent(); } }]),
   sort: (b) => { const k = b.dataset.k; if (UI.sort.key === k) UI.sort.dir *= -1; else { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); },
   restore: (b) => restore(b.dataset.id),
@@ -1234,10 +1493,22 @@ const ACT = {
   pick: (b) => { const id = b.dataset.id; UI.sel.has(id) ? UI.sel.delete(id) : UI.sel.add(id); renderContent(); },
   'sel-clear': () => { UI.sel.clear(); renderContent(); },
   'sel-album': (b) => albumMenu(b, [...UI.sel]),
-  'sel-fav': () => { const ids = [...UI.sel]; const allFav = ids.every((i) => it(i).starred); ids.forEach((i) => { it(i).starred = !allFav; }); UI.sel.clear(); save(); render(); toast(allFav ? `Removed ${ids.length} from favorites` : `Added ${ids.length} to favorites`); },
-  'sel-del': () => { const ids = [...UI.sel]; ids.forEach((i) => { it(i).trashed = true; it(i).trashedAt = Date.now(); }); UI.sel.clear(); save(); render(); toast(`Moved ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'} to Trash`, () => { ids.forEach((i) => { it(i).trashed = false; }); save(); render(); }); },
-  'sel-unalbum': () => { const a = S.albums.find((x) => x.id === UI.route.album); const ids = [...UI.sel]; a.photos = a.photos.filter((p) => !UI.sel.has(p)); UI.sel.clear(); save(); render(); toast(`Removed ${ids.length} from “${a.name}”`); },
+  'sel-fav': async () => {
+    const xs = [...UI.sel].map(it).filter(Boolean); const allFav = xs.every((x) => x.starred); UI.sel.clear();
+    xs.forEach((x) => { x.starred = !allFav; }); render();
+    try { await q(sb.from('files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(allFav ? `Removed ${xs.length} from favorites` : `Added ${xs.length} to favorites`); }
+    catch (e) { xs.forEach((x) => { x.starred = allFav; }); render(); fail(e, 'Couldn’t save'); }
+  },
+  'sel-del': async () => {
+    const xs = [...UI.sel].map(it).filter(Boolean); UI.sel.clear(); const at = new Date().toISOString();
+    xs.forEach((x) => { x.trashed = true; x.trashedAt = Date.now(); }); render();
+    const undo = async () => { xs.forEach((x) => { x.trashed = false; }); render(); try { await q(sb.from('files').update({ trashed_at: null }).in('id', xs.map((x) => x.id))); } catch (e) { fail(e, 'Couldn’t restore'); sync(); } };
+    try { await q(sb.from('files').update({ trashed_at: at }).in('id', xs.map((x) => x.id))); toast(`Moved ${xs.length} ${xs.length === 1 ? 'photo' : 'photos'} to Trash`, undo); }
+    catch (e) { xs.forEach((x) => { x.trashed = false; }); render(); fail(e, 'Couldn’t move to Trash'); }
+  },
+  'sel-unalbum': () => { const a = S.albums.find((x) => x.id === UI.route.album); const ids = [...UI.sel]; UI.sel.clear(); removeFromAlbum(a, ids); },
   'new-album': () => newAlbum(),
+  reload: () => location.reload(),
   'album-add': (b) => addPhotosDialog(b.dataset.id),
   'album-menu': (b) => albumActions(b.dataset.id, b),
 };
@@ -1287,16 +1558,107 @@ new MutationObserver(() => { $$('#content img:not(.loaded)').forEach((im) => { i
 $('#side-scrim').onclick = () => document.body.classList.remove('side-open');
 addEventListener('hashchange', route);
 
-// ---------- Sign out (preview: no real account, so this only shows the signed-out screen) ----------
-function signOut() {
+// ---------- Account: sign in, sign up, reset password, sign out ----------
+const BRAND = '<span class="brand-mark"><svg class="svg" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h9"/></svg></span>';
+const G_IC = '<svg class="svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12.2c0-.6-.1-1.2-.2-1.7H12v3.3h4.8a4.1 4.1 0 0 1-1.8 2.7v2.2h2.9c1.7-1.6 2.6-3.9 2.6-6.5z"/><path d="M12 21c2.4 0 4.4-.8 5.9-2.2L15 16.5c-.8.5-1.8.9-3 .9-2.3 0-4.3-1.6-5-3.7H4v2.3A9 9 0 0 0 12 21z"/><path d="M7 13.7a5.4 5.4 0 0 1 0-3.4V8H4a9 9 0 0 0 0 8z"/><path d="M12 6.6c1.3 0 2.5.5 3.4 1.3L18 5.4A9 9 0 0 0 4 8l3 2.3c.7-2.1 2.7-3.7 5-3.7z"/></svg>';
+const LINK_KEY = 'shelf.pendingLink';
+let AUTH = null;
+function authMsg(e) {
+  const m = errMsg(e);
+  if (/invalid login credentials/i.test(m)) return 'Wrong email or password';
+  if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent you, then sign in.';
+  if (/already registered|already been registered/i.test(m)) return 'There’s already an account with this email. Sign in instead.';
+  if (/rate limit|too many/i.test(m)) return 'Too many tries. Wait a minute and try again.';
+  return m;
+}
+function showAuth(mode = 'in', note = '') {
   closeMenu(); layers.slice().reverse().forEach((l) => l.close());
-  const el = document.createElement('div'); el.className = 'signed-out'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Signed out');
-  el.innerHTML = `<div class="so-card"><span class="brand-mark">${'<svg class="svg" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h9"/></svg>'}</span><h1>You’re signed out</h1><p>This is a preview, so there’s no real account yet. Sign-in comes later.</p><button class="btn primary" data-so>Sign back in as ${esc(CFG.name)}</button></div>`;
-  document.body.appendChild(el);
-  el.querySelector('[data-so]').onclick = () => { el.remove(); toast(`Signed in as ${CFG.name}`); };
-  setTimeout(() => el.querySelector('[data-so]').focus(), 30);
+  if (!AUTH) { AUTH = document.createElement('div'); AUTH.className = 'signed-out'; AUTH.setAttribute('role', 'dialog'); AUTH.setAttribute('aria-modal', 'true'); AUTH.setAttribute('aria-label', 'Sign in to Shelf'); document.body.appendChild(AUTH); }
+  const linkNote = localStorage.getItem(LINK_KEY) ? 'Sign in to open the item that was shared with you.' : '';
+  const t = { in: ['Sign in to Shelf', linkNote || 'Your Drive and Photos, in one place.'], up: ['Create your account', 'Use any email. We’ll send a link to confirm it.'], reset: ['Reset your password', 'We’ll email you a link to choose a new one.'], newpw: ['Choose a new password', 'At least 8 characters.'], sent: ['Check your email', note], loading: ['', ''] }[mode];
+  AUTH.dataset.mode = mode;
+  if (mode === 'loading') { AUTH.innerHTML = `<div class="so-card">${BRAND}<p>Loading…</p></div>`; return; }
+  AUTH.innerHTML = `<form class="so-card auth" novalidate>${BRAND}<h1>${t[0]}</h1><p>${esc(t[1])}</p>
+    ${mode === 'sent' ? `<button type="button" class="btn primary wide" data-mode="in">Back to sign in</button>` : `
+    ${mode === 'up' ? `<label class="field-l" for="au-name">Name</label><input id="au-name" class="inp" autocomplete="name" maxlength="60" placeholder="Your name">` : ''}
+    ${mode !== 'newpw' ? `<label class="field-l" for="au-email">Email</label><input id="au-email" class="inp" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>` : ''}
+    ${mode === 'in' || mode === 'up' || mode === 'newpw' ? `<label class="field-l" for="au-pw">Password</label><input id="au-pw" class="inp" type="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}" minlength="8" required ${mode !== 'in' ? 'placeholder="At least 8 characters"' : ''}>` : ''}
+    <div class="err" id="au-err" role="alert">${esc(note)}</div>
+    <button type="submit" class="btn primary wide">${{ in: 'Sign in', up: 'Create account', reset: 'Send reset link', newpw: 'Save password' }[mode]}</button>
+    ${mode === 'in' ? `<button type="button" class="link-btn" data-mode="reset">Forgot password?</button>
+      <div class="or"><span>or</span></div>
+      <button type="button" class="btn wide" data-google>${G_IC}Continue with Google</button>
+      <p class="switch">New to Shelf? <button type="button" class="link-btn" data-mode="up">Create an account</button></p>` : ''}
+    ${mode === 'up' || mode === 'reset' ? `<p class="switch">${mode === 'up' ? 'Have an account?' : 'Remembered it?'} <button type="button" class="link-btn" data-mode="in">Sign in</button></p>` : ''}`}
+  </form>`;
+  const f = AUTH.querySelector('form'), err = AUTH.querySelector('#au-err');
+  AUTH.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const em = AUTH.querySelector('#au-email'); const v = em ? em.value : ''; showAuth(b.dataset.mode); const n = AUTH.querySelector('#au-email'); if (n && v) n.value = v; }; });
+  const gb = AUTH.querySelector('[data-google]'); if (gb) gb.onclick = () => toast('Google sign-in isn’t available yet. Use your email for now.');
+  f.onsubmit = async (e) => {
+    e.preventDefault(); err.textContent = '';
+    const email = (AUTH.querySelector('#au-email') || {}).value?.trim().toLowerCase(), pw = (AUTH.querySelector('#au-pw') || {}).value || '';
+    if (mode !== 'newpw' && !EMAIL_RE.test(email || '')) { err.textContent = 'Enter a valid email address'; return; }
+    if ((mode === 'up' || mode === 'newpw') && pw.length < 8) { err.textContent = 'Use at least 8 characters'; return; }
+    if (mode === 'in' && !pw) { err.textContent = 'Enter your password'; return; }
+    const btn = f.querySelector('[type=submit]'); btn.disabled = true; const lbl = btn.textContent; btn.textContent = 'One moment…';
+    try {
+      if (mode === 'in') { await q(sb.auth.signInWithPassword({ email, password: pw })); }
+      else if (mode === 'up') {
+        const name = AUTH.querySelector('#au-name').value.trim();
+        const d = await q(sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: appUrl(), data: { display_name: name || email.split('@')[0] } } }));
+        if (!d.session) return showAuth('sent', `We sent a confirmation link to ${email}. Open it on this device to finish, then sign in.`);
+      } else if (mode === 'reset') { await q(sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })); return showAuth('sent', `If ${email} has a Shelf account, a reset link is on its way.`); }
+      else if (mode === 'newpw') { await q(sb.auth.updateUser({ password: pw })); hideAuth(); toast('Password updated'); if (!UI.loaded) enterApp((await sb.auth.getUser()).data.user); }
+    } catch (ex) { err.textContent = authMsg(ex); }
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = lbl; }
+  };
+  setTimeout(() => { const i = AUTH && AUTH.querySelector('input'); if (i) i.focus(); }, 30);
+}
+function hideAuth() { if (AUTH) { AUTH.remove(); AUTH = null; } }
+const recovering = () => !!AUTH && AUTH.dataset.mode === 'newpw';
+async function signOut() {
+  closeMenu(); layers.slice().reverse().forEach((l) => l.close());
+  UI.uploads.forEach(cancelUpload); UI.uploads = []; drawUploads();
+  try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
+}
+function clearData() {
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); pending.clear(); peopleCache = null;
+  S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
+  $('#side').innerHTML = ''; $('#content').innerHTML = '';
+}
+async function enterApp(user) {
+  if (!user) return;
+  if (S.me.id === user.id) { if (!recovering()) hideAuth(); return; }
+  clearData();
+  S.me = { id: user.id, email: user.email || '', name: (user.user_metadata && user.user_metadata.display_name) || (user.email || '').split('@')[0] };
+  if (!recovering()) hideAuth(); render(); $('#content').innerHTML = `<div class="empty"><b>Loading your Drive…</b></div>`;
+  if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+  const pend = localStorage.getItem(LINK_KEY); if (pend) { localStorage.removeItem(LINK_KEY); if (!/^#\/s\//.test(location.hash)) history.replaceState(null, '', '#/s/' + pend); }
+  try { await loadAll(); cleanupStale(); }
+  catch (e) { $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
+  route();
+}
+// Uploads that never finished (closed tab, lost connection) leave a placeholder row: tidy up your own after a day
+async function cleanupStale() {
+  try {
+    const old = await q(sb.from('files').select('id,storage_path').eq('owner', S.me.id).eq('ready', false).lt('created_at', new Date(Date.now() - 864e5).toISOString()));
+    if (!old.length) return;
+    await sb.storage.from(BUCKET).remove(old.map((r) => r.storage_path));
+    await q(sb.from('files').delete().in('id', old.map((r) => r.id))); refreshUsage();
+  } catch (e) { console.warn('cleanup', e); }
+}
+function onAuth(ev, session) {
+  if (ev === 'PASSWORD_RECOVERY') return showAuth('newpw');
+  if (session && session.user) { if (ev !== 'TOKEN_REFRESHED') enterApp(session.user); return; }
+  if (ev === 'SIGNED_OUT' || ev === 'INITIAL_SESSION') {
+    const wasIn = !!S.me.id;
+    const m = location.hash.match(/^#\/s\/([^/]+)/); if (m) localStorage.setItem(LINK_KEY, decodeURIComponent(m[1]));
+    clearData(); showAuth('in');
+    if (wasIn) { history.replaceState(null, '', location.pathname); toast('Signed out'); }
+  }
 }
 
 // ---------- Start ----------
-buildToolbar(); applyCfg(); route();
+buildToolbar(); applyCfg(); showAuth('loading');
+sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => onAuth(ev, session), 0); });
 })();
