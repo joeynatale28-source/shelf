@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Shelf</title>
+<script>
+/* GitHub Pages serves this file for unknown paths. The MCP consent step (<site>/oauth/consent?authorization_id=…)
+   is a route of the app: hand it, with its parameters, to the app page. Everything else goes to the app too. */
+(function () {
+  var seg = location.pathname.split('/').filter(Boolean)[0] || '';
+  var base = /\.github\.io$/.test(location.hostname) && seg ? '/' + seg + '/' : '/';
+  if (/\/oauth\/consent\/?$/.test(location.pathname)) {
+    var id = new URLSearchParams(location.search).get('authorization_id') || '';
+    location.replace(base + '?oauth_consent=1' + (id ? '&authorization_id=' + encodeURIComponent(id) : ''));
+    return;
+  }
+  location.replace(base + location.hash);
+})();
+</script>
+</head>
+<body></body>
+</html>

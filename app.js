@@ -1,7 +1,7 @@
 /* Shelf — app shell, Drive, Photos, sharing, uploads and settings.
    Backed by Supabase: Auth (email), Postgres with Row Level Security, and a private Storage bucket.
    Only the publishable key is in the browser; every read and write is checked by RLS on the server.
-   UI settings (layout, theme, sample Domains and Connections) are saved on this device (localStorage). */
+   UI settings (layout, theme, sharing defaults) are saved on this device (localStorage). */
 (() => {
 'use strict';
 
@@ -115,12 +115,17 @@ let S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: ''
 let ME = null; // auth user
 function loadSettings() {
   const def = window.SHELF_SETTINGS();
-  try { const raw = localStorage.getItem(SET_KEY); if (raw) return Object.assign(def, JSON.parse(raw)); } catch (e) {}
+  try {
+    const raw = localStorage.getItem(SET_KEY);
+    if (raw) { const saved = JSON.parse(raw); Object.keys(def).forEach((k) => { if (k in saved) def[k] = saved[k]; }); }
+  } catch (e) {}
+  // Only known settings are kept: older builds stored sample domains and connections here.
+  if (def.theme !== 'light') def.theme = 'dark';
   return def;
 }
 function save() {} // data lives on the server; kept so callers read the same
 function saveCfg() { try { localStorage.setItem(SET_KEY, JSON.stringify(CFG)); } catch (e) {} }
-CFG = loadSettings();
+CFG = loadSettings(); saveCfg();
 
 const UI = {
   route: { view: 'drive', id: 'root' }, q: '', layout: CFG.defaultLayout || 'grid',
@@ -1239,51 +1244,83 @@ document.addEventListener('drop', async (e) => {
 });
 
 // ---------- Settings ----------
-const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['domains', 'Domains', 'globe'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['about', 'About & data', 'info']];
-let SET = null;
+// Edits are staged in DRAFT and only kept when Save Changes is pressed. Theme, thumbnail size and reduce motion
+// preview right away; Discard (or closing without saving) puts the saved settings back.
+const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['about', 'About & data', 'info']];
+const MCP_URL = SB_URL + '/functions/v1/mcp';
+let SET = null, DRAFT = null;
+const cfgCopy = (c) => JSON.parse(JSON.stringify(c));
+const isDirty = () => !!DRAFT && (JSON.stringify(DRAFT.cfg) !== JSON.stringify(CFG) || DRAFT.name.trim() !== S.me.name);
 function openSettings(sec = 'general') {
   closeMenu();
   if (SET) { SET.sec = sec; return drawSettings(); }
+  DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
   const wrap = document.createElement('div');
   wrap.innerHTML = `<div class="scrim"></div><div class="settings" role="dialog" aria-modal="true" aria-label="Settings"><nav class="settings-rail"></nav><div class="settings-pane"></div><button class="icon-btn settings-close" aria-label="Close settings">${ic('x')}</button></div>`;
   wrap.style.cssText = `position:relative;z-index:${100 + layers.length}`;
   $('#layer').appendChild(wrap);
-  const close = () => { wrap.remove(); layers.splice(layers.findIndex((l) => l.settings), 1); SET = null; };
+  const shut = () => { wrap.remove(); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); };
+  const close = () => {
+    if (!isDirty()) return shut();
+    openDialog({ title: 'Discard unsaved changes?', body: '<p>You changed settings without saving them.</p>',
+      foot: '<button class="btn ghost" data-cancel>Keep editing</button><button class="btn" data-discard>Discard</button><button class="btn primary" data-save>Save changes</button>',
+      onMount: (d, c) => { d.querySelector('[data-discard]').onclick = () => { c(); shut(); toast('Changes discarded'); }; d.querySelector('[data-save]').onclick = async () => { c(); if (await saveSettings()) shut(); }; } });
+  };
   layers.push({ close, el: wrap, settings: true });
   wrap.querySelector('.scrim').onclick = close; wrap.querySelector('.settings-close').onclick = close;
   SET = { wrap, sec, close };
   wrap.querySelector('.settings-rail').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) { SET.sec = b.dataset.sec; drawSettings(); } };
-  wrap.querySelector('.settings-pane').addEventListener('click', settingsClick);
-  wrap.querySelector('.settings-pane').addEventListener('change', settingsChange);
+  const pane = wrap.querySelector('.settings-pane');
+  pane.addEventListener('click', settingsClick);
+  pane.addEventListener('input', settingsInput);
   drawSettings();
-}
-function savedPill() {
-  saveCfg();
-  if (!SET) return;
-  let p = SET.wrap.querySelector('.saved-pill');
-  if (!p) { p = document.createElement('div'); p.className = 'saved-pill'; p.setAttribute('role', 'status'); p.innerHTML = `${ic('check')}Saved on this device`; SET.wrap.querySelector('.settings').appendChild(p); }
-  clearTimeout(p._t); p.style.opacity = 1; p._t = setTimeout(() => { p.style.opacity = 0; setTimeout(() => p.remove(), 250); }, 1600);
 }
 const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-tog="${key}" ${extra}></button>`;
 const seg = (key, val, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-seg="${key}" data-v="${v}" role="radio" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
+function saveBar() {
+  const d = isDirty();
+  return `<div class="set-bar${d ? ' dirty' : ''}"><span class="sb-note">${d ? 'You have unsaved changes' : 'All changes saved'}</span><button class="btn ghost" data-s="discard" ${d ? '' : 'disabled'}>Discard</button><button class="btn primary" data-s="save" ${d ? '' : 'disabled'}>Save changes</button></div>`;
+}
+function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
 function drawSettings() {
   const { wrap, sec } = SET;
   wrap.querySelector('.settings-rail').innerHTML = `<div class="sr-title">Settings</div>` + SECTIONS.map(([k, l, i]) => `<button class="nav ${k === sec ? 'sel' : ''}" data-sec="${k}" title="${l}">${ic(i)}<span class="lbl">${l}</span></button>`).join('');
   const pane = wrap.querySelector('.settings-pane');
   const keep = pane.dataset.sec === sec ? pane.scrollTop : 0;
   pane.dataset.sec = sec;
-  pane.innerHTML = `<div class="pane-inner">${({ general: setGeneral, storage: setStorage, sharing: setSharing, domains: setDomains, connections: setConnections, appearance: setAppearance, about: setAbout })[sec]()}</div>`;
+  pane.innerHTML = `<div class="pane-inner">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, about: setAbout })[sec]()}</div>${saveBar()}`;
   pane.scrollTop = keep;
+  if (sec === 'connections' && !CONN.loaded && !CONN.loading) loadConnections();
 }
+async function saveSettings() {
+  if (!DRAFT) return false;
+  const name = DRAFT.name.trim().slice(0, 60);
+  if (!name) { toast('Display name can’t be empty'); return false; }
+  const btn = SET && SET.wrap.querySelector('[data-s="save"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  if (name !== S.me.name) {
+    try { await q(sb.from('profiles').update({ display_name: name }).eq('id', S.me.id)); }
+    catch (e) { fail(e, 'Couldn’t save settings'); if (SET) syncBar(); return false; }
+    S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
+  }
+  const layoutChanged = DRAFT.cfg.defaultLayout !== CFG.defaultLayout;
+  CFG = cfgCopy(DRAFT.cfg); saveCfg(); applyCfg();
+  if (layoutChanged) UI.layout = CFG.defaultLayout;
+  DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
+  render(); if (SET) drawSettings();
+  toast('Settings saved');
+  return true;
+}
+function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); toast('Changes discarded'); }
 function setGeneral() {
+  const c = DRAFT.cfg;
   return `<h2>General</h2><p class="lede">Your profile and how Shelf opens.</p>
-  <div class="set-group"><div class="identity"><span class="av s56">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div></div>
-    <div class="set-row"><div class="k"><b>Display name</b><span>Shown in the sidebar and when you share</span></div><input class="inp inline" data-cfg="name" value="${esc(S.me.name)}" maxlength="60" aria-label="Display name"></div></div>
+  <div class="set-group"><div class="identity"><span class="av s56">${esc(initials(DRAFT.name || S.me.name))}</span><div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div></div>
+    <div class="set-row"><div class="k"><b>Display name</b><span>Shown in the sidebar and when you share</span></div><input class="inp inline" data-cfg="name" value="${esc(DRAFT.name)}" maxlength="60" aria-label="Display name"></div></div>
   <div class="set-group"><div class="set-group-title">Drive</div>
-    <div class="set-row"><div class="k"><b>Start page</b><span>What opens when you launch Shelf</span></div>${seg('startPage', CFG.startPage, [['drive', 'My Drive'], ['photos', 'Photos']])}</div>
-    <div class="set-row"><div class="k"><b>Default layout</b><span>Grid or list for files and folders</span></div>${seg('defaultLayout', CFG.defaultLayout, [['grid', 'Grid'], ['list', 'List']])}</div>
-    <div class="set-row"><div class="k"><b>Show file extensions</b><span>Like .pdf and .jpg after file names</span></div>${tog('showExtensions', CFG.showExtensions)}</div>
-    <div class="set-row"><div class="k"><b>Confirm before deleting forever</b><span>Ask first when you delete from Trash</span></div>${tog('confirmForever', CFG.confirmForever)}</div></div>`;
+    <div class="set-row"><div class="k"><b>Start page</b><span>What opens when you launch Shelf</span></div>${seg('startPage', c.startPage, [['drive', 'My Drive'], ['photos', 'Photos']])}</div>
+    <div class="set-row"><div class="k"><b>Default layout</b><span>Grid or list for files and folders</span></div>${seg('defaultLayout', c.defaultLayout, [['grid', 'Grid'], ['list', 'List']])}</div>
+    <div class="set-row"><div class="k"><b>Show file extensions</b><span>Like .pdf and .jpg after file names</span></div>${tog('showExtensions', c.showExtensions)}</div>
+    <div class="set-row"><div class="k"><b>Confirm before deleting forever</b><span>Ask first when you delete from Trash</span></div>${tog('confirmForever', c.confirmForever)}</div></div>`;
 }
 function breakdown() {
   const cats = [['Photos', '#4C8DFF', (x) => x.kind === 'image'], ['Videos', '#8DB6FF', (x) => x.kind === 'video'], ['Documents', '#ABABAB', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#6E6E6E', (x) => x.kind === 'audio'], ['Other', '#454545', () => true]];
@@ -1299,62 +1336,64 @@ function setStorage() {
     <div class="big-meter">${b.filter((x) => x.s).map((x) => `<i style="width:${(x.s / QUOTA * 100).toFixed(2)}%;background:${x.c}" title="${x.n}: ${fmtSize(x.s)}"></i>`).join('')}</div>
     <div class="legend">${b.map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
   <div class="set-group"><div class="set-group-title">Largest files</div>
-    ${big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${esc(whereLabel(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('')}</div>
+    ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${esc(whereLabel(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
   <div class="set-group"><div class="set-row"><div class="k"><b>Trash</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashSize || all().some((x) => x.trashed && mine(x)) ? '' : 'disabled'}>Empty trash</button></div></div>`;
 }
 function setSharing() {
+  const c = DRAFT.cfg;
   const sharedByMe = all().filter((x) => mine(x) && live(x) && (x.shares.length || x.link === 'anyone'));
   return `<h2>Sharing</h2><p class="lede">Defaults for new shares, and everything you’ve shared. Shelf doesn’t send invite emails yet: people find what you share in Shared with me when they sign in with that email.</p>
   <div class="set-group">
-    <div class="set-row"><div class="k"><b>Default permission</b><span>Used when you add people to a file or folder</span></div>${seg('defaultPerm', CFG.defaultPerm, [['view', 'Viewer'], ['edit', 'Editor']])}</div>
-    <div class="set-row"><div class="k"><b>Link access for new items</b><span>Applies to folders you create and files you upload</span></div>${seg('defaultLink', CFG.defaultLink, [['restricted', 'Restricted'], ['anyone', 'Anyone with link']])}</div>
-    <div class="set-row"><div class="k"><b>Share link address</b><span>Links use the Shelf address. Custom domains are a preview for now.</span></div><button class="btn sm" data-sec-go="domains">Domains</button></div></div>
+    <div class="set-row"><div class="k"><b>Default permission</b><span>Used when you add people to a file or folder</span></div>${seg('defaultPerm', c.defaultPerm, [['view', 'Viewer'], ['edit', 'Editor']])}</div>
+    <div class="set-row"><div class="k"><b>Link access for new items</b><span>Applies to folders you create and files you upload</span></div>${seg('defaultLink', c.defaultLink, [['restricted', 'Restricted'], ['anyone', 'Anyone with link']])}</div></div>
   <div class="set-group"><div class="set-group-title">Shared by you · ${sharedByMe.length}</div>
     ${sharedByMe.length ? sharedByMe.map((x) => `<div class="set-row">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${[x.shares.length ? `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}` : '', x.link === 'anyone' ? 'Anyone with the link' : ''].filter(Boolean).join(' · ')}</span></div><button class="btn sm" data-s="share" data-id="${x.id}">Manage</button></div>`).join('') : '<div class="set-row"><div class="k"><span>You haven’t shared anything yet.</span></div></div>'}</div>`;
 }
-const HOST_RE = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
-function setDomains() {
-  const ds = CFG.domains;
-  return `<h2>Domains</h2><p class="lede">Use your own domain for share links, like files.yourname.com. Preview: no DNS is changed, and verification is simulated.</p>
-  <div class="set-group"><div class="set-group-title">Add a domain</div>
-    <div class="set-row stack"><div class="add-line"><input class="inp" id="dom-in" placeholder="files.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Domain"><button class="btn primary" data-s="dom-add">Add domain</button></div><div class="err" id="dom-err"></div></div></div>
-  ${ds.length ? ds.map((d, i) => `<div class="set-group">
-    <div class="set-row">${ic('globe')}<div class="k"><b>${esc(d.domain)}</b><span>Added ${fmtDate(d.added)}${d.status === 'verified' && d.primary ? ' · used for share links' : ''}</span></div>${d.status === 'verified' ? `<span class="chip ok">${ic('check', 'xs')}Verified</span>` : d.status === 'checking' ? '<span class="chip blue">Checking…</span>' : '<span class="chip warn">Not verified</span>'}<button class="icon-btn sm" data-s="dom-more" data-i="${i}" aria-label="Domain actions">${ic('more')}</button></div>
-    ${d.status === 'verified' ? `<div class="set-row"><div class="k"><b>Use for share links</b><span>Copy link gives https://${esc(d.domain)}/s/…</span></div>${tog('primary', d.primary, `data-i="${i}"`)}</div>` : `
-    <div class="set-row stack"><ol class="steps">
-      <li><span class="num">1</span><div><b>Add a CNAME record</b><span>At your DNS provider, point the name to Shelf.</span>
-        <div class="dns"><span class="h">Type</span><span class="h nm">Name</span><span class="h">Value</span><span class="h"></span>
-          <code>CNAME</code><code class="nm">${esc(d.domain.split('.')[0])}</code><code title="joeynatale28-source.github.io">joeynatale28-source.github.io</code><button class="icon-btn sm" data-s="copy" data-v="joeynatale28-source.github.io" aria-label="Copy value">${ic('copy', 'sm')}</button></div></div></li>
-      <li><span class="num">2</span><div><b>Add a TXT record to prove it’s yours</b><span>This lets Shelf confirm you own the domain.</span>
-        <div class="dns"><span class="h">Type</span><span class="h nm">Name</span><span class="h">Value</span><span class="h"></span>
-          <code>TXT</code><code class="nm">_shelf.${esc(d.domain.split('.')[0])}</code><code title="${esc(d.token)}">${esc(d.token)}</code><button class="icon-btn sm" data-s="copy" data-v="${esc(d.token)}" aria-label="Copy value">${ic('copy', 'sm')}</button></div></div></li>
-      <li><span class="num">3</span><div><b>Verify</b><span>DNS changes can take a while to show up.</span><div style="margin-top:10px"><button class="btn sm primary" data-s="dom-verify" data-i="${i}" ${d.status === 'checking' ? 'disabled' : ''}>${d.status === 'checking' ? 'Checking DNS…' : 'Verify domain'}</button></div></div></li>
-    </ol></div>`}</div>`).join('') : `<div class="set-group"><div class="set-row"><div class="k"><span>No custom domains yet. Share links use the Shelf address.</span></div></div></div>`}`;
+
+// Connections (MCP): real grants and activity from the server. Connecting happens in the assistant (OAuth);
+// revoking here takes effect on the assistant's next request.
+const CONN = { loaded: false, loading: false, grants: [], log: [], err: '' };
+async function loadConnections() {
+  CONN.loading = true; CONN.err = '';
+  try {
+    const [g, l] = await Promise.all([
+      q(sb.from('mcp_grants').select('client_id,client_name,can_read,can_write,can_delete,granted_at,revoked_at,last_used_at').order('granted_at', { ascending: false })),
+      q(sb.from('mcp_audit').select('client_id,client_name,tool,target,result,created_at').order('created_at', { ascending: false }).limit(30)),
+    ]);
+    CONN.grants = g; CONN.log = l; CONN.loaded = true;
+  } catch (e) { CONN.err = errMsg(e); }
+  CONN.loading = false;
+  if (SET && SET.sec === 'connections') drawSettings();
 }
+const toolText = (l) => ({ list_files: l.target === 'My Drive' ? 'Listed My Drive' : 'Listed a folder', search_files: `Searched for “${l.target || ''}”`, read_file: `Read “${l.target || ''}”` })[l.tool] || l.tool;
 function setConnections() {
-  const cs = CFG.connections;
-  return `<h2>Connections (MCP)</h2><p class="lede">Assistants you connect can use Shelf through MCP. Each one only gets the access you grant, you can revoke it any time, and everything it does is logged. Preview: sample connections, no real server yet.</p>
-  <div class="set-group"><div class="set-group-title">Connected assistants</div>
-    ${cs.length ? cs.map((c, i) => `<div class="conn">
-      <div class="conn-h"><span class="av s40">${esc(initials(c.name))}</span><div class="k"><b>${esc(c.name)}</b><span>${c.status === 'revoked' ? `Revoked · ${fmtDate(c.revokedAt)}` : c.status === 'waiting' ? `Added ${fmtDate(c.added)} · waiting for first use` : `Connected ${fmtDate(c.added)} · last used ${fmtAgo(c.lastUsed)}`}</span></div>
-        ${c.status === 'revoked' ? `<button class="btn sm" data-s="conn-remove" data-i="${i}">Remove</button>` : `<button class="btn sm danger" data-s="conn-revoke" data-i="${i}">Revoke</button>`}</div>
-      ${c.status === 'revoked' ? '' : `<div class="grants">
-        <div class="grant"><div class="k"><b>Read</b><span>See and search your files, folders and photos</span></div>${tog('read', c.grants.read, `data-i="${i}"`)}</div>
-        <div class="grant"><div class="k"><b>Write</b><span>Create, rename, move and upload files</span></div>${tog('write', c.grants.write, `data-i="${i}"`)}</div></div>`}
-    </div>`).join('') : '<div class="set-row"><div class="k"><span>No assistants connected.</span></div></div>'}
-    <div class="set-row"><div class="k"><b>Add connection</b><span>Get a server address and setup key for an assistant</span></div><button class="btn sm primary" data-s="conn-add">${ic('plus')}Add connection</button></div></div>
-  <div class="set-group"><div class="set-group-title">Activity log</div>
-    ${CFG.log.slice().sort((a, b) => b.t - a.t).slice(0, 30).map((l) => `<div class="log-row"><span><b>${esc(l.who)}</b> · ${esc(l.text)}</span><time>${fmtDate(l.t)}</time></div>`).join('') || '<div class="log-row"><span>No activity yet.</span></div>'}</div>`;
+  const live1 = CONN.grants.filter((g) => !g.revoked_at), gone = CONN.grants.filter((g) => g.revoked_at);
+  const row = (g) => `<div class="conn"><div class="conn-h"><span class="av s40">${esc(initials(g.client_name || 'Assistant'))}</span><div class="k"><b>${esc(g.client_name || 'Assistant')}</b><span>${g.revoked_at ? `Revoked ${fmtDate(ms(g.revoked_at))}` : `Connected ${fmtDate(ms(g.granted_at))} · ${g.last_used_at ? 'last used ' + fmtAgo(ms(g.last_used_at)) : 'not used yet'}`}</span></div>
+      ${g.revoked_at ? `<button class="btn sm" data-s="conn-remove" data-c="${esc(g.client_id)}">Remove</button>` : `<button class="btn sm danger" data-s="conn-revoke" data-c="${esc(g.client_id)}">Revoke</button>`}</div>
+    ${g.revoked_at ? '' : `<div class="grants"><div class="grant"><div class="k"><b>Read</b><span>List, search and read the files in your Drive (not Trash, not items shared with you)</span></div><span class="chip ok">${ic('check', 'xs')}Allowed</span></div></div>`}</div>`;
+  return `<h2>Connections (MCP)</h2><p class="lede">Connect an assistant, like Claude, to your Drive through MCP. It gets only the access you approve, you can revoke it any time, and everything it does is logged below.</p>
+  <div class="set-group"><div class="set-group-title">Connect an assistant</div>
+    <div class="set-row stack"><ol class="steps">
+      <li><span class="num">1</span><div><b>Add Shelf as a custom connector</b><span>In your assistant, add a custom MCP connector with this server URL. In Claude: Settings → Connectors → Add custom connector.</span><div class="copy-line"><code>${MCP_URL}</code><button class="btn" data-s="copy" data-v="${MCP_URL}">${ic('copy')}Copy</button></div></div></li>
+      <li><span class="num">2</span><div><b>Approve it in Shelf</b><span>The assistant opens Shelf. Sign in if asked, check what it can do, and choose Allow.</span></div></li>
+      <li><span class="num">3</span><div><b>Revoke any time</b><span>Revoking here cuts the assistant off on its next request.</span></div></li>
+    </ol></div></div>
+  <div class="set-group"><div class="set-group-title">Connected assistants${CONN.loaded ? ' · ' + live1.length : ''}</div>
+    ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
+      : !CONN.loaded ? '<div class="set-row"><div class="k"><span>Loading…</span></div></div>'
+      : live1.length ? live1.map(row).join('') : '<div class="set-row"><div class="k"><span>No assistants connected.</span></div></div>'}</div>
+  ${gone.length ? `<div class="set-group"><div class="set-group-title">Revoked</div>${gone.map(row).join('')}</div>` : ''}
+  <div class="set-group"><div class="set-group-title">Activity</div>
+    ${CONN.log.length ? CONN.log.map((l) => `<div class="log-row"><span><b>${esc(l.client_name || 'Assistant')}</b> · ${esc(toolText(l))}</span><time>${fmtDate(ms(l.created_at))}</time></div>`).join('') : `<div class="log-row"><span>${CONN.loaded ? 'No activity yet.' : 'Loading…'}</span></div>`}</div>`;
 }
+const themeCard = (v, label, cur) => `<button class="theme-card ${cur === v ? 'sel' : ''}" data-seg="theme" data-v="${v}" role="radio" aria-checked="${cur === v}"><div class="tc-preview tc-${v}"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div><div class="tc-label">${label}${cur === v ? ' <small>On</small>' : ''}</div></button>`;
 function setAppearance() {
-  return `<h2>Appearance</h2><p class="lede">Shelf uses the dark theme.</p>
-  <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards">
-    <button class="theme-card sel" data-s="theme-dark" aria-pressed="true"><div class="tc-preview tc-dark"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div><div class="tc-label">Dark <small>On</small></div></button>
-    <button class="theme-card" disabled aria-disabled="true"><div class="tc-preview tc-light"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div><div class="tc-label">Light <small>Later</small></div></button>
-  </div></div>
+  const c = DRAFT.cfg;
+  return `<h2>Appearance</h2><p class="lede">Pick a theme. It previews right away and stays once you save.</p>
+  <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${themeCard('dark', 'Dark', c.theme)}${themeCard('light', 'Light', c.theme)}</div></div>
   <div class="set-group">
-    <div class="set-row"><div class="k"><b>Thumbnail size</b><span>Photo and file grids</span></div>${seg('thumbSize', CFG.thumbSize, [['comfortable', 'Large'], ['compact', 'Compact']])}</div>
-    <div class="set-row"><div class="k"><b>Reduce motion</b><span>Turn off animations</span></div>${tog('reduceMotion', CFG.reduceMotion)}</div></div>`;
+    <div class="set-row"><div class="k"><b>Thumbnail size</b><span>Photo and file grids</span></div>${seg('thumbSize', c.thumbSize, [['comfortable', 'Large'], ['compact', 'Compact']])}</div>
+    <div class="set-row"><div class="k"><b>Reduce motion</b><span>Turn off animations</span></div>${tog('reduceMotion', c.reduceMotion)}</div></div>`;
 }
 function setAbout() {
   const n = all().filter((x) => x.type === 'file' && mine(x)).length;
@@ -1363,111 +1402,102 @@ function setAbout() {
     <div class="set-row"><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">v1</span></div>
     <div class="set-row"><div class="k"><b>Files and photos</b><span>${n} ${n === 1 ? 'file' : 'files'} stored privately in Shelf’s storage. Only you and the people you share with can open them.</span></div></div>
     <div class="set-row"><div class="k"><b>Account</b><span>Signed in as ${esc(S.me.email)}. You stay signed in on this device until you sign out.</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
-    <div class="set-row"><div class="k"><b>Settings</b><span>Layout, theme, Domains and Connections are saved on this device only</span></div></div>
-    <div class="set-row"><div class="k"><b>Coming later</b><span>Google sign-in, custom domains and the Shelf MCP server</span></div></div></div>
+    <div class="set-row"><div class="k"><b>Settings</b><span>Your display name is saved to your account. Layout, theme and sharing defaults are saved on this device.</span></div></div></div>
   <div class="set-group"><div class="set-group-title">Data</div>
-    <div class="set-row"><div class="k"><b>Export settings</b><span>Download your settings as a JSON file</span></div><button class="btn sm" data-s="export">${ic('download')}Export</button></div>
-    <div class="set-row"><div class="k"><b>Reset settings</b><span>Go back to the default settings on this device</span></div><button class="btn sm danger" data-s="reset-cfg">Reset</button></div></div>`;
+    <div class="set-row"><div class="k"><b>Export settings</b><span>Download your saved settings as a JSON file</span></div><button class="btn sm" data-s="export">${ic('download')}Export</button></div>
+    <div class="set-row"><div class="k"><b>Reset settings</b><span>Stage the default settings. Nothing changes until you save.</span></div><button class="btn sm danger" data-s="reset-cfg">Reset</button></div></div>`;
 }
-function applyCfg() {
-  document.body.classList.toggle('compact', CFG.thumbSize === 'compact');
-  document.body.classList.toggle('calm', !!CFG.reduceMotion);
+function applyTheme(t) {
+  const light = t === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = light ? '#F6F5F1' : '#121212';
 }
-function logAct(who, text) { CFG.log.push({ t: Date.now(), who, text }); }
-function settingsChange(e) {
+function applyCfg(c) {
+  c = c || (DRAFT ? DRAFT.cfg : CFG);
+  document.body.classList.toggle('compact', c.thumbSize === 'compact');
+  document.body.classList.toggle('calm', !!c.reduceMotion);
+  applyTheme(c.theme);
+}
+function settingsInput(e) {
   const t = e.target;
-  if (t.dataset.cfg === 'name') {
-    const v = t.value.trim().slice(0, 60); const old = S.me.name; if (!v) { t.value = old; return toast('Name can’t be empty'); }
-    S.me.name = v; renderSide(); drawSettings();
-    q(sb.from('profiles').update({ display_name: v }).eq('id', S.me.id)).then(() => { if (S.people[S.me.id]) S.people[S.me.id].name = v; toast('Name saved'); }, (e) => { S.me.name = old; renderSide(); if (SET) drawSettings(); fail(e, 'Couldn’t save your name'); });
-  }
+  if (t.dataset.cfg === 'name' && DRAFT) { DRAFT.name = t.value; syncBar(); }
 }
 function settingsClick(e) {
-  const t = e.target.closest('button'); if (!t) return;
+  const t = e.target.closest('button'); if (!t || t.disabled) return;
   if (t.dataset.secGo) { SET.sec = t.dataset.secGo; return drawSettings(); }
-  if (t.dataset.seg) {
-    const k = t.dataset.seg, v = t.dataset.v; CFG[k] = v;
-    if (k === 'defaultLayout') { UI.layout = v; render(); }
-    if (k === 'thumbSize') applyCfg();
-    drawSettings(); savedPill(); return;
-  }
-  if (t.dataset.tog) {
-    const k = t.dataset.tog;
-    if (k === 'read' || k === 'write') {
-      const c = CFG.connections[+t.dataset.i]; c.grants[k] = !c.grants[k];
-      logAct('You', `Turned ${c.grants[k] ? 'on' : 'off'} ${k === 'read' ? 'Read' : 'Write'} for ${c.name}`);
-      if (!c.grants.read && !c.grants.write) toast(`${c.name} has no access now. Revoke it to disconnect fully.`);
-    } else if (k === 'primary') {
-      const d = CFG.domains[+t.dataset.i]; const on = !d.primary; CFG.domains.forEach((x) => { x.primary = false; }); d.primary = on;
-      toast(on ? `Share links now use ${d.domain}` : 'Share links use the Shelf address');
-    } else { CFG[k] = !CFG[k]; applyCfg(); if (k === 'showExtensions') render(); }
-    drawSettings(); savedPill(); return;
-  }
+  if (t.dataset.seg) { DRAFT.cfg[t.dataset.seg] = t.dataset.v; applyCfg(); drawSettings(); return; }
+  if (t.dataset.tog) { const k = t.dataset.tog; DRAFT.cfg[k] = !DRAFT.cfg[k]; applyCfg(); drawSettings(); return; }
   const a = t.dataset.s; if (!a) return;
   const x = t.dataset.id && it(t.dataset.id);
-  if (a === 'show') { SET.close(); go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); }
+  if (a === 'save') saveSettings();
+  else if (a === 'discard') discardSettings();
+  else if (a === 'show') { SET.close(); if (!SET) { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); } }
   else if (a === 'trash') { trash(x.id); drawSettings(); }
   else if (a === 'empty') emptyTrash(() => SET && drawSettings());
   else if (a === 'share') shareDialog(x.id);
   else if (a === 'copy') copy(t.dataset.v, 'Copied');
-  else if (a === 'dom-add') {
-    const inp = $('#dom-in'), err = $('#dom-err'); const v = inp.value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-    if (!HOST_RE.test(v)) { err.textContent = 'Enter a domain like files.example.com'; inp.classList.add('bad'); inp.focus(); return; }
-    if (CFG.domains.some((d) => d.domain === v)) { err.textContent = 'That domain is already added'; return; }
-    CFG.domains.push({ domain: v, status: 'pending', token: 'shelf-verify-' + Math.random().toString(36).slice(2, 10), added: Date.now(), primary: false });
-    drawSettings(); savedPill(); toast(`Added ${v}. Follow the steps to verify it.`);
-  }
-  else if (a === 'dom-verify') {
-    const d = CFG.domains[+t.dataset.i]; d.status = 'checking'; drawSettings();
-    setTimeout(() => { d.status = 'verified'; if (!CFG.domains.some((y) => y.primary)) d.primary = true; saveCfg(); if (SET && SET.sec === 'domains') drawSettings(); toast(`${d.domain} is verified (simulated)`); }, 1400);
-  }
-  else if (a === 'dom-more') {
-    const i = +t.dataset.i, d = CFG.domains[i];
-    openMenu(t, [d.status === 'verified' && { label: 'Mark as not verified', icon: 'restore', run: () => { d.status = 'pending'; d.primary = false; drawSettings(); savedPill(); } }, { label: 'Remove domain', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Remove domain?', text: `Share links will stop using ${d.domain}.`, ok: 'Remove', run: () => { CFG.domains.splice(i, 1); drawSettings(); savedPill(); toast(`Removed ${d.domain}`); } }) }]);
-  }
+  else if (a === 'conn-reload') { CONN.loaded = false; loadConnections(); drawSettings(); }
   else if (a === 'conn-revoke') {
-    const c = CFG.connections[+t.dataset.i];
-    confirmDialog({ title: `Revoke ${c.name}?`, text: `${c.name} will lose all access to Shelf right away. You can connect it again later.`, ok: 'Revoke', run: () => { c.status = 'revoked'; c.revokedAt = Date.now(); c.grants = { read: false, write: false }; logAct('You', `Revoked ${c.name}`); saveCfg(); drawSettings(); toast(`Revoked ${c.name}`); } });
+    const g = CONN.grants.find((y) => y.client_id === t.dataset.c); if (!g) return;
+    const name = g.client_name || 'this assistant';
+    confirmDialog({ title: `Revoke ${name}?`, text: `${name} loses all access to Shelf on its next request. To use it again, connect it again from the assistant.`, ok: 'Revoke', run: async () => {
+      try { await q(sb.from('mcp_grants').update({ revoked_at: new Date().toISOString() }).eq('client_id', g.client_id).eq('user_id', S.me.id)); toast(`Revoked ${name}`); }
+      catch (er) { fail(er, 'Couldn’t revoke'); }
+      loadConnections();
+    } });
   }
-  else if (a === 'conn-remove') { const i = +t.dataset.i; const c = CFG.connections[i]; CFG.connections.splice(i, 1); logAct('You', `Removed ${c.name} from the list`); drawSettings(); savedPill(); }
-  else if (a === 'conn-add') addConnection();
-  else if (a === 'theme-dark') toast('Dark theme is on');
+  else if (a === 'conn-remove') {
+    const g = CONN.grants.find((y) => y.client_id === t.dataset.c); if (!g) return;
+    q(sb.from('mcp_grants').delete().eq('client_id', g.client_id).eq('user_id', S.me.id)).then(() => { toast('Removed from the list'); loadConnections(); }, (er) => fail(er, 'Couldn’t remove'));
+  }
   else if (a === 'export') { saveBlob(new Blob([JSON.stringify(CFG, null, 2)], { type: 'application/json' }), 'shelf-settings.json'); toast('Exported shelf-settings.json'); }
   else if (a === 'signout') signOut();
-  else if (a === 'reset-cfg') confirmDialog({ title: 'Reset settings?', text: 'All settings, domains and connections go back to their defaults.', ok: 'Reset', run: () => { CFG = window.SHELF_SETTINGS(); saveCfg(); applyCfg(); UI.layout = CFG.defaultLayout; render(); drawSettings(); toast('Settings reset'); } });
+  else if (a === 'reset-cfg') { DRAFT.cfg = window.SHELF_SETTINGS(); applyCfg(); drawSettings(); toast('Defaults staged. Save changes to keep them.'); }
 }
-function addConnection() {
-  const g = { read: true, write: false };
-  openDialog({ title: 'Add connection', cls: 'wide', body: `<p>Connect an assistant or MCP client to Shelf. You choose what it can do, and can change or revoke it any time.</p>
-    <label class="field-l" for="cn-name">Assistant name</label><input id="cn-name" class="inp" placeholder="e.g. Claude" autocomplete="off"><div class="err" id="cn-err"></div>
-    <div class="group-t">Access</div>
-    <div class="grant" style="border-top:0"><div class="k"><b>Read</b><span>See and search your files, folders and photos</span></div><button class="tog on" role="switch" aria-checked="true" data-g="read"></button></div>
-    <div class="grant"><div class="k"><b>Write</b><span>Create, rename, move and upload files</span></div><button class="tog" role="switch" aria-checked="false" data-g="write"></button></div>`,
-    foot: `<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok>Continue</button>`,
-    onMount: (d, close) => {
-      d.addEventListener('click', (e) => { const b = e.target.closest('[data-g]'); if (!b) return; g[b.dataset.g] = !g[b.dataset.g]; b.classList.toggle('on', g[b.dataset.g]); b.setAttribute('aria-checked', g[b.dataset.g]); });
-      const go2 = () => {
-        const name = d.querySelector('#cn-name').value.trim();
-        if (!name) { d.querySelector('#cn-err').textContent = 'Enter a name'; d.querySelector('#cn-name').classList.add('bad'); return; }
-        if (!g.read && !g.write) { d.querySelector('#cn-err').textContent = 'Turn on Read or Write'; return; }
-        const key = 'shk_' + Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, '0')).join('');
-        const url = 'https://shelf.example/mcp';
-        CFG.connections.push({ id: uid('c'), name, kind: 'Assistant', grants: { ...g }, added: Date.now(), lastUsed: Date.now(), status: 'waiting' });
-        logAct('You', `Connected ${name} with ${[g.read && 'Read', g.write && 'Write'].filter(Boolean).join(' and ')}`);
-        saveCfg(); if (SET) drawSettings();
-        d.querySelector('.dlg-h h2').textContent = `Set up ${name}`;
-        d.querySelector('.dlg-b').innerHTML = `<p>Add Shelf to ${esc(name)} as a custom MCP connector.</p>
-          <ol class="steps"><li><span class="num">1</span><div><b>Server address</b><span>Paste this as the connector URL.</span><div class="copy-line"><code>${url}</code><button class="btn" data-c="${url}">${ic('copy')}Copy</button></div></div></li>
-          <li><span class="num">2</span><div><b>Setup key</b><span>Paste this when ${esc(name)} asks for a key. It’s shown once.</span><div class="copy-line"><code>${key}</code><button class="btn" data-c="${key}">${ic('copy')}Copy</button></div></div></li>
-          <li><span class="num">3</span><div><b>Approve</b><span>Shelf logs everything ${esc(name)} does. Revoke it any time in Settings → Connections.</span></div></li></ol>
-          <p style="margin-top:16px;font-size:12.5px;color:var(--ink3)">Preview: the address and key are samples. The Shelf MCP server comes later.</p>`;
-        d.querySelector('.dlg-f').innerHTML = `<button class="btn primary" data-done>Done</button>`;
-        d.querySelector('[data-done]').onclick = close;
-        d.querySelector('.dlg-b').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) copy(b.dataset.c, 'Copied'); };
-        toast(`Added ${name}`);
+
+// ---------- OAuth consent (an assistant asking to connect through MCP) ----------
+// Supabase Auth sends the person to <site>/oauth/consent?authorization_id=…; 404.html hands that to this page.
+const OAUTH_KEY = 'shelf.oauthConsent';
+(function captureConsent() {
+  const p = new URLSearchParams(location.search); const id = p.get('authorization_id');
+  if (id && (p.has('oauth_consent') || /\/oauth\/consent\/?$/.test(location.pathname))) sessionStorage.setItem(OAUTH_KEY, id);
+})();
+async function maybeConsent() {
+  const id = sessionStorage.getItem(OAUTH_KEY); if (!id) return;
+  sessionStorage.removeItem(OAUTH_KEY);
+  let d;
+  try { const r = await sb.auth.oauth.getAuthorizationDetails(id); if (r.error) throw r.error; d = r.data; if (!d) throw Error('Authorization request not found'); }
+  catch (e) { return openDialog({ title: 'Couldn’t connect the assistant', body: `<p>${esc(errMsg(e))}. Start the connection again from your assistant.</p>`, foot: '<button class="btn primary" data-cancel>OK</button>' }); }
+  if (!('authorization_id' in d)) { if (d.redirect_url) location.assign(d.redirect_url); return; }
+  const cid = String((d.client && (d.client.id || d.client.client_id)) || '');
+  const name = String((d.client && d.client.name) || 'An assistant').slice(0, 80);
+  let host = ''; try { host = new URL(d.redirect_uri).host; } catch (e) {}
+  if (!cid) return toast('The assistant couldn’t be identified. Try connecting again.');
+  openDialog({ title: `Connect ${name} to Shelf`, cls: 'wide',
+    body: `<p><b>${esc(name)}</b>${host ? ` (${esc(host)})` : ''} wants to use your Shelf Drive through MCP.</p>
+      <div class="person" style="margin:14px 0"><span class="av s32">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div></div>
+      <div class="group-t">It will be able to</div>
+      <div class="grant" style="border-top:0"><div class="k"><b>Read your Drive</b><span>List, search and read the files and folders you own. Not Trash, and not items other people shared with you.</span></div><span class="chip ok">${ic('check', 'xs')}Read</span></div>
+      <p style="margin-top:14px;font-size:12.5px;color:var(--ink3)">It can’t change, upload or delete anything. Everything it does is logged in Settings → Connections, where you can revoke it any time.</p>
+      <div class="err" id="oc-err" role="alert"></div>`,
+    foot: '<button class="btn ghost" data-deny>Cancel</button><button class="btn primary" data-allow>Allow access</button>',
+    onMount: (dl, close) => {
+      const allow = dl.querySelector('[data-allow]'), deny = dl.querySelector('[data-deny]'), err = dl.querySelector('#oc-err');
+      allow.onclick = async () => {
+        allow.disabled = deny.disabled = true; err.textContent = '';
+        try {
+          await q(sb.from('mcp_grants').upsert({ user_id: S.me.id, client_id: cid, client_name: name, can_read: true, can_write: false, can_delete: false, revoked_at: null, granted_at: new Date().toISOString() }, { onConflict: 'user_id,client_id' }));
+          const r = await sb.auth.oauth.approveAuthorization(id); if (r.error) throw r.error;
+          if (!r.data || !r.data.redirect_url) throw Error('Approval did not return to the assistant');
+          CONN.loaded = false; dl.querySelector('.dlg-b').innerHTML = `<p>${esc(name)} is connected. Returning you to ${esc(name)}…</p>`; dl.querySelector('.dlg-f').innerHTML = '';
+          location.assign(r.data.redirect_url);
+        } catch (e) { err.textContent = errMsg(e); allow.disabled = deny.disabled = false; }
       };
-      d.querySelector('[data-ok]').onclick = go2;
-      d.querySelector('#cn-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') go2(); });
+      deny.onclick = async () => {
+        allow.disabled = deny.disabled = true;
+        try { const r = await sb.auth.oauth.denyAuthorization(id); if (r.error) throw r.error; close(); if (r.data && r.data.redirect_url) location.assign(r.data.redirect_url); }
+        catch (e) { err.textContent = errMsg(e); allow.disabled = deny.disabled = false; }
+      };
     } });
 }
 
@@ -1634,6 +1664,7 @@ async function enterApp(user) {
   try { await loadAll(); cleanupStale(); }
   catch (e) { $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
   route();
+  maybeConsent();
 }
 // Uploads that never finished (closed tab, lost connection) leave a placeholder row: tidy up your own after a day
 async function cleanupStale() {
