@@ -8,7 +8,7 @@ Live: https://joeynatale28-source.github.io/shelf/
 
 Shelf runs on its own Supabase project (`kludemjewcxntajkyvly`, named "Shelf"). Nothing is shared with Daylight's or Letter's projects.
 
-- **Auth**: email and password, with email confirmation and password reset. Sessions persist on the device until you sign out. "Continue with Google" is on the sign-in screen but not connected yet.
+- **Auth**: sign in only, with email and password, plus password reset. There is no sign-up in the app: accounts are created in the Supabase dashboard (Authentication → Users → Add user, with "Auto Confirm User" ticked). The `on_auth_user_created` trigger gives every new user a profile and a storage-usage row. Sessions persist on the device until you sign out. "Continue with Google" is on the sign-in screen but not connected yet.
 - **Database**: `profiles`, `folders`, `files`, `shares`, `share_link_members`, `storage_usage`, `albums`, `album_photos`. Row Level Security is on for every table. You can read a file or folder only if you own it, it (or a folder above it) is shared with your email, or you opened a share link for it that still exists.
 - **Storage**: one private bucket, `files`. Objects live at `<owner id>/<file id>`. Storage policies follow the `files` table, so a revoked share stops working on the next request.
 - **Quota**: 15 GB per user, enforced in the database. Usage is the real stored size of every file you own (Trash included).
@@ -19,7 +19,7 @@ All SQL is in `supabase/migrations/`, in order. Apply it with the Supabase CLI (
 ### One-time project settings (Supabase dashboard)
 
 - Auth → URL Configuration: Site URL `https://joeynatale28-source.github.io/shelf/`, and add the same URL under Redirect URLs. Confirmation and reset emails link there.
-- Auth → Providers → Email: keep "Confirm email" on. Sharing by email relies on it.
+- Auth → Providers → Email: keep "Confirm email" on (sharing by email relies on it), and turn off "Allow new users to sign up" so nobody can create an account through the API.
 
 ## Run it locally
 
