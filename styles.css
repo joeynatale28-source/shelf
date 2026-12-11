@@ -86,10 +86,20 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .tree-row .fi { width: 17px; height: 17px; color: var(--ink2); }
 .tree-row .caret { width: 24px; height: 24px; margin: 0; }
 .side-sep { height: 1px; background: var(--line); margin: 10px 12px; }
-.side .nav { min-height: 40px; padding-left: 32px; }
+.side .nav { min-height: 42px; padding: 0 16px; border-radius: var(--pill); gap: 14px; }
+.side-scroll { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; }
 .side .nav > .svg { width: 17px; height: 17px; }
-.storage { padding: 16px 22px 18px; border-top: 1px solid var(--line); cursor: pointer; transition: background var(--fast) var(--ease); display: block; width: 100%; text-align: left; }
-.storage:hover { background: var(--hover); }
+.storage { padding: 14px 12px 16px; border-top: 1px solid var(--line); }
+.storage-main { display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: var(--r-sm); transition: background var(--fast) var(--ease); }
+.storage-main:hover { background: var(--hover); }
+.more-storage { margin: 8px 0 0 10px; height: 32px; padding: 0 14px; border-radius: var(--pill); box-shadow: inset 0 0 0 1px var(--line2); color: var(--accent-ink); font-size: 12.5px; font-weight: 550; transition: background var(--fast) var(--ease); }
+.more-storage:hover { background: var(--accent-soft); }
+/* + New: the main create action */
+.new-wrap { padding: 4px 12px 10px; }
+.new-btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px 0 16px; border-radius: 16px; background: var(--accent); color: #fff; font-weight: 600; font-size: 14.5px; transition: filter var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.new-btn .svg { width: 20px; height: 20px; stroke-width: 2.2; }
+.new-btn:hover { filter: brightness(1.08); }
+.new-btn:active { transform: scale(.97); }
 .storage .row1 { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ink2); margin-bottom: 8px; }
 .meter { height: 6px; border-radius: var(--pill); background: var(--fill); overflow: hidden; display: flex; }
 .meter i { display: block; height: 100%; background: var(--accent); transition: width var(--slow) var(--ease); }

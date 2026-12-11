@@ -64,8 +64,7 @@ const P = {
   check2: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
 };
 const ic = (name, cls = '') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || P.file}</svg>`;
-// Folders are monochrome: one neutral outline everywhere (the only blue is the active item)
-const folderIc = (_ignored, cls = 'fi') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P.drive}</svg>`;
+const folderIc = (color, cls = 'fi') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true" style="color:${color || 'var(--ink2)'}"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" fill-opacity=".22"/></svg>`;
 const COLORS = [null, '#4C8DFF', '#4DBDB3', '#7CB86A', '#E0AE57', '#E5534B', '#E57FA6', '#A58BEF'];
 const COLOR_NAMES = ['No color', 'Blue', 'Teal', 'Green', 'Amber', 'Red', 'Pink', 'Purple'];
 
@@ -101,7 +100,7 @@ function dateGroup(t) {
 const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 
 // ---------- State ----------
-const DRIVE_KEY = 'shelf.drive.v1', SET_KEY = 'shelf.settings.v1';
+const DRIVE_KEY = 'shelf.drive.v2', SET_KEY = 'shelf.settings.v1';
 let S, CFG;
 function loadDrive() {
   try { const raw = sessionStorage.getItem(DRIVE_KEY); if (raw) return JSON.parse(raw); } catch (e) {}
@@ -196,47 +195,33 @@ function uploadTarget() {
 const folderLabel = (id) => id === 'root' ? 'My Drive' : (it(id) ? it(id).name : 'My Drive');
 
 // ---------- Render: sidebar ----------
-const chev = (id, has, open, label) => `<button class="caret ${has ? '' : 'none'} ${open ? 'open' : ''}" data-act="toggle" data-id="${id}" ${has ? '' : 'tabindex="-1" aria-hidden="true"'} aria-label="${open ? 'Collapse' : 'Expand'} ${esc(label)}">${ic('chevR')}</button>`;
-const hasSub = (id) => kids(id).some((x) => x.type === 'folder' && live(x) && mine(x));
-function treeHtml(parent, depth) {
-  const folders = kids(parent).filter((x) => x.type === 'folder' && live(x) && mine(x)).sort((a, b) => a.name.localeCompare(b.name));
-  return folders.map((f) => {
-    const sub = hasSub(f.id), open = sub && UI.expanded.has(f.id);
-    const sel = UI.route.view === 'drive' && UI.route.id === f.id && !UI.q;
-    return `<div class="tree-row ${sel ? 'sel' : ''}" style="--d:${depth}" data-go="#/drive/${f.id}" data-drop="${f.id}" data-ctx="${f.id}" draggable="true" data-drag="${f.id}" role="button" tabindex="0" title="${esc(f.name)}" ${sel ? 'aria-current="page"' : ''}>
-      ${chev(f.id, sub, open, f.name)}${folderIc()}<span class="ell">${esc(f.name)}</span></div>
-      ${open ? treeHtml(f.id, depth + 1) : ''}`;
-  }).join('');
-}
+// Sidebar: Google Drive-style buttons. No folder tree: folders open from the grid and breadcrumbs.
 function renderSide() {
   const r = UI.route, q = UI.q;
-  const inDrive = !q && r.view === 'drive';
-  const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav ${sel ? 'sel' : ''}" data-go="${hash}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
-  const rootOpen = inDrive && UI.expanded.has('root');
   const trashCount = all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))).length;
+  const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav ${sel ? 'sel' : ''}" data-go="${hash}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
   const u = used();
-  const rootSel = inDrive && r.id === 'root';
   $('#side').innerHTML = `
     <div class="brand"><span class="brand-mark">${'<svg class="svg" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h9"/></svg>'}</span><b>Shelf</b></div>
-    <div class="side-scroll">
-      <div class="side-label">My Drive</div>
-      <div class="tree-row root ${rootSel ? 'sel' : ''}" style="--d:0" data-go="#/drive" data-drop="root" role="button" tabindex="0" ${rootSel ? 'aria-current="page"' : ''}>${chev('root', true, rootOpen, 'My Drive folders')}${ic('drive', 'fi')}<span class="ell">My Drive</span></div>
-      ${rootOpen ? treeHtml('root', 1) : ''}
-      <div class="side-sep"></div>
-      <div class="side-label">Library</div>
+    <div class="new-wrap"><button class="new-btn" data-act="new-menu" aria-haspopup="menu">${ic('plus')}<span>New</span></button></div>
+    <nav class="side-scroll" aria-label="Sections">
+      ${nav('drive', 'My Drive', 'drive', '#/drive', 'data-drop="root"')}
       ${nav('photos', 'Photos', 'photos', '#/photos')}
       ${nav('shared', 'Shared with me', 'shared', '#/shared')}
       ${nav('starred', 'Starred', 'star', '#/starred')}
       ${nav('recent', 'Recent', 'recent', '#/recent')}
       ${nav('trash', 'Trash', 'trash', '#/trash', 'data-drop="trash"')}
+    </nav>
+    <div class="storage">
+      <button class="storage-main" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used">
+        <div class="row1">${ic('disk', 'sm')}<span>Storage</span></div>
+        <div class="meter"><i style="width:${Math.max(1.5, u / QUOTA * 100).toFixed(1)}%"></i></div>
+        <small>${fmtSize(u)} of 15 GB used</small>
+      </button>
+      <button class="more-storage" data-act="more-storage">Get more storage</button>
     </div>
-    <button class="storage" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used">
-      <div class="row1">${ic('disk', 'sm')}<span>Storage</span></div>
-      <div class="meter"><i style="width:${Math.max(1.5, u / QUOTA * 100).toFixed(1)}%"></i></div>
-      <small>${fmtSize(u)} of 15 GB used</small>
-    </button>
     <div class="me">
-      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(CFG.name)}"><span class="av s32">${esc(initials(CFG.name))}</span><span class="who"><b>${esc(CFG.name)}</b><span>${esc(S.me.email)}</span></span></button>
+      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(CFG.name)}"><span class="av s32">${esc((CFG.name.trim()[0] || '?').toUpperCase())}</span><span class="who"><b>${esc(CFG.name)}</b><span>${esc(S.me.email)}</span></span></button>
       <button class="icon-btn sm tip" data-act="settings" data-sec="general" aria-label="Settings" title="Settings" data-tip="Settings">${ic('gear')}</button>
     </div>`;
 }
@@ -548,6 +533,7 @@ function itemMenu(id, at) {
     own && { label: 'Move to…', icon: 'move', run: () => moveDialog(id) },
     { label: 'Share', icon: 'share', run: () => shareDialog(id) },
     { label: x.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => star(id) },
+    folder && own && { head: 'Folder color' }, folder && own && { swatches: true, value: x.color, pick: (c, i) => { x.color = c; save(); render(); toast(c ? `${x.name} is now ${COLOR_NAMES[i].toLowerCase()}` : `Removed color from ${x.name}`); } },
     { sep: true },
     own ? { label: 'Move to Trash', icon: 'trash', danger: true, run: () => trash(id) } : { label: 'Remove from Shared with me', icon: 'x', danger: true, run: () => unshareMe(id) },
   ]);
@@ -620,13 +606,16 @@ function moveDialog(id) {
     } });
 }
 function newFolder(parent = uploadTarget(), after) {
+  let color = null;
   promptDialog({ title: 'New folder', label: `Name · in ${folderLabel(parent)}`, value: 'Untitled folder', ok: 'Create',
+    extra: `<label class="field-l">Color</label><div class="swatches" id="nf-sw">${COLORS.map((c, i) => `<button class="sw ${c ? '' : 'none'} ${i === 0 ? 'on' : ''}" style="--c:${c || 'transparent'}" data-c="${c || ''}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"><i></i></button>`).join('')}</div>`,
     run: (v) => {
-      const f = newItem({ type: 'folder', name: v, parent });
+      const f = newItem({ type: 'folder', name: v, parent, color });
       UI.expanded.add(parent); save();
       if (after) after(f); else { render(); toast(`Created “${v}” in ${folderLabel(parent)}`); }
       flash(f.id);
     } });
+  const sw = $('#nf-sw'); if (sw) sw.onclick = (e) => { const b = e.target.closest('.sw'); if (!b) return; $$('.sw', sw).forEach((s) => s.classList.remove('on')); b.classList.add('on'); color = b.dataset.c || null; };
 }
 function flash(id) { requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px #4C8DFF' }, { boxShadow: 'inset 0 0 0 1px rgba(255,255,255,.08)' }], { duration: 1400 }); } }); }
 
@@ -1234,6 +1223,8 @@ const ACT = {
   settings: (b) => openSettings(b.dataset.sec),
   profile: (b) => openMenu(b, [{ head: S.me.email }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Storage', icon: 'disk', run: () => openSettings('storage') }, { sep: true }, { label: 'Sign out', icon: 'signout', run: signOut }]),
   'upload-photos': () => $('#pick-photos').click(),
+  'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
+  'more-storage': () => { openSettings('storage'); toast('Preview: there are no storage plans yet. You can free up space from Largest files.'); },
   'sort-menu': (b) => openMenu(b, [{ head: 'Sort by' }, ...[['name', 'Name'], ['date', 'Date ' + dateWord().toLowerCase()], ['size', 'Size']].map(([k, l]) => ({ label: l, check: UI.sort.key === k, run: () => { if (UI.sort.key !== k) { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); } })), { sep: true }, { label: 'Ascending', icon: 'chevU', check: UI.sort.dir > 0, run: () => { UI.sort.dir = 1; renderContent(); } }, { label: 'Descending', icon: 'chevD', check: UI.sort.dir < 0, run: () => { UI.sort.dir = -1; renderContent(); } }]),
   sort: (b) => { const k = b.dataset.k; if (UI.sort.key === k) UI.sort.dir *= -1; else { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); },
   restore: (b) => restore(b.dataset.id),
