@@ -1558,16 +1558,19 @@ new MutationObserver(() => { $$('#content img:not(.loaded)').forEach((im) => { i
 $('#side-scrim').onclick = () => document.body.classList.remove('side-open');
 addEventListener('hashchange', route);
 
-// ---------- Account: sign in, sign up, reset password, sign out ----------
+// ---------- Account: sign in, reset password, sign out (no sign-up: accounts are made in the Supabase dashboard) ----------
 const BRAND = '<span class="brand-mark"><svg class="svg" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h9"/></svg></span>';
 const G_IC = '<svg class="svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12.2c0-.6-.1-1.2-.2-1.7H12v3.3h4.8a4.1 4.1 0 0 1-1.8 2.7v2.2h2.9c1.7-1.6 2.6-3.9 2.6-6.5z"/><path d="M12 21c2.4 0 4.4-.8 5.9-2.2L15 16.5c-.8.5-1.8.9-3 .9-2.3 0-4.3-1.6-5-3.7H4v2.3A9 9 0 0 0 12 21z"/><path d="M7 13.7a5.4 5.4 0 0 1 0-3.4V8H4a9 9 0 0 0 0 8z"/><path d="M12 6.6c1.3 0 2.5.5 3.4 1.3L18 5.4A9 9 0 0 0 4 8l3 2.3c.7-2.1 2.7-3.7 5-3.7z"/></svg>';
 const LINK_KEY = 'shelf.pendingLink';
 let AUTH = null;
 function authMsg(e) {
   const m = errMsg(e);
-  if (/invalid login credentials/i.test(m)) return 'Wrong email or password';
-  if (/email not confirmed/i.test(m)) return 'Confirm your email first: open the link we sent you, then sign in.';
-  if (/already registered|already been registered/i.test(m)) return 'There’s already an account with this email. Sign in instead.';
+  // Supabase gives the same answer for a wrong password and an unknown email, on purpose, so nobody can probe which emails have accounts
+  if (/invalid login credentials/i.test(m)) return 'That email and password don’t match a Shelf account. Check the password, or that this email has an account.';
+  if (/email not confirmed/i.test(m)) return 'This account isn’t confirmed yet. Ask the Shelf owner to confirm it, or open the confirmation email, then sign in.';
+  if (/user is banned|banned/i.test(m)) return 'This account has been turned off. Ask the Shelf owner.';
+  if (/signups? not allowed|signup is disabled/i.test(m)) return 'Shelf accounts are created by the owner. Ask them for one.';
+  if (/failed to fetch|network/i.test(m)) return 'Can’t reach Shelf. Check your connection and try again.';
   if (/rate limit|too many/i.test(m)) return 'Too many tries. Wait a minute and try again.';
   return m;
 }
@@ -1575,21 +1578,19 @@ function showAuth(mode = 'in', note = '') {
   closeMenu(); layers.slice().reverse().forEach((l) => l.close());
   if (!AUTH) { AUTH = document.createElement('div'); AUTH.className = 'signed-out'; AUTH.setAttribute('role', 'dialog'); AUTH.setAttribute('aria-modal', 'true'); AUTH.setAttribute('aria-label', 'Sign in to Shelf'); document.body.appendChild(AUTH); }
   const linkNote = localStorage.getItem(LINK_KEY) ? 'Sign in to open the item that was shared with you.' : '';
-  const t = { in: ['Sign in to Shelf', linkNote || 'Your Drive and Photos, in one place.'], up: ['Create your account', 'Use any email. We’ll send a link to confirm it.'], reset: ['Reset your password', 'We’ll email you a link to choose a new one.'], newpw: ['Choose a new password', 'At least 8 characters.'], sent: ['Check your email', note], loading: ['', ''] }[mode];
+  const t = { in: ['Sign in to Shelf', linkNote || 'Your Drive and Photos, in one place.'], reset: ['Reset your password', 'We’ll email you a link to choose a new one.'], newpw: ['Choose a new password', 'At least 8 characters.'], sent: ['Check your email', note], loading: ['', ''] }[mode];
   AUTH.dataset.mode = mode;
   if (mode === 'loading') { AUTH.innerHTML = `<div class="so-card">${BRAND}<p>Loading…</p></div>`; return; }
   AUTH.innerHTML = `<form class="so-card auth" novalidate>${BRAND}<h1>${t[0]}</h1><p>${esc(t[1])}</p>
     ${mode === 'sent' ? `<button type="button" class="btn primary wide" data-mode="in">Back to sign in</button>` : `
-    ${mode === 'up' ? `<label class="field-l" for="au-name">Name</label><input id="au-name" class="inp" autocomplete="name" maxlength="60" placeholder="Your name">` : ''}
     ${mode !== 'newpw' ? `<label class="field-l" for="au-email">Email</label><input id="au-email" class="inp" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>` : ''}
-    ${mode === 'in' || mode === 'up' || mode === 'newpw' ? `<label class="field-l" for="au-pw">Password</label><input id="au-pw" class="inp" type="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}" minlength="8" required ${mode !== 'in' ? 'placeholder="At least 8 characters"' : ''}>` : ''}
+    ${mode === 'in' || mode === 'newpw' ? `<label class="field-l" for="au-pw">Password</label><input id="au-pw" class="inp" type="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}" minlength="8" required ${mode !== 'in' ? 'placeholder="At least 8 characters"' : ''}>` : ''}
     <div class="err" id="au-err" role="alert">${esc(note)}</div>
-    <button type="submit" class="btn primary wide">${{ in: 'Sign in', up: 'Create account', reset: 'Send reset link', newpw: 'Save password' }[mode]}</button>
+    <button type="submit" class="btn primary wide">${{ in: 'Sign in', reset: 'Send reset link', newpw: 'Save password' }[mode]}</button>
     ${mode === 'in' ? `<button type="button" class="link-btn" data-mode="reset">Forgot password?</button>
       <div class="or"><span>or</span></div>
-      <button type="button" class="btn wide" data-google>${G_IC}Continue with Google</button>
-      <p class="switch">New to Shelf? <button type="button" class="link-btn" data-mode="up">Create an account</button></p>` : ''}
-    ${mode === 'up' || mode === 'reset' ? `<p class="switch">${mode === 'up' ? 'Have an account?' : 'Remembered it?'} <button type="button" class="link-btn" data-mode="in">Sign in</button></p>` : ''}`}
+      <button type="button" class="btn wide" data-google>${G_IC}Continue with Google</button>` : ''}
+    ${mode === 'reset' ? `<p class="switch">Remembered it? <button type="button" class="link-btn" data-mode="in">Sign in</button></p>` : ''}`}
   </form>`;
   const f = AUTH.querySelector('form'), err = AUTH.querySelector('#au-err');
   AUTH.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const em = AUTH.querySelector('#au-email'); const v = em ? em.value : ''; showAuth(b.dataset.mode); const n = AUTH.querySelector('#au-email'); if (n && v) n.value = v; }; });
@@ -1598,16 +1599,12 @@ function showAuth(mode = 'in', note = '') {
     e.preventDefault(); err.textContent = '';
     const email = (AUTH.querySelector('#au-email') || {}).value?.trim().toLowerCase(), pw = (AUTH.querySelector('#au-pw') || {}).value || '';
     if (mode !== 'newpw' && !EMAIL_RE.test(email || '')) { err.textContent = 'Enter a valid email address'; return; }
-    if ((mode === 'up' || mode === 'newpw') && pw.length < 8) { err.textContent = 'Use at least 8 characters'; return; }
+    if (mode === 'newpw' && pw.length < 8) { err.textContent = 'Use at least 8 characters'; return; }
     if (mode === 'in' && !pw) { err.textContent = 'Enter your password'; return; }
     const btn = f.querySelector('[type=submit]'); btn.disabled = true; const lbl = btn.textContent; btn.textContent = 'One moment…';
     try {
       if (mode === 'in') { await q(sb.auth.signInWithPassword({ email, password: pw })); }
-      else if (mode === 'up') {
-        const name = AUTH.querySelector('#au-name').value.trim();
-        const d = await q(sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: appUrl(), data: { display_name: name || email.split('@')[0] } } }));
-        if (!d.session) return showAuth('sent', `We sent a confirmation link to ${email}. Open it on this device to finish, then sign in.`);
-      } else if (mode === 'reset') { await q(sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })); return showAuth('sent', `If ${email} has a Shelf account, a reset link is on its way.`); }
+      else if (mode === 'reset') { await q(sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })); return showAuth('sent', `If ${email} has a Shelf account, a reset link is on its way.`); }
       else if (mode === 'newpw') { await q(sb.auth.updateUser({ password: pw })); hideAuth(); toast('Password updated'); if (!UI.loaded) enterApp((await sb.auth.getUser()).data.user); }
     } catch (ex) { err.textContent = authMsg(ex); }
     if (btn.isConnected) { btn.disabled = false; btn.textContent = lbl; }
