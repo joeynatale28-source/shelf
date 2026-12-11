@@ -28,12 +28,12 @@ window.SHELF_SAMPLE = () => {
   const file = (name, parent, kind, size, modified, extra) => add(Object.assign({ type: 'file', name, parent, kind, size, modified }, extra));
 
   // ---------- My Drive ----------
-  const school = folder('School', 'root', '#4C8DFF', ago(0, 3), { id: 'f-school' });
-  const swim = folder('Swim', 'root', '#4DBDB3', ago(1, 2), { id: 'f-swim',
+  const school = folder('School', 'root', null, ago(0, 3), { id: 'f-school' });
+  const swim = folder('Swim', 'root', null, ago(1, 2), { id: 'f-swim',
     shares: [{ email: 'coach.rivera@example.com', name: 'Coach Rivera', perm: 'view' }] });
-  const photos = folder('Photos', 'root', '#E0AE57', ago(0, 1), { id: 'f-photos' });
-  const projects = folder('Projects', 'root', '#A58BEF', ago(3), { id: 'f-projects' });
-  const music = folder('Music', 'root', '#E57FA6', ago(6), { id: 'f-music' });
+  const photos = folder('Photos', 'root', null, ago(0, 1), { id: 'f-photos' });
+  const projects = folder('Projects', 'root', null, ago(3), { id: 'f-projects' });
+  const music = folder('Music', 'root', null, ago(6), { id: 'f-music' });
 
   const chem = folder('Chemistry', school, null, ago(0, 3));
   const labs = folder('Lab reports', chem, null, ago(2), {

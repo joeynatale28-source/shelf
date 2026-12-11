@@ -23,7 +23,7 @@ python3 -m http.server   # or: npx serve .
 
 ## What works
 
-- **My Drive**: folder tree in the sidebar, breadcrumbs, grid and list views, sort by name, date or size. Create, rename, color, move (drag onto a folder, breadcrumb or sidebar, or "Move to…"), star and delete folders and files. Nesting works.
+- **My Drive**: folder tree in the sidebar, breadcrumbs, grid and list views, sort by name, date or size. Create, rename, move (drag onto a folder, breadcrumb or sidebar, or "Move to…"), star and delete folders and files. Nesting works.
 - **Preview**: images, PDFs, text, and uploaded audio/video open in an in-app viewer with previous/next, info, star, share, download and delete.
 - **Upload**: Upload button (files or a folder) or drag and drop anywhere. Upload panel with per-file progress, then done. Folder uploads keep their structure. Uploads go to the current folder.
 - **Photos**: timeline grouped by Today, This week, This month and then by month. Favorites, albums (create, add photos, rename, delete), multi-select, full-screen lightbox. Images uploaded to Drive show up here.
