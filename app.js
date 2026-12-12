@@ -1599,7 +1599,7 @@ async function maybeConsent() {
       <p class="oc-redirect">Requesting app: ${esc(host)}</p>
       <div class="oc-account"><span class="av s40">${esc(initials(S.me.name))}</span><span><small>Signed in as</small><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></div>
       <p class="oc-allow">This will allow ${esc(name)} to</p>
-      <div class="oc-perms">${sw('read', 'Read my files and photos', 'See, search and open the files and folders in your Drive.')}${sw('write', 'Add and change files', 'Create folders and text files, rename, move, star, and restore items from Trash.')}${sw('del', 'Delete files', 'Move items to Trash, and permanently delete items that are already in Trash.', ' <span class="oc-sensitive">Sensitive</span>')}</div>
+      <div class="oc-perms">${sw('read', 'Read my files and photos', 'See, search and open the files and folders in your Drive.')}${sw('write', 'Add and change files', 'Create folders, upload any file up to 100 MB, rename, move, star, and restore items from Trash.')}${sw('del', 'Delete files', 'Move items to Trash, and permanently delete items that are already in Trash.', ' <span class="oc-sensitive">Sensitive</span>')}</div>
       <p class="oc-summary" id="oc-sum"></p><div class="err" id="oc-err" role="alert"></div>
       <p class="oc-foot">You can disconnect ${esc(name)} from your Shelf account at any time in Settings → Connections.</p>`,
     foot: '<button class="btn ghost" data-deny>Cancel</button><button class="btn primary" data-allow>Allow access</button>',
@@ -1608,7 +1608,7 @@ async function maybeConsent() {
       const allow = dl.querySelector('[data-allow]'), deny = dl.querySelector('[data-deny]'), err = dl.querySelector('#oc-err');
       const sync = () => {
         dl.querySelectorAll('[data-p]').forEach((b) => { b.classList.toggle('on', perm[b.dataset.p]); b.setAttribute('aria-checked', perm[b.dataset.p]); });
-        const allowed = [perm.read && 'see and read your files and photos', perm.write && 'create, rename, move and star items', perm.del && 'move items to Trash and permanently delete them from Trash'].filter(Boolean);
+        const allowed = [perm.read && 'see and read your files and photos', perm.write && 'create folders, upload files, and rename, move and star items', perm.del && 'move items to Trash and permanently delete them from Trash'].filter(Boolean);
         dl.querySelector('#oc-sum').textContent = allowed.length ? `If you allow access, ${name} can ${allowed.join(', and ')}.` : 'No access is selected. Turn on Read to let this connection use Shelf.';
         allow.disabled = !perm.read;
       };
