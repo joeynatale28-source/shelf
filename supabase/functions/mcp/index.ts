@@ -43,7 +43,7 @@ Deno.serve(pipeline([withOAuthProtectedResource(), withSupabase({ auth: 'user' }
   const rpc = async (tool: string, args: Record<string, unknown>) => {
     const { data, error } = await supabase.rpc('mcp_drive_tool', { p_tool: tool, p_args: args || {} })
     if (error) throw Error(error.message)
-    if (data && data.refused) throw Error(String(data.message || 'Shelf refused this request'))
+    if (data && data.refused) throw Error(String(data.message || 'Shelf refused this request').replace('begin_upload', 'create_file'))
     return data
   }
   const result = await dispatchMcp(body, grant, async (tool: string, args: Record<string, unknown>) => {

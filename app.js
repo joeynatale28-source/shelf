@@ -1372,7 +1372,7 @@ async function loadConnections() {
       q(sb.from('mcp_audit').select('client_id,client_name,tool,target,result,created_at').order('created_at', { ascending: false }).limit(30)),
       (sb.auth.oauth && sb.auth.oauth.listGrants ? sb.auth.oauth.listGrants().catch((e) => ({ error: e })) : Promise.resolve({ error: 'unavailable' })),
     ]);
-    CONN.grants = g; CONN.log = l.filter((x) => x.tool !== 'begin_upload');
+    CONN.grants = g; CONN.log = l.filter((x) => !(x.tool === 'begin_upload' && x.result === 'ok'));
     CONN.oauth = o && !o.error ? (Array.isArray(o.data) ? o.data : ((o.data && o.data.grants) || [])) : null;
     CONN.loaded = true;
   } catch (e) { CONN.err = errMsg(e); }
@@ -1387,7 +1387,7 @@ function liveConnections() {
 }
 const toolText = (l) => {
   const t = l.target || '';
-  if (/^refused/.test(l.result || '')) return `Was refused ${(l.tool || '').replace(/_/g, ' ')} (${(l.result || '').replace('refused: needs ', 'needs ')} access)`;
+  if (/^refused/.test(l.result || '')) return `Was refused ${(l.tool === 'begin_upload' ? 'create_file' : (l.tool || '')).replace(/_/g, ' ')} (${(l.result || '').replace('refused: needs ', 'needs ')} access)`;
   return ({ list_files: t === 'My Drive' ? 'Listed My Drive' : `Listed “${t}”`, search_files: `Searched for “${t}”`, read_file: `Read “${t}”`,
     create_folder: `Created folder “${t}”`, begin_upload: `Started creating “${t}”`, finish_upload: `Created file “${t}”`, rename: `Renamed an item to “${t}”`,
     move: `Moved “${t}”`, set_starred: `Changed the star on “${t}”`, restore: `Restored “${t}”`, move_to_trash: `Moved “${t}” to Trash`,
