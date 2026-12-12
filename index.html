@@ -6,24 +6,21 @@
 <title>Shelf</title>
 <meta name="description" content="Shelf: your Drive and Photos.">
 <meta name="theme-color" content="#121212">
-<!-- Transparent folder mark, tightly cropped. White mark for dark browser chrome, near-black for light. -->
-<link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-dark-16.png" media="(prefers-color-scheme: dark)">
-<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-dark-32.png" media="(prefers-color-scheme: dark)">
-<link rel="icon" type="image/png" sizes="48x48" href="assets/favicon-dark-48.png" media="(prefers-color-scheme: dark)">
-<link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-light-16.png" media="(prefers-color-scheme: light)">
-<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-light-32.png" media="(prefers-color-scheme: light)">
-<link rel="icon" type="image/png" sizes="48x48" href="assets/favicon-light-48.png" media="(prefers-color-scheme: light)">
-<link rel="icon" type="image/png" sizes="192x192" href="assets/favicon-light-192.png">
-<link rel="apple-touch-icon" sizes="180x180" href="assets/favicon-dark-180.png">
+<!-- The Shelf logo, full bleed. Dark: white folder on black. Light: near-black folder on off-white.
+     It follows the app's theme (the script below and applyTheme in app.js swap it live). -->
+<link rel="icon" id="fav-16" type="image/png" sizes="16x16" href="assets/favicon-dark-16.png?v=10">
+<link rel="icon" id="fav-32" type="image/png" sizes="32x32" href="assets/favicon-dark-32.png?v=10">
+<link rel="icon" id="fav-192" type="image/png" sizes="192x192" href="assets/favicon-dark-192.png?v=10">
+<link rel="apple-touch-icon" id="fav-180" sizes="180x180" href="assets/favicon-dark-180.png?v=10">
 <link rel="preconnect" href="https://kludemjewcxntajkyvly.supabase.co" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700&display=swap">
 <script>
 /* Paint the saved theme before anything shows, so light mode never flashes dark. */
-try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t = c.theme === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; if (/^#[0-9A-Fa-f]{6}$/.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent); } catch (e) {}
+try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t = c.theme === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') { document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; [16, 32, 192, 180].forEach(function (n) { var l = document.getElementById('fav-' + n); if (l) l.href = 'assets/favicon-light-' + n + '.png?v=10'; }); } if (/^#[0-9A-Fa-f]{6}$/.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent); } catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 <div class="app" id="app">
@@ -42,7 +39,7 @@ try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t =
 <input type="file" id="pick-photos" accept="image/*" multiple hidden>
 <input type="file" id="pick-folder" webkitdirectory multiple hidden>
 <script src="vendor/supabase-2.120.0.js"></script>
-<script src="data.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="data.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
