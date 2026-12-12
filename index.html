@@ -6,16 +6,18 @@
 <title>Shelf</title>
 <meta name="description" content="Shelf: your Drive and Photos.">
 <meta name="theme-color" content="#121212">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121212'/%3E%3Cpath d='M8 11h16M8 16h16M8 21h10' stroke='%23EDEDED' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-dark-32.png" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-light-32.png" media="(prefers-color-scheme: light)">
+<link rel="apple-touch-icon" href="assets/favicon-dark-180.png">
 <link rel="preconnect" href="https://kludemjewcxntajkyvly.supabase.co" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700&display=swap">
 <script>
 /* Paint the saved theme before anything shows, so light mode never flashes dark. */
-try { var t = (JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}').theme === 'light') ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; } catch (e) {}
+try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t = c.theme === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; if (/^#[0-9A-Fa-f]{6}$/.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent); } catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
 <div class="app" id="app">
@@ -34,7 +36,7 @@ try { var t = (JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}').the
 <input type="file" id="pick-photos" accept="image/*" multiple hidden>
 <input type="file" id="pick-folder" webkitdirectory multiple hidden>
 <script src="vendor/supabase-2.120.0.js"></script>
-<script src="data.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="data.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

@@ -121,6 +121,7 @@ function loadSettings() {
   } catch (e) {}
   // Only known settings are kept: older builds stored sample domains and connections here.
   if (def.theme !== 'light') def.theme = 'dark';
+  if (!/^#[0-9A-Fa-f]{6}$/.test(def.accent || '')) def.accent = '#4C8DFF';
   return def;
 }
 function save() {} // data lives on the server; kept so callers read the same
@@ -318,7 +319,7 @@ function renderSide() {
   const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav ${sel ? 'sel' : ''}" data-go="${hash}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
   const u = used();
   $('#side').innerHTML = `
-    <div class="brand"><span class="brand-mark">${'<svg class="svg" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h9"/></svg>'}</span><b>Shelf</b></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><img class="mk-d" src="assets/shelf-mark-dark-128.png" alt=""><img class="mk-l" src="assets/shelf-mark-light-128.png" alt=""></span><b>Shelf</b></div>
     <div class="new-wrap"><button class="new-btn" data-act="new-menu" aria-haspopup="menu">${ic('plus')}<span>New</span></button></div>
     <nav class="side-scroll" aria-label="Sections">
       ${nav('drive', 'My Drive', 'drive', '#/drive', 'data-drop="root"')}
@@ -331,10 +332,9 @@ function renderSide() {
     <div class="storage">
       <button class="storage-main" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used">
         <div class="row1">${ic('disk', 'sm')}<span>Storage</span></div>
-        <div class="meter"><i style="width:${Math.min(100, Math.max(1.5, u / QUOTA * 100)).toFixed(1)}%"></i></div>
+        <div class="meter"><i style="width:${u > 0 ? Math.min(100, Math.max(1.5, u / QUOTA * 100)).toFixed(1) : 0}%"></i></div>
         <small>${UI.loaded ? `${fmtSize(u)} of 15 GB used` : 'Loading…'}</small>
       </button>
-      <button class="more-storage" data-act="more-storage">Get more storage</button>
     </div>
     <div class="me">
       <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}"><span class="av s32">${esc((S.me.name.trim()[0] || '?').toUpperCase())}</span><span class="who"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></button>
@@ -796,7 +796,7 @@ async function applyDefaultLink(x) {
   if (CFG.defaultLink !== 'anyone' || !mine(x)) return;
   try { const s = await q(sb.from('shares').insert({ kind: 'link', [x.type === 'folder' ? 'folder_id' : 'file_id']: x.id, permission: CFG.defaultPerm }).select().single()); x.link = 'anyone'; x.linkPerm = s.permission; x.linkShare = s; } catch (e) { console.warn('default link', e); }
 }
-function flash(id) { requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px #4C8DFF' }, { boxShadow: 'inset 0 0 0 1px rgba(255,255,255,.08)' }], { duration: 1400 }); } }); }
+function flash(id) { requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px ' + accentHex() }, { boxShadow: 'inset 0 0 0 1px transparent' }], { duration: 1400 }); } }); }
 
 // ---------- Download ----------
 function saveBlob(blob, name) { const a = document.createElement('a'); const u = URL.createObjectURL(blob); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
@@ -1273,6 +1273,7 @@ function openSettings(sec = 'general') {
   const pane = wrap.querySelector('.settings-pane');
   pane.addEventListener('click', settingsClick);
   pane.addEventListener('input', settingsInput);
+  pane.addEventListener('change', (e) => { if (e.target.hasAttribute('data-accent-custom')) drawSettings(); });
   drawSettings();
 }
 const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-tog="${key}" ${extra}></button>`;
@@ -1323,7 +1324,7 @@ function setGeneral() {
     <div class="set-row"><div class="k"><b>Confirm before deleting forever</b><span>Ask first when you delete from Trash</span></div>${tog('confirmForever', c.confirmForever)}</div></div>`;
 }
 function breakdown() {
-  const cats = [['Photos', '#4C8DFF', (x) => x.kind === 'image'], ['Videos', '#8DB6FF', (x) => x.kind === 'video'], ['Documents', '#ABABAB', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#6E6E6E', (x) => x.kind === 'audio'], ['Other', '#454545', () => true]];
+  const cats = [['Photos', 'var(--accent)', (x) => x.kind === 'image'], ['Videos', 'var(--accent-ink)', (x) => x.kind === 'video'], ['Documents', '#ABABAB', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#6E6E6E', (x) => x.kind === 'audio'], ['Other', '#454545', () => true]];
   const files = all().filter((x) => mine(x) && x.type === 'file'); const seen = new Set();
   return cats.map(([n, c, f]) => { let s = 0; files.forEach((x) => { if (!seen.has(x.id) && f(x)) { seen.add(x.id); s += x.size || 0; } }); return { n, c, s }; });
 }
@@ -1350,47 +1351,82 @@ function setSharing() {
     ${sharedByMe.length ? sharedByMe.map((x) => `<div class="set-row">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${[x.shares.length ? `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}` : '', x.link === 'anyone' ? 'Anyone with the link' : ''].filter(Boolean).join(' · ')}</span></div><button class="btn sm" data-s="share" data-id="${x.id}">Manage</button></div>`).join('') : '<div class="set-row"><div class="k"><span>You haven’t shared anything yet.</span></div></div>'}</div>`;
 }
 
-// Connections (MCP): real grants and activity from the server. Connecting happens in the assistant (OAuth);
-// revoking here takes effect on the assistant's next request.
-const CONN = { loaded: false, loading: false, grants: [], log: [], err: '' };
+// Connections (MCP) = Daylight's "AI access" pane: one row per AI with its logo and live status, how to connect,
+// and recent AI activity. Truth sources: Supabase's OAuth consents (auth.oauth.listGrants), Shelf's mcp_grants
+// (checked by the MCP function on every call) and mcp_audit. Disconnect revokes both, so access ends at once.
+const AIS = [
+  { id: 'claude', name: 'Claude', re: /claude|anthropic/i, logo: 'assets/Claude_AI_symbol.svg',
+    steps: ['Open Claude and go to Settings → Connectors.', 'Choose Add custom connector.', 'Paste the address above.', 'Choose “Register automatically”.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+  { id: 'chatgpt', name: 'ChatGPT', re: /chatgpt|openai/i, logo: 'assets/ChatGPT-Logo.svg.webp', invert: true,
+    steps: ['In ChatGPT, create a new connector.', 'Paste the address above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+];
+const aiFor = (name) => AIS.find((a) => a.re.test(name || '')) || null;
+const aiTile = (ai, small, label) => ai ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt=""${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
+const levelOf = (g) => g.can_delete ? 'Read, write and delete' : g.can_write ? 'Read and write' : 'Read only';
+const CONN = { loaded: false, loading: false, grants: [], oauth: null, log: [], err: '' };
 async function loadConnections() {
   CONN.loading = true; CONN.err = '';
   try {
-    const [g, l] = await Promise.all([
+    const [g, l, o] = await Promise.all([
       q(sb.from('mcp_grants').select('client_id,client_name,can_read,can_write,can_delete,granted_at,revoked_at,last_used_at').order('granted_at', { ascending: false })),
       q(sb.from('mcp_audit').select('client_id,client_name,tool,target,result,created_at').order('created_at', { ascending: false }).limit(30)),
+      (sb.auth.oauth && sb.auth.oauth.listGrants ? sb.auth.oauth.listGrants().catch((e) => ({ error: e })) : Promise.resolve({ error: 'unavailable' })),
     ]);
-    CONN.grants = g; CONN.log = l; CONN.loaded = true;
+    CONN.grants = g; CONN.log = l;
+    CONN.oauth = o && !o.error ? (Array.isArray(o.data) ? o.data : ((o.data && o.data.grants) || [])) : null;
+    CONN.loaded = true;
   } catch (e) { CONN.err = errMsg(e); }
   CONN.loading = false;
   if (SET && SET.sec === 'connections') drawSettings();
 }
-const toolText = (l) => ({ list_files: l.target === 'My Drive' ? 'Listed My Drive' : 'Listed a folder', search_files: `Searched for “${l.target || ''}”`, read_file: `Read “${l.target || ''}”` })[l.tool] || l.tool;
+function liveConnections() {
+  const names = {};
+  if (CONN.oauth) CONN.oauth.forEach((a) => { const id = a.client_id || (a.client && (a.client.id || a.client.client_id)); if (id) names[id] = (a.client && (a.client.name || a.client.client_name)) || a.client_name || ''; });
+  // connected = a live Supabase consent (when we can see them) AND a grant Shelf has not revoked
+  return CONN.grants.filter((g) => !g.revoked_at && (!CONN.oauth || Object.prototype.hasOwnProperty.call(names, g.client_id))).map((g) => ({ ...g, _name: g.client_name || names[g.client_id] || '' }));
+}
+const toolText = (l) => ({ list_files: l.target === 'My Drive' ? 'Listed My Drive' : 'Listed a folder', search_files: `Searched for “${l.target || ''}”`, read_file: `Read “${l.target || ''}”` })[l.tool] || 'Used Drive access';
 function setConnections() {
-  const live1 = CONN.grants.filter((g) => !g.revoked_at), gone = CONN.grants.filter((g) => g.revoked_at);
-  const row = (g) => `<div class="conn"><div class="conn-h"><span class="av s40">${esc(initials(g.client_name || 'Assistant'))}</span><div class="k"><b>${esc(g.client_name || 'Assistant')}</b><span>${g.revoked_at ? `Revoked ${fmtDate(ms(g.revoked_at))}` : `Connected ${fmtDate(ms(g.granted_at))} · ${g.last_used_at ? 'last used ' + fmtAgo(ms(g.last_used_at)) : 'not used yet'}`}</span></div>
-      ${g.revoked_at ? `<button class="btn sm" data-s="conn-remove" data-c="${esc(g.client_id)}">Remove</button>` : `<button class="btn sm danger" data-s="conn-revoke" data-c="${esc(g.client_id)}">Revoke</button>`}</div>
-    ${g.revoked_at ? '' : `<div class="grants"><div class="grant"><div class="k"><b>Read</b><span>List, search and read the files in your Drive (not Trash, not items shared with you)</span></div><span class="chip ok">${ic('check', 'xs')}Allowed</span></div></div>`}</div>`;
-  return `<h2>Connections (MCP)</h2><p class="lede">Connect an assistant, like Claude, to your Drive through MCP. It gets only the access you approve, you can revoke it any time, and everything it does is logged below.</p>
-  <div class="set-group"><div class="set-group-title">Connect an assistant</div>
-    <div class="set-row stack"><ol class="steps">
-      <li><span class="num">1</span><div><b>Add Shelf as a custom connector</b><span>In your assistant, add a custom MCP connector with this server URL. In Claude: Settings → Connectors → Add custom connector.</span><div class="copy-line"><code>${MCP_URL}</code><button class="btn" data-s="copy" data-v="${MCP_URL}">${ic('copy')}Copy</button></div></div></li>
-      <li><span class="num">2</span><div><b>Approve it in Shelf</b><span>The assistant opens Shelf. Sign in if asked, check what it can do, and choose Allow.</span></div></li>
-      <li><span class="num">3</span><div><b>Revoke any time</b><span>Revoking here cuts the assistant off on its next request.</span></div></li>
-    </ol></div></div>
-  <div class="set-group"><div class="set-group-title">Connected assistants${CONN.loaded ? ' · ' + live1.length : ''}</div>
-    ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
-      : !CONN.loaded ? '<div class="set-row"><div class="k"><span>Loading…</span></div></div>'
-      : live1.length ? live1.map(row).join('') : '<div class="set-row"><div class="k"><span>No assistants connected.</span></div></div>'}</div>
-  ${gone.length ? `<div class="set-group"><div class="set-group-title">Revoked</div>${gone.map(row).join('')}</div>` : ''}
-  <div class="set-group"><div class="set-group-title">Activity</div>
-    ${CONN.log.length ? CONN.log.map((l) => `<div class="log-row"><span><b>${esc(l.client_name || 'Assistant')}</b> · ${esc(toolText(l))}</span><time>${fmtDate(ms(l.created_at))}</time></div>`).join('') : `<div class="log-row"><span>${CONN.loaded ? 'No activity yet.' : 'Loading…'}</span></div>`}</div>`;
+  const live1 = liveConnections(), used = new Set();
+  const lastFor = (ids) => { const a = CONN.log.find((x) => ids.includes(x.client_id)); return a && ms(a.created_at); };
+  const row = (ai, label, conns) => {
+    const on = conns.length > 0, g = conns[0];
+    const past = CONN.grants.filter((x) => ai ? ai.re.test(x.client_name || '') : conns.some((c) => c.client_id === x.client_id));
+    const last = lastFor((on ? conns : past).map((c) => c.client_id));
+    const sub = on ? `Connected ${fmtDate(ms(g.granted_at))} · ${levelOf(g)} · ${last ? 'Last activity ' + fmtAgo(last) : 'No activity yet'}` : (last ? `Disconnected · Last activity ${fmtAgo(last)}` : 'Not connected yet');
+    return `<div class="set-row ai-row">${aiTile(ai, false, label)}<div class="k"><b class="ai-name">${esc(label)}<span class="ai-badge ${on ? 'on' : ''}">${on ? 'Connected' : 'Not connected'}</span></b><span>${esc(sub)}</span></div>
+      ${on ? `<button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">Connect</button>` : ''}</div>`;
+  };
+  let rows = '';
+  if (CONN.loaded) {
+    AIS.forEach((ai) => { const conns = live1.filter((g) => ai.re.test(g._name)); conns.forEach((g) => used.add(g.client_id)); rows += row(ai, ai.name, conns); });
+    live1.filter((g) => !used.has(g.client_id)).forEach((g) => { rows += row(null, 'Other connection' + (g._name ? ' · ' + g._name : ''), [g]); });
+  }
+  return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
+  <div class="set-group"><div class="set-group-title">Shelf server address</div>
+    <div class="set-row stack"><div class="copy-line" style="margin-top:4px"><code class="wrap">${MCP_URL}</code><button class="btn" data-s="copy" data-v="${MCP_URL}">${ic('copy')}Copy</button></div></div></div>
+  <div class="set-group"><div class="set-group-title">Assistants</div>
+    ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
+      : !CONN.loaded ? '<div class="set-row"><div class="k"><span>Loading…</span></div></div>' : rows}</div>
+  <div class="set-group"><div class="set-group-title">Recent AI activity</div>
+    ${CONN.log.length ? CONN.log.slice(0, 8).map((l) => { const ai = aiFor(l.client_name); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(ai ? ai.name : (l.client_name || 'An AI connection'))} · ${fmtLong(ms(l.created_at))}</span></div></div>`; }).join('') : `<div class="set-row"><div class="k"><span>${CONN.loaded ? 'No AI activity yet.' : 'Loading…'}</span></div></div>`}</div>`;
+}
+function openConnect(ai) {
+  openDialog({ title: `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Shelf server address</label><div class="copy-line"><code class="wrap">${MCP_URL}</code><button class="btn" data-c>${ic('copy')}Copy</button></div>
+    <ol class="ai-steps">${ai.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`,
+    foot: '<button class="btn primary" data-cancel>Done</button>',
+    onMount: (d) => { d.querySelector('[data-c]').onclick = () => copy(MCP_URL, 'Copied the Shelf address'); } });
 }
 const themeCard = (v, label, cur) => `<button class="theme-card ${cur === v ? 'sel' : ''}" data-seg="theme" data-v="${v}" role="radio" aria-checked="${cur === v}"><div class="tc-preview tc-${v}"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div><div class="tc-label">${label}${cur === v ? ' <small>On</small>' : ''}</div></button>`;
 function setAppearance() {
   const c = DRAFT.cfg;
   return `<h2>Appearance</h2><p class="lede">Pick a theme. It previews right away and stays once you save.</p>
   <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${themeCard('dark', 'Dark', c.theme)}${themeCard('light', 'Light', c.theme)}</div></div>
+  <div class="set-group"><div class="set-group-title">Accent color</div>
+    <div class="set-row stack"><div class="k"><span>Used for the selected item, buttons, links, the storage bar and focus rings.</span></div>
+      <div class="accent-sw" role="radiogroup" aria-label="Accent color">${ACCENTS.map(([h, n]) => `<button class="swatch ${c.accent.toUpperCase() === h ? 'on' : ''}" style="--sw:${h}" data-seg="accent" data-v="${h}" role="radio" aria-checked="${c.accent.toUpperCase() === h}" aria-label="${n}" title="${n}"></button>`).join('')}
+        <label class="swatch custom ${ACCENTS.some(([h]) => h === c.accent.toUpperCase()) ? '' : 'on'}" style="--sw:${esc(c.accent)}" title="Custom color"><input type="color" value="${esc(c.accent)}" data-accent-custom aria-label="Custom accent color"><span>${ic('plus', 'xs')}</span></label>
+        <span class="sw-name">${esc((ACCENTS.find(([h]) => h === c.accent.toUpperCase()) || [0, 'Custom ' + c.accent.toUpperCase()])[1])}</span></div></div></div>
   <div class="set-group">
     <div class="set-row"><div class="k"><b>Thumbnail size</b><span>Photo and file grids</span></div>${seg('thumbSize', c.thumbSize, [['comfortable', 'Large'], ['compact', 'Compact']])}</div>
     <div class="set-row"><div class="k"><b>Reduce motion</b><span>Turn off animations</span></div>${tog('reduceMotion', c.reduceMotion)}</div></div>`;
@@ -1399,28 +1435,82 @@ function setAbout() {
   const n = all().filter((x) => x.type === 'file' && mine(x)).length;
   return `<h2>About & data</h2><p class="lede">Where your data lives.</p>
   <div class="set-group">
-    <div class="set-row"><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">v1</span></div>
+    <div class="set-row about-brand"><span class="brand-tile sm"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">v1</span></div>
     <div class="set-row"><div class="k"><b>Files and photos</b><span>${n} ${n === 1 ? 'file' : 'files'} stored privately in Shelf’s storage. Only you and the people you share with can open them.</span></div></div>
     <div class="set-row"><div class="k"><b>Account</b><span>Signed in as ${esc(S.me.email)}. You stay signed in on this device until you sign out.</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
     <div class="set-row"><div class="k"><b>Settings</b><span>Your display name is saved to your account. Layout, theme and sharing defaults are saved on this device.</span></div></div></div>
   <div class="set-group"><div class="set-group-title">Data</div>
     <div class="set-row"><div class="k"><b>Export settings</b><span>Download your saved settings as a JSON file</span></div><button class="btn sm" data-s="export">${ic('download')}Export</button></div>
-    <div class="set-row"><div class="k"><b>Reset settings</b><span>Stage the default settings. Nothing changes until you save.</span></div><button class="btn sm danger" data-s="reset-cfg">Reset</button></div></div>`;
+    <div class="set-row"><div class="k"><b>Reset settings</b><span>Stage the default settings. Nothing changes until you save.</span></div><button class="btn sm danger" data-s="reset-cfg">Reset</button></div></div>
+  ${BANNER.owner ? bannerEditor() : ''}`;
+}
+// Owner-only banner editor (Daylight's announcement, kept to one quiet line). Posting goes live right away for
+// everyone; it isn't part of Save changes because it isn't a personal setting.
+function bannerEditor() {
+  const b = BANNER.admin;
+  return `<div class="set-group"><div class="set-group-title">Announcement banner</div>
+    <div class="set-row stack"><div class="k"><span>One line shown at the top of Shelf for everyone until they dismiss it. ${b ? 'Live now.' : 'Nothing is showing right now.'}</span></div>
+      <input class="inp" data-ban="body" maxlength="160" placeholder="Announcement text" value="${esc(b ? b.body : '')}" aria-label="Announcement text">
+      <input class="inp" data-ban="link" maxlength="300" placeholder="Optional link (https://…)" value="${esc(b && b.link ? b.link : '')}" aria-label="Announcement link">
+      <div class="ban-acts"><button class="btn sm primary" data-s="ban-post">${b ? 'Update banner' : 'Post banner'}</button>${b ? '<button class="btn sm danger" data-s="ban-down">Take down</button>' : ''}</div></div></div>`;
+}
+// ---------- Announcement banner ----------
+const BANNER = { owner: false, admin: null, cur: null };
+function drawBanner() {
+  let el = document.getElementById('ann'); const b = BANNER.cur;
+  if (!b) { if (el) el.remove(); document.documentElement.style.setProperty('--banner-h', '0px'); document.body.classList.remove('has-ann'); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'ann'; el.className = 'ann'; el.setAttribute('role', 'status'); document.body.insertBefore(el, document.body.firstChild); }
+  const link = b.link && /^https?:\/\//i.test(b.link) ? ` <a href="${esc(b.link)}" target="_blank" rel="noopener noreferrer">Learn more</a>` : '';
+  el.innerHTML = `<i class="ann-dot"></i><span class="ann-t">${esc(b.body)}${link}</span><button class="icon-btn" data-ann-x aria-label="Dismiss announcement">${ic('x')}</button>`;
+  el.querySelector('[data-ann-x]').onclick = async () => {
+    const id = b.id; BANNER.cur = null; drawBanner();
+    try { await q(sb.rpc('shelf_dismiss_banner', { p_id: id })); } catch (e) { console.warn('dismiss banner', e); }
+  };
+  document.body.classList.add('has-ann');
+  document.documentElement.style.setProperty('--banner-h', el.offsetHeight + 'px');
+}
+async function loadBanner() {
+  try {
+    const r = await sb.rpc('shelf_current_banner'); if (r.error) throw r.error;
+    BANNER.cur = (Array.isArray(r.data) ? r.data[0] : r.data) || null;
+    const w = await sb.rpc('shelf_is_owner'); BANNER.owner = w.data === true;
+    if (BANNER.owner) { const o = await sb.rpc('shelf_admin_banner'); BANNER.admin = o.error ? null : ((Array.isArray(o.data) ? o.data[0] : o.data) || null); }
+  } catch (e) { BANNER.cur = null; BANNER.owner = false; console.warn('banner', e); }
+  drawBanner();
+}
+window.addEventListener('resize', () => { const el = document.getElementById('ann'); if (el) document.documentElement.style.setProperty('--banner-h', el.offsetHeight + 'px'); });
+const ACCENTS = [['#4C8DFF', 'Blue'], ['#2BB3A3', 'Teal'], ['#4FAE5B', 'Green'], ['#E0A23A', 'Amber'], ['#E5534B', 'Red'], ['#E5679C', 'Pink'], ['#9B7BEF', 'Purple']];
+const accentHex = () => ((DRAFT ? DRAFT.cfg : CFG).accent || '#4C8DFF');
+// Text on an accent fill: white on darker accents, near-black on light ones (amber, light custom colors).
+function onAccent(hex) {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ''); if (!m) return '#FFFFFF';
+  const lin = (v) => { v = parseInt(v, 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const L = 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]);
+  return (1.05 / (L + 0.05)) >= 3 ? '#FFFFFF' : '#141414';
+}
+function applyAccent(hex) {
+  const r = document.documentElement.style;
+  r.setProperty('--accent', hex); r.setProperty('--on-accent', onAccent(hex));
 }
 function applyTheme(t) {
   const light = t === 'light';
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = light ? '#F6F5F1' : '#121212';
+  // Favicon follows the chosen theme (the media queries only cover the system setting before the app loads)
+  document.querySelectorAll('link[rel="icon"]').forEach((l) => { l.removeAttribute('media'); l.href = `assets/favicon-${light ? 'light' : 'dark'}-32.png`; });
+  const t2 = document.querySelector('link[rel="apple-touch-icon"]'); if (t2) t2.href = `assets/favicon-${light ? 'light' : 'dark'}-180.png`;
 }
 function applyCfg(c) {
   c = c || (DRAFT ? DRAFT.cfg : CFG);
   document.body.classList.toggle('compact', c.thumbSize === 'compact');
   document.body.classList.toggle('calm', !!c.reduceMotion);
   applyTheme(c.theme);
+  applyAccent(c.accent || '#4C8DFF');
 }
 function settingsInput(e) {
   const t = e.target;
   if (t.dataset.cfg === 'name' && DRAFT) { DRAFT.name = t.value; syncBar(); }
+  if (t.hasAttribute('data-accent-custom') && DRAFT) { DRAFT.cfg.accent = t.value.toUpperCase(); applyCfg(); const l = t.closest('.swatch'); l.style.setProperty('--sw', t.value); syncBar(); }
 }
 function settingsClick(e) {
   const t = e.target.closest('button'); if (!t || t.disabled) return;
@@ -1437,66 +1527,110 @@ function settingsClick(e) {
   else if (a === 'share') shareDialog(x.id);
   else if (a === 'copy') copy(t.dataset.v, 'Copied');
   else if (a === 'conn-reload') { CONN.loaded = false; loadConnections(); drawSettings(); }
-  else if (a === 'conn-revoke') {
-    const g = CONN.grants.find((y) => y.client_id === t.dataset.c); if (!g) return;
-    const name = g.client_name || 'this assistant';
-    confirmDialog({ title: `Revoke ${name}?`, text: `${name} loses all access to Shelf on its next request. To use it again, connect it again from the assistant.`, ok: 'Revoke', run: async () => {
-      try { await q(sb.from('mcp_grants').update({ revoked_at: new Date().toISOString() }).eq('client_id', g.client_id).eq('user_id', S.me.id)); toast(`Revoked ${name}`); }
-      catch (er) { fail(er, 'Couldn’t revoke'); }
+  else if (a === 'ai-connect') { const ai = AIS.find((y) => y.id === t.dataset.ai); if (ai) openConnect(ai); }
+  else if (a === 'ai-disconnect') {
+    const ids = (t.dataset.ids || '').split(' ').filter(Boolean), label = t.dataset.label || 'this assistant';
+    confirmDialog({ title: `Disconnect ${label}?`, text: `${label} will immediately lose access to your Drive.`, ok: 'Disconnect', run: async () => {
+      try {
+        for (const cid of ids) {
+          if (sb.auth.oauth && sb.auth.oauth.revokeGrant) { try { await sb.auth.oauth.revokeGrant({ clientId: cid }); } catch (er) { console.warn('revokeGrant', er); } }
+          await q(sb.from('mcp_grants').update({ revoked_at: new Date().toISOString() }).eq('user_id', S.me.id).eq('client_id', cid));
+        }
+        toast(`${label} was disconnected`);
+      } catch (er) { fail(er, `Couldn’t disconnect ${label}`); }
       loadConnections();
     } });
   }
-  else if (a === 'conn-remove') {
-    const g = CONN.grants.find((y) => y.client_id === t.dataset.c); if (!g) return;
-    q(sb.from('mcp_grants').delete().eq('client_id', g.client_id).eq('user_id', S.me.id)).then(() => { toast('Removed from the list'); loadConnections(); }, (er) => fail(er, 'Couldn’t remove'));
-  }
   else if (a === 'export') { saveBlob(new Blob([JSON.stringify(CFG, null, 2)], { type: 'application/json' }), 'shelf-settings.json'); toast('Exported shelf-settings.json'); }
   else if (a === 'signout') signOut();
+  else if (a === 'ban-post' || a === 'ban-down') {
+    const pane = t.closest('.pane-inner') || document;
+    const body = a === 'ban-down' ? '' : (pane.querySelector('[data-ban="body"]').value || '').trim();
+    const link = a === 'ban-down' ? '' : (pane.querySelector('[data-ban="link"]').value || '').trim();
+    if (a === 'ban-post' && !body) return toast('Write the announcement first');
+    if (link && !/^https?:\/\/\S+$/i.test(link)) return toast('The link must start with https://');
+    t.disabled = true;
+    (async () => {
+      try { await q(sb.rpc('shelf_set_banner', { p_body: body, p_link: link || null })); toast(body ? 'Banner posted' : 'Banner taken down'); }
+      catch (er) { fail(er, 'Couldn’t update the banner'); }
+      await loadBanner(); if (SET) drawSettings();
+    })();
+  }
   else if (a === 'reset-cfg') { DRAFT.cfg = window.SHELF_SETTINGS(); applyCfg(); drawSettings(); toast('Defaults staged. Save changes to keep them.'); }
 }
 
-// ---------- OAuth consent (an assistant asking to connect through MCP) ----------
+// ---------- OAuth consent (Daylight's AI access popup, for Shelf) ----------
 // Supabase Auth sends the person to <site>/oauth/consent?authorization_id=…; 404.html hands that to this page.
+// Allow access writes the grant row the MCP function checks on every tool call, then approves; Cancel grants nothing.
 const OAUTH_KEY = 'shelf.oauthConsent';
 (function captureConsent() {
   const p = new URLSearchParams(location.search); const id = p.get('authorization_id');
   if (id && (p.has('oauth_consent') || /\/oauth\/consent\/?$/.test(location.pathname))) sessionStorage.setItem(OAUTH_KEY, id);
 })();
+const SHELF_TILE = '<span class="ai-tile shelf" aria-label="Shelf"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span>';
 async function maybeConsent() {
   const id = sessionStorage.getItem(OAUTH_KEY); if (!id) return;
   sessionStorage.removeItem(OAUTH_KEY);
+  const problem = (msg) => openDialog({ title: 'Unable to authorize', body: `<p>${esc(msg)}</p><p>Start the connection again from your assistant.</p>`, foot: '<button class="btn primary" data-cancel>OK</button>' });
   let d;
   try { const r = await sb.auth.oauth.getAuthorizationDetails(id); if (r.error) throw r.error; d = r.data; if (!d) throw Error('Authorization request not found'); }
-  catch (e) { return openDialog({ title: 'Couldn’t connect the assistant', body: `<p>${esc(errMsg(e))}. Start the connection again from your assistant.</p>`, foot: '<button class="btn primary" data-cancel>OK</button>' }); }
+  catch (e) { return problem(errMsg(e)); }
   if (!('authorization_id' in d)) { if (d.redirect_url) location.assign(d.redirect_url); return; }
   const cid = String((d.client && (d.client.id || d.client.client_id)) || '');
-  const name = String((d.client && d.client.name) || 'An assistant').slice(0, 80);
-  let host = ''; try { host = new URL(d.redirect_uri).host; } catch (e) {}
-  if (!cid) return toast('The assistant couldn’t be identified. Try connecting again.');
-  openDialog({ title: `Connect ${name} to Shelf`, cls: 'wide',
-    body: `<p><b>${esc(name)}</b>${host ? ` (${esc(host)})` : ''} wants to use your Shelf Drive through MCP.</p>
-      <div class="person" style="margin:14px 0"><span class="av s32">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div></div>
-      <div class="group-t">It will be able to</div>
-      <div class="grant" style="border-top:0"><div class="k"><b>Read your Drive</b><span>List, search and read the files and folders you own. Not Trash, and not items other people shared with you.</span></div><span class="chip ok">${ic('check', 'xs')}Read</span></div>
-      <p style="margin-top:14px;font-size:12.5px;color:var(--ink3)">It can’t change, upload or delete anything. Everything it does is logged in Settings → Connections, where you can revoke it any time.</p>
-      <div class="err" id="oc-err" role="alert"></div>`,
+  if (!cid) return problem('The requesting app could not be identified.');
+  const name = String((d.client && (d.client.name || d.client.client_name)) || 'Unknown application').slice(0, 80);
+  let host = 'Unspecified redirect'; try { host = new URL(d.redirect_uri).host; } catch (e) {}
+  let pref = {};
+  try { pref = (await q(sb.from('mcp_grants').select('can_read,can_write,can_delete').eq('client_id', cid).is('revoked_at', null).maybeSingle())) || {}; } catch (e) {}
+  const perm = { read: pref.can_read !== false, write: !!pref.can_write, del: !!pref.can_delete };
+  const ai = aiFor(name);
+  let done = false;
+  const sw = (k, label, sub, extra = '') => `<div class="grant"><div class="k"><b>${label}${extra}</b><span>${sub}</span></div><button class="tog ${perm[k] ? 'on' : ''}" role="switch" aria-checked="${perm[k]}" data-p="${k}" aria-label="${label}"></button></div>`;
+  openDialog({ title: 'Authorize connected application', cls: 'consent',
+    body: `<div class="oc-logos">${aiTile(ai, false, name)}<span class="oc-swap">${ic('chevR')}</span>${SHELF_TILE}</div>
+      <h3 class="oc-h">${esc(name)} wants to access your Shelf account</h3>
+      <p class="oc-redirect">Requesting app: ${esc(host)}</p>
+      <div class="oc-account"><span class="av s40">${esc(initials(S.me.name))}</span><span><small>Signed in as</small><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></div>
+      <p class="oc-allow">This will allow ${esc(name)} to</p>
+      <div class="oc-perms">${sw('read', 'Read my files and photos', 'See, search and open the files and folders in your Drive.')}${sw('write', 'Add and change files', 'Create folders and rename or move files. Shelf’s assistant tools can’t do this yet.')}${sw('del', 'Delete files', 'Move files to Trash or delete them. Shelf’s assistant tools can’t do this yet.', ' <span class="oc-sensitive">Sensitive</span>')}</div>
+      <p class="oc-summary" id="oc-sum"></p><div class="err" id="oc-err" role="alert"></div>
+      <p class="oc-foot">You can disconnect ${esc(name)} from your Shelf account at any time in Settings → Connections.</p>`,
     foot: '<button class="btn ghost" data-deny>Cancel</button><button class="btn primary" data-allow>Allow access</button>',
+    onClose: () => { if (!done) sb.auth.oauth.denyAuthorization(id).catch(() => {}); },
     onMount: (dl, close) => {
       const allow = dl.querySelector('[data-allow]'), deny = dl.querySelector('[data-deny]'), err = dl.querySelector('#oc-err');
+      const sync = () => {
+        dl.querySelectorAll('[data-p]').forEach((b) => { b.classList.toggle('on', perm[b.dataset.p]); b.setAttribute('aria-checked', perm[b.dataset.p]); });
+        const allowed = [perm.read && 'read your files and photos', perm.write && 'add and change files', perm.del && 'permanently delete files'].filter(Boolean);
+        dl.querySelector('#oc-sum').textContent = allowed.length ? `If you allow access, ${name} can ${allowed.join(', and ')}.` : 'No access is selected. Turn on Read to let this connection use Shelf.';
+        allow.disabled = !perm.read;
+      };
+      dl.querySelector('.oc-perms').onclick = (e) => {
+        const b = e.target.closest('[data-p]'); if (!b) return; const k = b.dataset.p; perm[k] = !perm[k];
+        if (k === 'read' && !perm.read) { perm.write = false; perm.del = false; }
+        if (k === 'write') { if (perm.write) perm.read = true; else perm.del = false; }
+        if (k === 'del' && perm.del) { perm.write = true; perm.read = true; }
+        sync();
+      };
+      sync();
       allow.onclick = async () => {
         allow.disabled = deny.disabled = true; err.textContent = '';
         try {
-          await q(sb.from('mcp_grants').upsert({ user_id: S.me.id, client_id: cid, client_name: name, can_read: true, can_write: false, can_delete: false, revoked_at: null, granted_at: new Date().toISOString() }, { onConflict: 'user_id,client_id' }));
+          await q(sb.from('mcp_grants').upsert({ user_id: S.me.id, client_id: cid, client_name: name, can_read: perm.read, can_write: perm.write, can_delete: perm.del, revoked_at: null, granted_at: new Date().toISOString() }, { onConflict: 'user_id,client_id' }));
           const r = await sb.auth.oauth.approveAuthorization(id); if (r.error) throw r.error;
-          if (!r.data || !r.data.redirect_url) throw Error('Approval did not return to the assistant');
-          CONN.loaded = false; dl.querySelector('.dlg-b').innerHTML = `<p>${esc(name)} is connected. Returning you to ${esc(name)}…</p>`; dl.querySelector('.dlg-f').innerHTML = '';
+          if (!r.data || !r.data.redirect_url) throw Error('Approval did not return a client redirect');
+          done = true; CONN.loaded = false;
+          dl.querySelector('.dlg-b').innerHTML = `<div class="oc-logos">${aiTile(ai, false, name)}</div><h3 class="oc-h">${esc(name)} is connected</h3><p class="oc-redirect">Returning you to ${esc(name)}…</p>`; dl.querySelector('.dlg-f').innerHTML = '';
           location.assign(r.data.redirect_url);
-        } catch (e) { err.textContent = errMsg(e); allow.disabled = deny.disabled = false; }
+        } catch (e) { err.textContent = errMsg(e) || 'Authorization failed'; allow.disabled = !perm.read; deny.disabled = false; }
       };
       deny.onclick = async () => {
         allow.disabled = deny.disabled = true;
-        try { const r = await sb.auth.oauth.denyAuthorization(id); if (r.error) throw r.error; close(); if (r.data && r.data.redirect_url) location.assign(r.data.redirect_url); }
-        catch (e) { err.textContent = errMsg(e); allow.disabled = deny.disabled = false; }
+        try {
+          const r = await sb.auth.oauth.denyAuthorization(id); if (r.error) throw r.error; done = true;
+          if (r.data && r.data.redirect_url) { dl.querySelector('.dlg-b').innerHTML = `<h3 class="oc-h">Access was not allowed</h3><p class="oc-redirect">Returning you to ${esc(name)}…</p>`; dl.querySelector('.dlg-f').innerHTML = ''; location.assign(r.data.redirect_url); }
+          else close();
+        } catch (e) { err.textContent = errMsg(e) || 'Unable to deny'; allow.disabled = !perm.read; deny.disabled = false; }
       };
     } });
 }
@@ -1513,7 +1647,6 @@ const ACT = {
   profile: (b) => openMenu(b, [{ head: S.me.email }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Storage', icon: 'disk', run: () => openSettings('storage') }, { sep: true }, { label: 'Sign out', icon: 'signout', run: signOut }]),
   'upload-photos': () => $('#pick-photos').click(),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
-  'more-storage': () => { openSettings('storage'); toast('There are no storage plans yet. You can free up space from Largest files.'); },
   'sort-menu': (b) => openMenu(b, [{ head: 'Sort by' }, ...[['name', 'Name'], ['date', 'Date ' + dateWord().toLowerCase()], ['size', 'Size']].map(([k, l]) => ({ label: l, check: UI.sort.key === k, run: () => { if (UI.sort.key !== k) { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); } })), { sep: true }, { label: 'Ascending', icon: 'chevU', check: UI.sort.dir > 0, run: () => { UI.sort.dir = 1; renderContent(); } }, { label: 'Descending', icon: 'chevD', check: UI.sort.dir < 0, run: () => { UI.sort.dir = -1; renderContent(); } }]),
   sort: (b) => { const k = b.dataset.k; if (UI.sort.key === k) UI.sort.dir *= -1; else { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); },
   restore: (b) => restore(b.dataset.id),
@@ -1589,7 +1722,7 @@ $('#side-scrim').onclick = () => document.body.classList.remove('side-open');
 addEventListener('hashchange', route);
 
 // ---------- Account: sign in, reset password, sign out (no sign-up: accounts are made in the Supabase dashboard) ----------
-const BRAND = '<span class="brand-mark"><svg class="svg" viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h9"/></svg></span>';
+const BRAND = '<span class="brand-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span>';
 const G_IC = '<svg class="svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12.2c0-.6-.1-1.2-.2-1.7H12v3.3h4.8a4.1 4.1 0 0 1-1.8 2.7v2.2h2.9c1.7-1.6 2.6-3.9 2.6-6.5z"/><path d="M12 21c2.4 0 4.4-.8 5.9-2.2L15 16.5c-.8.5-1.8.9-3 .9-2.3 0-4.3-1.6-5-3.7H4v2.3A9 9 0 0 0 12 21z"/><path d="M7 13.7a5.4 5.4 0 0 1 0-3.4V8H4a9 9 0 0 0 0 8z"/><path d="M12 6.6c1.3 0 2.5.5 3.4 1.3L18 5.4A9 9 0 0 0 4 8l3 2.3c.7-2.1 2.7-3.7 5-3.7z"/></svg>';
 const LINK_KEY = 'shelf.pendingLink';
 let AUTH = null;
@@ -1652,6 +1785,7 @@ function clearData() {
   BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); pending.clear(); peopleCache = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
+  BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
 }
 async function enterApp(user) {
   if (!user) return;
@@ -1664,6 +1798,7 @@ async function enterApp(user) {
   try { await loadAll(); cleanupStale(); }
   catch (e) { $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
   route();
+  loadBanner();
   maybeConsent();
 }
 // Uploads that never finished (closed tab, lost connection) leave a placeholder row: tidy up your own after a day

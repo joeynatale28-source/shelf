@@ -10,4 +10,5 @@ window.SHELF_SETTINGS = () => ({
   thumbSize: 'comfortable',
   reduceMotion: false,
   theme: 'dark',
+  accent: '#4C8DFF',
 });
