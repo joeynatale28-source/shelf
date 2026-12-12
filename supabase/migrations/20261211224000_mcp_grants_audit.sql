@@ -25,7 +25,7 @@ alter table public.mcp_grants enable row level security;
 revoke all on public.mcp_grants from public, anon, authenticated;
 grant select on public.mcp_grants to authenticated;
 grant insert (user_id, client_id, client_name, can_read, can_write, can_delete, granted_at, revoked_at) on public.mcp_grants to authenticated;
-grant update (client_name, can_read, can_write, can_delete, granted_at, revoked_at) on public.mcp_grants to authenticated;
+grant update (user_id, client_id, client_name, can_read, can_write, can_delete, granted_at, revoked_at) on public.mcp_grants to authenticated;
 grant delete on public.mcp_grants to authenticated;
 create policy mcp_grants_self_select on public.mcp_grants for select to authenticated using ((select auth.uid()) = user_id);
 create policy mcp_grants_self_insert on public.mcp_grants for insert to authenticated with check ((select auth.uid()) = user_id);
@@ -100,7 +100,7 @@ declare
   client text := (select auth.jwt() ->> 'client_id');
   g public.mcp_grants%rowtype;
   need text;
-  out jsonb;
+  res jsonb;
   target text;
   fid uuid;
   lim int := least(greatest(coalesce((p_args ->> 'limit')::int, 100), 1), 200);
@@ -131,7 +131,7 @@ begin
       'files', coalesce((select jsonb_agg(x.j order by x.n) from (
                  select lower(f.name) n, jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size, 'starred', f.starred, 'modified', f.updated_at) j
                  from public.files f where f.owner = actor and f.ready and f.trashed_at is null and f.folder_id is not distinct from fid
-                 order by lower(f.name) limit lim) x), '[]'::jsonb)) into out;
+                 order by lower(f.name) limit lim) x), '[]'::jsonb)) into res;
   elsif p_tool = 'search_files' then
     term := trim(coalesce(p_args ->> 'query', ''));
     if term = '' or char_length(term) > 200 then raise exception 'query is required (up to 200 characters)' using errcode = '22023'; end if;
@@ -140,21 +140,21 @@ begin
       'folders', coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'parent_id', f.parent_id))
                  from (select * from public.folders f where f.owner = actor and f.trashed_at is null and f.name ilike '%' || replace(replace(replace(term, '\', '\\'), '%', '\%'), '_', '\_') || '%' order by lower(f.name) limit 50) f), '[]'::jsonb),
       'files', coalesce((select jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size, 'folder_id', f.folder_id, 'modified', f.updated_at))
-                 from (select * from public.files f where f.owner = actor and f.ready and f.trashed_at is null and f.name ilike '%' || replace(replace(replace(term, '\', '\\'), '%', '\%'), '_', '\_') || '%' order by f.updated_at desc limit lim) f), '[]'::jsonb)) into out;
+                 from (select * from public.files f where f.owner = actor and f.ready and f.trashed_at is null and f.name ilike '%' || replace(replace(replace(term, '\', '\\'), '%', '\%'), '_', '\_') || '%' order by f.updated_at desc limit lim) f), '[]'::jsonb)) into res;
   else -- read_file: metadata here; the Edge Function fetches the contents with the same token (storage policy re-checks the grant)
     begin fid := (p_args ->> 'id')::uuid; exception when others then raise exception 'id must be a file id' using errcode = '22023'; end;
     target := fid::text;
     select jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size, 'folder_id', f.folder_id,
                               'modified', f.updated_at, 'created', f.created_at, 'storage_path', f.storage_path)
-      into out from public.files f where f.id = fid and f.owner = actor and f.ready and f.trashed_at is null;
-    if out is null then raise exception 'File not found' using errcode = '22023'; end if;
-    target := out ->> 'name';
+      into res from public.files f where f.id = fid and f.owner = actor and f.ready and f.trashed_at is null;
+    if res is null then raise exception 'File not found' using errcode = '22023'; end if;
+    target := res ->> 'name';
   end if;
 
   insert into public.mcp_audit (user_id, client_id, client_name, tool, target, result)
   values (actor, client, g.client_name, p_tool, left(target, 300), 'ok');
   update public.mcp_grants set last_used_at = now() where user_id = actor and client_id = client;
-  return out;
+  return res;
 end $$;
 revoke execute on function public.mcp_drive_tool(text, jsonb) from public, anon;
 grant execute on function public.mcp_drive_tool(text, jsonb) to authenticated;
