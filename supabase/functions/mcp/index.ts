@@ -1,6 +1,7 @@
 // Shelf MCP server (OAuth). Same pipeline as Daylight's MCP: Supabase's OAuth protected-resource middleware and a
 // user-scoped Supabase client. No service key: every read runs as the user, through mcp_drive_tool() and storage
-// policies that re-check the grant, so revoking in Shelf cuts access on the next call.
+// policies that re-check the grant, so revoking in Shelf cuts access on the next call. Write and delete tools go
+// through the same RPC, which refuses anything the grant doesn't allow and logs every call.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 import { pipeline } from 'npm:@supabase/middleware@1'
 import { withOAuthProtectedResource, withSupabase } from 'npm:@supabase/server@1'
@@ -15,6 +16,9 @@ function claimsOf(token: string) {
 const TEXT_RE = /^(text\/|application\/(json|xml|javascript|x-yaml|yaml|csv|x-sh|sql|toml|x-ndjson))/i
 const TEXT_EXT = /\.(txt|md|markdown|csv|tsv|json|xml|yaml|yml|toml|ini|log|html?|css|js|mjs|ts|tsx|jsx|py|rb|go|rs|java|c|h|cpp|sh|sql|tex|srt|vtt)$/i
 const MAX_TEXT = 1_000_000, MAX_IMAGE = 4_000_000
+
+const MIME: Record<string, string> = { md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values', json: 'application/json', html: 'text/html', htm: 'text/html', xml: 'application/xml', yaml: 'application/x-yaml', yml: 'application/x-yaml', css: 'text/css', js: 'text/javascript' }
+const mimeFor = (name: string) => MIME[(name.split('.').pop() || '').toLowerCase()] || 'text/plain'
 
 function b64(bytes: Uint8Array) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s) }
 
@@ -36,9 +40,38 @@ Deno.serve(pipeline([withOAuthProtectedResource(), withSupabase({ auth: 'user' }
   try { const raw = await req.text(); if (raw.length > 1_000_000) throw Error('too large'); body = JSON.parse(raw) }
   catch { return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }), { status: 400, headers: { 'content-type': 'application/json' } }) }
 
-  const result = await dispatchMcp(body, grant, async (tool: string, args: Record<string, unknown>) => {
+  const rpc = async (tool: string, args: Record<string, unknown>) => {
     const { data, error } = await supabase.rpc('mcp_drive_tool', { p_tool: tool, p_args: args || {} })
     if (error) throw Error(error.message)
+    if (data && data.refused) throw Error(String(data.message || 'Shelf refused this request').replace('begin_upload', 'create_file'))
+    return data
+  }
+  const result = await dispatchMcp(body, grant, async (tool: string, args: Record<string, unknown>) => {
+    if (tool === 'create_file') {
+      // Three steps, each checked by the database: a pending row (Write grant, quota), the object upload (storage
+      // policy: Write grant + that pending row), then finish (size taken from the stored object).
+      const text = String(args.content ?? '')
+      const bytes = new TextEncoder().encode(text)
+      if (bytes.length > MAX_TEXT) throw Error('Files created by an assistant can be up to 1 MB')
+      const name = String(args.name || '')
+      const mime = typeof args.mime === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(args.mime) ? args.mime : mimeFor(name)
+      const pending = await rpc('begin_upload', { name, folder_id: args.folder_id ?? null, size: bytes.length, mime })
+      const { error: upError } = await supabase.storage.from('files').upload(pending.storage_path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: false })
+      if (upError) throw Error('Could not store the file: ' + upError.message)
+      const done = await rpc('finish_upload', { id: pending.id })
+      return { content: [{ type: 'text', text: JSON.stringify(done) }] }
+    }
+    const data = await rpc(tool, args)
+    if (tool === 'delete_forever') {
+      const { storage_paths, ...rest } = data || {}
+      const paths: string[] = Array.isArray(storage_paths) ? storage_paths.filter(Boolean) : []
+      let leftover = 0
+      for (let i = 0; i < paths.length; i += 100) {
+        const { error: rmError } = await supabase.storage.from('files').remove(paths.slice(i, i + 100))
+        if (rmError) leftover += paths.slice(i, i + 100).length
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(leftover ? { ...rest, note: 'Deleted, but some stored contents could not be cleared yet.' } : rest) }] }
+    }
     if (tool !== 'read_file') return { content: [{ type: 'text', text: JSON.stringify(data) }] }
     const { storage_path, ...meta } = data || {}
     const isText = TEXT_RE.test(meta.mime || '') || TEXT_EXT.test(meta.name || '')
