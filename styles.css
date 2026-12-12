@@ -131,6 +131,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 
 .av { --s: 36px; width: var(--s); height: var(--s); border-radius: 50%; flex: none; display: grid; place-items: center; font-weight: 600; font-size: calc(var(--s) * .36); color: var(--ink2); background: var(--avatar); box-shadow: inset 0 0 0 1px var(--line); user-select: none; }
 .av.s24 { --s: 24px; } .av.s32 { --s: 32px; } .av.s40 { --s: 40px; } .av.s56 { --s: 56px; }
+.av.pic { overflow: hidden; background: var(--fill); }
+.av.pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* ---------- Buttons (from Letter) ---------- */
 .icon-btn { width: 40px; height: 40px; display: inline-grid; place-items: center; border-radius: var(--pill); flex: none; color: var(--ink2); transition: background var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease); }
@@ -365,6 +367,65 @@ img.broken { opacity: 0; }
 .v-stage iframe { width: min(900px, 100%); height: 100%; border: 0; border-radius: 8px; background: #fff; }
 .v-stage video, .v-stage audio { max-width: 100%; max-height: 100%; }
 
+/* ---------- PDF viewer (Shelf's own, on pdf.js) ---------- */
+.viewer.closing { animation: fadeOut 160ms var(--ease) forwards; }
+@keyframes fadeOut { to { opacity: 0; } }
+.pdfv { width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; animation: pdfIn var(--slow) var(--ease); }
+@keyframes pdfIn { from { opacity: 0; transform: translateY(8px) scale(.99); } }
+.pdfv-bar { justify-self: center; max-width: 100%; display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-radius: 14px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2), var(--shadow-lg); overflow-x: auto; scrollbar-width: none; }
+.pdfv-bar::-webkit-scrollbar { display: none; }
+.pdfv-bar > * { flex: none; }
+.pdfv-bar > .pdfv-grow { flex: 1; }
+.pdfv-bar .icon-btn[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); }
+.pdfv-bar .icon-btn[disabled] { opacity: .35; pointer-events: none; }
+.pdfv-sep { width: 1px; height: 20px; background: var(--line2); margin: 0 6px; flex: none; }
+.pdfv-grow { flex: 1; min-width: 8px; }
+.pdfv-pg { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink3); white-space: nowrap; padding: 0 2px; }
+.pdfv-pin { width: 44px; height: 28px; border: 0; border-radius: var(--r-sm); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 13px; text-align: center; outline: none; transition: box-shadow var(--fast) var(--ease); }
+.pdfv-pin:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pdfv-zl { min-width: 52px; height: 32px; border-radius: var(--pill); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink2); transition: background var(--fast) var(--ease); }
+.pdfv-zl:hover { background: var(--hover); color: var(--ink); }
+.pdfv-fits { display: inline-flex; gap: 2px; margin-left: 4px; }
+.pdfv-find { display: inline-flex; align-items: center; gap: 2px; }
+.pdfv-q { width: 180px; height: 30px; border: 0; border-radius: var(--pill); padding: 0 12px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 13px; outline: none; transition: box-shadow var(--fast) var(--ease), width var(--mid) var(--ease); }
+.pdfv-q:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pdfv-q::-webkit-search-cancel-button { display: none; }
+.pdfv-find [data-p="find"] { display: none; }
+.pdfv-cnt { font-size: 12px; color: var(--ink3); white-space: nowrap; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.pdfv:not(.has-q) .pdfv-find [data-p="fprev"], .pdfv:not(.has-q) .pdfv-find [data-p="fnext"] { display: none; }
+.pdfv-body { position: relative; min-height: 0; display: flex; gap: 10px; }
+.pdfv-thumbs { flex: none; width: 0; opacity: 0; overflow-y: auto; overflow-x: hidden; border-radius: 14px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); transition: width var(--mid) var(--ease), opacity var(--mid) var(--ease); scrollbar-width: thin; }
+.pdfv.thumbs-on .pdfv-thumbs { width: 152px; opacity: 1; }
+.pdfv-th { display: grid; justify-items: center; gap: 6px; width: 152px; padding: 10px 0 4px; color: var(--ink3); font-size: 11.5px; }
+.pdfv-thc { width: 112px; display: block; position: relative; overflow: hidden; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px var(--line2); transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.pdfv-thc canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity var(--mid) var(--ease); }
+.pdfv-thc canvas.on { opacity: 1; }
+.pdfv-th:hover .pdfv-thc { transform: translateY(-1px); }
+.pdfv-th.on { color: var(--ink); }
+.pdfv-th.on .pdfv-thc { box-shadow: 0 0 0 2px var(--accent); }
+.pdfv-scroll { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; outline: none; scrollbar-width: thin; }
+.pdfv-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 4px 24px 32px; width: max-content; min-width: 100%; box-sizing: border-box; will-change: transform; }
+.pdfv-page { position: relative; flex: none; background: #fff; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 28px rgba(0,0,0,.28); overflow: hidden; }
+.pdfv-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity var(--mid) var(--ease); }
+.pdfv-page canvas.on { opacity: 1; }
+.pdfv-hls { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.pdfv-hl { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--accent) 30%, transparent); mix-blend-mode: multiply; transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.pdfv-hl.cur { background: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 0 0 2px var(--accent); }
+.v-stage:has(.pdfv) { padding-top: 0; }
+@media (max-width: 720px) {
+  .pdfv-bar { justify-self: stretch; border-radius: 12px; }
+  .pdfv-fits, .pdfv-zl, .pdfv-sep { display: none; }
+  .pdfv.find-open [data-p="in"], .pdfv.find-open [data-p="out"] { display: none; }
+  .pdfv-find [data-p="find"] { display: inline-grid; }
+  .pdfv-q { width: 0; padding: 0; box-shadow: none; }
+  .pdfv.find-open .pdfv-q { width: 132px; padding: 0 10px; box-shadow: inset 0 0 0 1px var(--line); }
+  .pdfv:not(.find-open) .pdfv-cnt, .pdfv:not(.find-open) [data-p="fprev"], .pdfv:not(.find-open) [data-p="fnext"] { display: none; }
+  .pdfv-thumbs { position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; box-shadow: inset 0 0 0 1px var(--line2), var(--shadow-lg); }
+  .pdfv.thumbs-on .pdfv-thumbs { width: 132px; }
+  .pdfv-th { width: 132px; } .pdfv-thc { width: 96px; }
+  .pdfv-pages { padding: 4px 8px 24px; gap: 10px; }
+}
+
 /* ---------- Upload panel ---------- */
 .uploads { position: fixed; z-index: 70; right: 20px; bottom: calc(20px + var(--sab)); width: 380px; max-width: calc(100vw - 24px); border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2), var(--shadow-lg); overflow: hidden; animation: dlgUp var(--slow) var(--ease); }
 @keyframes dlgUp { from { opacity: 0; transform: translateY(12px); } }
@@ -424,6 +485,7 @@ body:has(#layer:not(:empty)) .toast-wrap { bottom: auto; top: calc(16px + var(--
 .identity .k { flex: 1; min-width: 0; }
 .identity .k b { display: block; font-size: 17px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .identity .k span { display: block; font-size: 13px; color: var(--ink3); }
+.identity .pic-acts { display: flex; gap: 8px; flex: none; flex-wrap: wrap; justify-content: flex-end; }
 .settings-close { position: absolute; top: 16px; right: 16px; z-index: 3; }
 .saved-pill { position: absolute; right: 24px; bottom: 20px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--pill); background: var(--panel-glass); box-shadow: inset 0 0 0 1px var(--line2); font-size: 12.5px; color: var(--ink2); animation: dlgUp var(--mid) var(--ease); transition: opacity var(--mid) var(--ease); }
 .saved-pill .svg { color: var(--ok); width: 14px; height: 14px; }

@@ -1,7 +1,7 @@
 /* Shelf — app shell, Drive, Photos, sharing, uploads and settings.
    Backed by Supabase: Auth (email), Postgres with Row Level Security, and a private Storage bucket.
    Only the publishable key is in the browser; every read and write is checked by RLS on the server.
-   UI settings (layout, theme, sharing defaults) are saved on this device (localStorage). */
+   Settings (layout, theme, sharing defaults, view) are saved to your account (user_settings) and cached on the device. */
 (() => {
 'use strict';
 
@@ -62,6 +62,10 @@ const P = {
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7.4 4.5 4.5 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   check2: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
+  fitW: '<path d="M4 5v14M20 5v14M7.5 12h9M10 9.5 7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>',
+  fitP: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9.5 8h5M9.5 11.5h5M9.5 15h3"/>',
+  print: '<path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/>',
 };
 const ic = (name, cls = '') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || P.file}</svg>`;
 const folderIc = (color, cls = 'fi') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true" style="color:${color || 'var(--ink2)'}"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" fill-opacity=".22"/></svg>`;
@@ -98,6 +102,8 @@ function dateGroup(t) {
   return new Date(t).toLocaleDateString([], { month: 'long', year: 'numeric' });
 }
 const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+// Your own avatar: the profile picture when you have one, otherwise the initials as before
+const meAv = (cls, text) => S.me.avatarUrl ? `<span class="av ${cls} pic"><img src="${S.me.avatarUrl}" alt=""></span>` : `<span class="av ${cls}">${esc(text != null ? text : initials(S.me.name))}</span>`;
 
 // ---------- Backend (Supabase) ----------
 // The publishable (anon) key is meant for browsers: it can only do what RLS allows a signed-in user.
@@ -113,19 +119,24 @@ async function q(p) { const { data, error } = await p; if (error) throw error; r
 const SET_KEY = 'shelf.settings.v1';
 let S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: 15 * GB } }, CFG;
 let ME = null; // auth user
-function loadSettings() {
+// Settings belong to the account: the copy in Supabase (user_settings) is the real one, and the most recent
+// change wins. This device keeps a cache only so the theme paints before sign-in finishes.
+const SYNC_KEY = 'shelf.settings.sync.v1';
+function cleanCfg(src) {
   const def = window.SHELF_SETTINGS();
-  try {
-    const raw = localStorage.getItem(SET_KEY);
-    if (raw) { const saved = JSON.parse(raw); Object.keys(def).forEach((k) => { if (k in saved) def[k] = saved[k]; }); }
-  } catch (e) {}
+  if (src && typeof src === 'object') Object.keys(def).forEach((k) => { if (k in src && typeof src[k] === typeof def[k]) def[k] = src[k]; });
   // Only known settings are kept: older builds stored sample domains and connections here.
   if (def.theme !== 'light') def.theme = 'dark';
   if (!/^#[0-9A-Fa-f]{6}$/.test(def.accent || '')) def.accent = '#4C8DFF';
+  if (!['grid', 'list'].includes(def.defaultLayout)) def.defaultLayout = 'grid';
+  if (!['drive', 'photos'].includes(def.startPage)) def.startPage = 'drive';
   return def;
 }
+function loadSettings() { try { return cleanCfg(JSON.parse(localStorage.getItem(SET_KEY) || '{}')); } catch (e) { return cleanCfg({}); } }
+let SYNC = { uid: null, at: null, pending: false, localAt: 0, view: null };
+try { const raw = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); if (raw && typeof raw === 'object') SYNC = { ...SYNC, ...raw }; } catch (e) {}
 function save() {} // data lives on the server; kept so callers read the same
-function saveCfg() { try { localStorage.setItem(SET_KEY, JSON.stringify(CFG)); } catch (e) {} }
+function saveCfg() { try { localStorage.setItem(SET_KEY, JSON.stringify(CFG)); localStorage.setItem(SYNC_KEY, JSON.stringify(SYNC)); } catch (e) {} }
 CFG = loadSettings(); saveCfg();
 
 const UI = {
@@ -179,7 +190,7 @@ async function loadAll() {
     q(sb.from('files').select('*').eq('ready', true)),
     q(sb.from('shares').select('id,file_id,folder_id,kind,grantee_email,grantee_id,permission,token,created_at').eq('owner', S.me.id)),
     q(sb.rpc('shared_with_me')),
-    q(sb.from('profiles').select('id,email,display_name')),
+    q(sb.from('profiles').select('id,email,display_name,avatar_path,avatar_updated_at')),
     q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()),
     q(sb.from('albums').select('id,name,created_at').order('created_at', { ascending: false })),
     q(sb.from('album_photos').select('album_id,file_id,added_at').order('added_at')),
@@ -189,7 +200,7 @@ async function loadAll() {
   folders.forEach((r) => { items[r.id] = fromFolder(r); });
   files.forEach((r) => { items[r.id] = fromFile(r); });
   const people = {};
-  profiles.forEach((p) => { people[p.id] = { name: p.display_name || '', email: p.email }; });
+  profiles.forEach((p) => { people[p.id] = { name: p.display_name || '', email: p.email, avatar: p.avatar_path ? p.avatar_path + '?' + (p.avatar_updated_at || '') : null }; });
   swm.forEach((s) => { if (!people[s.owner_id]) people[s.owner_id] = { name: s.owner_name || '', email: s.owner_email || '' }; });
   // Where each item sits: owned top-level items are in My Drive; shared items whose folder you can't see are in Shared with me
   Object.values(items).forEach((x) => { if (x.lib === 'photos') { x.parent = null; x.sharedWithMe = false; return; } x.parent = x.parentDb ? (items[x.parentDb] ? x.parentDb : null) : (x.owner === S.me.id ? 'root' : null); x.sharedWithMe = x.owner !== S.me.id && !x.parent; });
@@ -218,12 +229,130 @@ let syncing = false;
 async function sync() {
   if (!S.me.id || syncing || document.hidden || UI.uploads.some((u) => u.state === 'up')) return;
   syncing = true;
-  try { if (await loadAll()) { pruneSel(); if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (V && !V.ids.every((id) => it(id) && live(it(id)))) refreshViewer(); } } catch (e) { console.warn('sync', e); }
+  pullSettings();
+  try { if (await loadAll()) { refreshAvatar(); pruneSel(); if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (V && !V.ids.every((id) => it(id) && live(it(id)))) refreshViewer(); } } catch (e) { console.warn('sync', e); }
   finally { syncing = false; }
 }
 function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(id); }); }
 setInterval(sync, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+
+// ---------- Profile picture (private "avatars" bucket, <your id>/avatar.*) ----------
+const AVATAR_PX = 256;
+let avatarKey = null;
+async function refreshAvatar() {
+  const me = S.people[S.me.id]; if (!me) return;
+  const key = me.avatar || null;
+  if (key === avatarKey) return;
+  avatarKey = key;
+  const old = S.me.avatarUrl; let url = null;
+  if (key) {
+    try { const { data, error } = await sb.storage.from('avatars').download(key.split('?')[0]); if (error) throw error; url = URL.createObjectURL(data); }
+    catch (e) { console.warn('avatar', e); avatarKey = null; }
+  }
+  if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
+  S.me.avatarUrl = url; if (old) URL.revokeObjectURL(old);
+  renderSide(); if (SET && SET.sec === 'general') drawSettings();
+}
+function pickAvatar() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = () => { const f = inp.files && inp.files[0]; if (f) setAvatar(f); };
+  inp.click();
+}
+// Square crop from the middle, scaled to 256 px, so any photo size works
+async function avatarBlob(file) {
+  let src;
+  try { src = await createImageBitmap(file); }
+  catch (e) { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('bad image')); im.src = URL.createObjectURL(file); }); }
+  const w = src.width, h = src.height, side = Math.min(w, h); if (!side) throw new Error('bad image');
+  const c = document.createElement('canvas'); c.width = c.height = Math.min(AVATAR_PX, side);
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+  g.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, c.width, c.height);
+  if (src.close) src.close();
+  const webp = await new Promise((r) => c.toBlob(r, 'image/webp', 0.9));
+  if (webp && webp.type === 'image/webp') return { blob: webp, ext: 'webp', type: 'image/webp' };
+  const jpg = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+  return { blob: jpg, ext: 'jpg', type: 'image/jpeg' };
+}
+async function setAvatar(file) {
+  let out;
+  try { out = await avatarBlob(file); } catch (e) { return toast('Couldn’t read that image. Try a JPG, PNG or WebP.'); }
+  toast('Uploading your photo…');
+  const path = `${S.me.id}/avatar-${Date.now()}.${out.ext}`;
+  const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
+  try {
+    const { error } = await sb.storage.from('avatars').upload(path, out.blob, { contentType: out.type, upsert: false }); if (error) throw error;
+    const row = await q(sb.from('profiles').update({ avatar_path: path }).eq('id', S.me.id).select('avatar_path,avatar_updated_at').single());
+    if (oldPath && oldPath !== path) sb.storage.from('avatars').remove([oldPath]).catch(() => {});
+    S.people[S.me.id].avatar = row.avatar_path + '?' + (row.avatar_updated_at || '');
+    await refreshAvatar();
+    toast('Profile photo updated');
+  } catch (e) { sb.storage.from('avatars').remove([path]).catch(() => {}); fail(e, 'Couldn’t update your photo'); }
+}
+async function removeAvatar() {
+  const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
+  if (!oldPath) return;
+  try {
+    await q(sb.from('profiles').update({ avatar_path: null }).eq('id', S.me.id));
+    sb.storage.from('avatars').remove([oldPath]).catch(() => {});
+    S.people[S.me.id].avatar = null; await refreshAvatar();
+    toast('Profile photo removed');
+  } catch (e) { fail(e, 'Couldn’t remove your photo'); }
+}
+
+// ---------- Settings sync (account-wide, most recent change wins) ----------
+const SORT_KEYS = ['name', 'date', 'size'];
+const viewSnap = () => ({ layout: UI.layout, sorts: UI.sorts, expanded: [...UI.expanded].slice(0, 500) });
+let viewJson = '', pushT = null, pulling = false;
+function applyView(v) {
+  if (!v || typeof v !== 'object') return;
+  if (['grid', 'list'].includes(v.layout)) UI.layout = v.layout;
+  if (v.sorts && typeof v.sorts === 'object') Object.keys(v.sorts).forEach((k) => { const o = v.sorts[k]; if (/^[a-z]{1,12}$/.test(k) && o && SORT_KEYS.includes(o.key) && (o.dir === 1 || o.dir === -1)) UI.sorts[k] = { key: o.key, dir: o.dir }; });
+  if (Array.isArray(v.expanded)) UI.expanded = new Set(['root', ...v.expanded.filter((x) => typeof x === 'string').slice(0, 500)]);
+  viewJson = JSON.stringify(viewSnap());
+}
+// Called after the view redraws: a changed layout, sort or folder tree saves to the account right away
+function noteView() {
+  if (!S.me.id || SYNC.uid !== S.me.id || !SYNC.ready) return;
+  const j = JSON.stringify(viewSnap()); if (j === viewJson) return;
+  viewJson = j; queueSettings();
+}
+function queueSettings(now) {
+  SYNC.pending = true; SYNC.localAt = Date.now(); SYNC.view = viewSnap(); saveCfg();
+  clearTimeout(pushT); pushT = setTimeout(pushSettings, now ? 0 : 600);
+}
+async function pushSettings() {
+  clearTimeout(pushT);
+  if (!S.me.id) return false;
+  try {
+    const row = await q(sb.from('user_settings').upsert({ user_id: S.me.id, settings: { cfg: CFG, view: viewSnap() } }).select('updated_at').single());
+    SYNC = { ...SYNC, uid: S.me.id, at: row.updated_at, pending: false, view: viewSnap() }; saveCfg();
+    return true;
+  } catch (e) { console.warn('settings sync', e); return false; } // stays pending; the next pull pushes it again
+}
+async function pullSettings() {
+  if (!S.me.id || pulling) return;
+  pulling = true;
+  try {
+    if (SYNC.uid !== S.me.id) SYNC = { uid: S.me.id, at: null, pending: false, localAt: 0, view: null, ready: false };
+    const row = await q(sb.from('user_settings').select('settings,updated_at').eq('user_id', S.me.id).maybeSingle());
+    const serverAt = row ? Date.parse(row.updated_at) : 0;
+    if (!row || (SYNC.pending && SYNC.localAt > serverAt)) {
+      // First time on the account, or a change made here (offline) that is newer than the saved one
+      if (!SYNC.ready && SYNC.view) applyView(SYNC.view);
+      SYNC.ready = true; await pushSettings(); viewJson = JSON.stringify(viewSnap()); return;
+    }
+    if (SYNC.ready && SYNC.at && serverAt <= Date.parse(SYNC.at)) return; // nothing new
+    if (SET && isDirty()) return; // don't swap settings under an open, unsaved edit; the next check applies them
+    const st = row.settings || {};
+    CFG = cleanCfg(st.cfg); applyView(st.view);
+    SYNC = { ...SYNC, uid: S.me.id, at: row.updated_at, pending: false, view: viewSnap(), ready: true }; saveCfg();
+    applyCfg();
+    if (SET) { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; drawSettings(); }
+    if (UI.loaded) render();
+  } catch (e) { console.warn('settings pull', e); }
+  finally { pulling = false; }
+}
 
 // ---------- File contents (private bucket) ----------
 // Images are fetched with your session, so access is checked on every request and a revoked share stops working at once.
@@ -317,6 +446,7 @@ const folderLabel = (id) => id === 'root' ? 'My Drive' : (it(id) ? it(id).name :
 // ---------- Render: sidebar ----------
 // Sidebar: Google Drive-style buttons. No folder tree: folders open from the grid and breadcrumbs.
 function renderSide() {
+  queueMicrotask(noteView);
   const r = UI.route, q = UI.q;
   const trashCount = all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))).length;
   const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav ${sel ? 'sel' : ''}" data-go="${hash}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
@@ -340,7 +470,7 @@ function renderSide() {
       </button>
     </div>
     <div class="me">
-      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}"><span class="av s32">${esc((S.me.name.trim()[0] || '?').toUpperCase())}</span><span class="who"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></button>
+      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}">${meAv('s32', (S.me.name.trim()[0] || '?').toUpperCase())}<span class="who"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></button>
       <button class="icon-btn sm tip" data-act="settings" data-sec="general" aria-label="Settings" title="Settings" data-tip="Settings">${ic('gear')}</button>
     </div>`;
 }
@@ -374,6 +504,7 @@ function updateToolbar() {
 // ---------- Render: content ----------
 function render() { renderSide(); updateToolbar(); renderContent(); }
 function renderContent() {
+  queueMicrotask(noteView);
   const c = $('#content'); const r = UI.route; imgN = 0;
   updateToolbar();
   if (UI.q) return c.innerHTML = searchView();
@@ -857,6 +988,269 @@ async function downloadZip(f) {
   } catch (e) { fail(e, 'Couldn’t make the zip'); }
 }
 
+// ---------- PDF viewer (Shelf's own, on pdf.js vendored in vendor/pdfjs: no browser PDF UI) ----------
+const PDFJS_DIR = 'vendor/pdfjs/';
+const pdfAbs = (p) => new URL(PDFJS_DIR + p, location.href).href;
+let pdfjsP = null;
+function loadPdfjs() {
+  if (!pdfjsP) pdfjsP = import(pdfAbs('pdf.min.mjs')).then((m) => { m.GlobalWorkerOptions.workerSrc = pdfAbs('pdf.worker.min.mjs'); return m; }).catch((e) => { pdfjsP = null; throw e; });
+  return pdfjsP;
+}
+const calmMotion = () => document.body.classList.contains('calm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
+const CSS_PX = 96 / 72; // 100% zoom = the page's real size on screen
+async function mountPdf(x, buf, { onDownload }) {
+  const lib = await loadPdfjs();
+  const task = lib.getDocument({ data: buf, cMapUrl: pdfAbs('cmaps/'), cMapPacked: true, standardFontDataUrl: pdfAbs('standard_fonts/'), wasmUrl: pdfAbs('wasm/'), iccUrl: pdfAbs('iccs/'), isEvalSupported: false, enableXfa: false });
+  const doc = await task.promise;
+  const N = doc.numPages;
+  const pages = [];
+  for (let i = 1; i <= N; i += 12) {
+    const batch = await Promise.all(Array.from({ length: Math.min(12, N - i + 1) }, (_, k) => doc.getPage(i + k)));
+    batch.forEach((pg) => { const vp = pg.getViewport({ scale: 1 }); pages.push({ n: pg.pageNumber, w: vp.width, h: vp.height, pg, rz: 0, task: null, thumb: false }); });
+  }
+  const small = () => innerWidth < 720;
+  const root = document.createElement('div');
+  root.className = 'pdfv' + (N > 1 && !small() ? ' thumbs-on' : '');
+  const B = (p, icon, label, extra = '') => `<button class="icon-btn sm" data-p="${p}" aria-label="${label}" title="${label}" ${extra}>${ic(icon)}</button>`;
+  root.innerHTML = `
+    <div class="pdfv-bar" role="toolbar" aria-label="PDF">
+      ${N > 1 ? B('thumbs', 'sidebar', 'Page thumbnails', 'aria-pressed="false"') + '<span class="pdfv-sep"></span>' : ''}
+      ${B('prev', 'chevU', 'Previous page')}
+      <span class="pdfv-pg"><input class="pdfv-pin" value="1" inputmode="numeric" autocomplete="off" aria-label="Page number"><span>of ${N}</span></span>
+      ${B('next', 'chevD', 'Next page')}
+      <span class="pdfv-sep"></span>
+      ${B('out', 'minus', 'Zoom out')}<button class="pdfv-zl" data-p="actual" title="Actual size">100%</button>${B('in', 'plus', 'Zoom in')}
+      <span class="pdfv-fits">${B('fitw', 'fitW', 'Fit to width', 'aria-pressed="false"')}${B('fitp', 'fitP', 'Fit to page', 'aria-pressed="false"')}</span>
+      <span class="pdfv-grow"></span>
+      <span class="pdfv-find">${B('find', 'search', 'Search in PDF')}<input class="pdfv-q" type="search" placeholder="Search in PDF" aria-label="Search in PDF" autocomplete="off"><span class="pdfv-cnt" aria-live="polite"></span>${B('fprev', 'chevU', 'Previous match')}${B('fnext', 'chevD', 'Next match')}</span>
+      <span class="pdfv-sep"></span>
+      ${B('download', 'download', 'Download')}${B('print', 'print', 'Print')}
+    </div>
+    <div class="pdfv-body">
+      ${N > 1 ? '<aside class="pdfv-thumbs" aria-label="Pages"></aside>' : ''}
+      <div class="pdfv-scroll" tabindex="-1"><div class="pdfv-pages"></div></div>
+    </div>`;
+  const $p = (s) => root.querySelector(s);
+  const sc = $p('.pdfv-scroll'), wrap = $p('.pdfv-pages'), thumbsEl = $p('.pdfv-thumbs'), pin = $p('.pdfv-pin'), zl = $p('.pdfv-zl'), qIn = $p('.pdfv-q'), cnt = $p('.pdfv-cnt');
+  wrap.innerHTML = pages.map((p) => `<div class="pdfv-page" data-n="${p.n}"><div class="pdfv-hls"></div></div>`).join('');
+  pages.forEach((p) => { p.el = wrap.children[p.n - 1]; p.hls = p.el.firstChild; });
+  if (thumbsEl) {
+    thumbsEl.innerHTML = pages.map((p) => `<button class="pdfv-th" data-p="page" data-n="${p.n}" aria-label="Page ${p.n}"><span class="pdfv-thc" style="aspect-ratio:${p.w} / ${p.h}"></span><small>${p.n}</small></button>`).join('');
+    pages.forEach((p) => { p.th = thumbsEl.children[p.n - 1]; });
+  }
+  const st = { z: 1, fit: 'auto', cur: 1, dead: false, lastTop: 0, lastLeft: 0, zt: null, near: new Set(), nearTh: new Set(), queue: false };
+  const clampZ = (z) => Math.min(5, Math.max(0.25, z));
+  const fitZ = (mode) => {
+    const p = pages[st.cur - 1] || pages[0];
+    const aw = Math.max(120, sc.clientWidth - 48), ah = Math.max(120, sc.clientHeight - 32);
+    const zw = aw / (p.w * CSS_PX), zp = Math.min(zw, ah / (p.h * CSS_PX));
+    if (mode === 'width') return zw; if (mode === 'page') return zp;
+    return Math.min(zw, 880 / (p.w * CSS_PX)); // auto: fit width, but not wider than a comfortable reading size
+  };
+  function layout() {
+    pages.forEach((p) => { p.el.style.width = Math.round(p.w * CSS_PX * st.z) + 'px'; p.el.style.height = Math.round(p.h * CSS_PX * st.z) + 'px'; });
+    zl.textContent = Math.round(st.z * 100) + '%';
+    root.querySelector('[data-p="fitw"]').setAttribute('aria-pressed', st.fit === 'width');
+    root.querySelector('[data-p="fitp"]').setAttribute('aria-pressed', st.fit === 'page');
+  }
+  // Rendering: pages near the screen, current page first; the old picture stays until the sharper one is ready
+  async function renderPage(p) {
+    if (st.dead || p.rz === st.z) return;
+    const z = st.z, dpr = Math.min(window.devicePixelRatio || 1, 3);
+    let s = z * CSS_PX * dpr; const max = 4096 * 4096; if (p.w * p.h * s * s > max) s = Math.sqrt(max / (p.w * p.h));
+    const vp = p.pg.getViewport({ scale: s });
+    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    if (p.task) { try { p.task.cancel(); } catch (e) {} }
+    p.task = p.pg.render({ canvasContext: c.getContext('2d'), viewport: vp });
+    try { await p.task.promise; } catch (e) { if (z === st.z) p.rz = z; return; } finally { p.task = null; }
+    if (st.dead || z !== st.z) return;
+    const old = p.el.querySelector('canvas');
+    p.el.insertBefore(c, p.hls); p.rz = z;
+    if (old) old.remove(); else { requestAnimationFrame(() => c.classList.add('on')); }
+    if (old) c.classList.add('on');
+  }
+  async function renderThumb(p) {
+    if (st.dead || p.thumb) return; p.thumb = true;
+    const s = (112 * Math.min(window.devicePixelRatio || 1, 2)) / p.w;
+    const vp = p.pg.getViewport({ scale: s });
+    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    try { await p.pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; } catch (e) { return; }
+    if (st.dead) return; p.th.firstChild.appendChild(c); requestAnimationFrame(() => c.classList.add('on'));
+  }
+  async function pump() {
+    if (st.queue || st.dead) return; st.queue = true;
+    try {
+      for (;;) {
+        // Pages on screen first (nearest to the current page), then thumbnails
+        const pg = [...st.near].map((n) => pages[n - 1]).filter((p) => p.rz !== st.z).sort((a, b) => Math.abs(a.n - st.cur) - Math.abs(b.n - st.cur))[0];
+        if (pg) { await renderPage(pg); if (st.dead) return; continue; }
+        const th = thumbsEl && root.classList.contains('thumbs-on') && [...st.nearTh].map((n) => pages[n - 1]).find((p) => !p.thumb);
+        if (th) { await renderThumb(th); if (st.dead) return; continue; }
+        break;
+      }
+    } finally { st.queue = false; }
+  }
+  const io = new IntersectionObserver((es) => { es.forEach((e) => { const n = +e.target.dataset.n; e.isIntersecting ? st.near.add(n) : st.near.delete(n); }); pump(); }, { root: sc, rootMargin: '900px 200px' });
+  pages.forEach((p) => io.observe(p.el));
+  const ioT = thumbsEl && new IntersectionObserver((es) => { es.forEach((e) => { const n = +e.target.dataset.n; e.isIntersecting ? st.nearTh.add(n) : st.nearTh.delete(n); }); pump(); }, { root: thumbsEl, rootMargin: '400px 0px' });
+  if (ioT) pages.forEach((p) => ioT.observe(p.th));
+  // Which page is in view
+  function track() {
+    st.lastTop = sc.scrollTop; st.lastLeft = sc.scrollLeft;
+    const mid = sc.scrollTop + sc.clientHeight * 0.4;
+    let n = 1; for (const p of pages) { if (p.el.offsetTop <= mid) n = p.n; else break; }
+    if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2) n = N;
+    if (n !== st.cur) { st.cur = n; showCur(); }
+  }
+  function showCur() {
+    if (document.activeElement !== pin) pin.value = st.cur;
+    root.querySelector('[data-p="prev"]').disabled = st.cur <= 1; root.querySelector('[data-p="next"]').disabled = st.cur >= N;
+    if (thumbsEl) { thumbsEl.querySelectorAll('.pdfv-th.on').forEach((t) => t.classList.remove('on')); const t = pages[st.cur - 1].th; t.classList.add('on'); if (root.classList.contains('thumbs-on')) { const r = t.offsetTop - thumbsEl.scrollTop; if (r < 0 || r + t.offsetHeight > thumbsEl.clientHeight) thumbsEl.scrollTo({ top: t.offsetTop - thumbsEl.clientHeight / 2 + t.offsetHeight / 2, behavior: calmMotion() ? 'auto' : 'smooth' }); } }
+  }
+  let raf = 0; sc.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; track(); }); }, { passive: true });
+  const centerX = () => { const p = pages[st.cur - 1]; sc.scrollLeft = p.el.offsetLeft + p.el.offsetWidth / 2 - sc.clientWidth / 2; };
+  function goPage(n, smooth = true) {
+    n = Math.min(N, Math.max(1, n | 0)); const p = pages[n - 1];
+    st.cur = n; showCur();
+    sc.scrollTo({ top: p.el.offsetTop - 16, behavior: smooth && !calmMotion() ? 'smooth' : 'auto' });
+  }
+  // Zoom: scale the pages smoothly around a point, then lay them out at the new size and keep that point still
+  function setZoom(nz, fit = null, anchor = null, animate = true) {
+    nz = clampZ(nz);
+    if (st.zt) { clearTimeout(st.zt); st.zfin(); }
+    st.fit = fit;
+    if (Math.abs(nz - st.z) < 0.001) { layout(); return; }
+    const ratio = nz / st.z;
+    const cx = anchor ? anchor.x : sc.clientWidth / 2, cy = anchor ? anchor.y : sc.clientHeight / 2;
+    const px = sc.scrollLeft + cx, py = sc.scrollTop + cy;
+    const fin = () => { st.zt = null; wrap.style.transition = 'none'; wrap.style.transform = ''; st.z = nz; layout(); sc.scrollLeft = px * ratio - cx; sc.scrollTop = py * ratio - cy; track(); pump(); };
+    if (!animate || calmMotion()) return fin();
+    wrap.style.transformOrigin = `${px}px ${py}px`; wrap.style.transition = 'transform 180ms cubic-bezier(.2,.7,.2,1)'; wrap.style.transform = `scale(${ratio})`;
+    st.zfin = fin; st.zt = setTimeout(fin, 185);
+  }
+  const stepZoom = (dir) => { const steps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]; const z = st.z; const nz = dir > 0 ? steps.find((s) => s > z + 0.01) || 5 : [...steps].reverse().find((s) => s < z - 0.01) || 0.25; setZoom(nz); };
+  sc.addEventListener('wheel', (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const r = sc.getBoundingClientRect(); setZoom(st.z * Math.exp(-e.deltaY * 0.0025), null, { x: e.clientX - r.left, y: e.clientY - r.top }, false); }, { passive: false });
+  const ro = new ResizeObserver(() => { if (st.dead || !root.isConnected) return; if (st.fit) { const p = pages[st.cur - 1]; const off = sc.scrollTop - p.el.offsetTop; const z0 = st.z; setZoom(fitZ(st.fit), st.fit, null, false); sc.scrollTop = p.el.offsetTop + off * (st.z / z0); centerX(); } });
+  ro.observe(sc);
+  // Search: page text from pdf.js, matches drawn as highlights placed in % of the page, so zoom never moves them
+  const texts = new Map(); let matches = [], mi = -1, seq = 0, qT = null;
+  const pageText = (p) => { if (!texts.has(p.n)) texts.set(p.n, p.pg.getTextContent().then((tc) => { let str = ''; const map = []; tc.items.forEach((t, i) => { if (typeof t.str !== 'string') return; for (let k = 0; k < t.str.length; k++) map.push([i, k]); str += t.str; if (t.hasEOL) { str += ' '; map.push(null); } }); return { items: tc.items, styles: tc.styles || {}, str: str.toLowerCase(), map }; })); return texts.get(p.n); };
+  const meas = document.createElement('canvas').getContext('2d');
+  // Where a character sits inside a text run, measured with a matching font (proportional fonts make counting characters drift)
+  const frac = (t, it2, k) => { if (k <= 0) return 0; if (k >= it2.str.length) return 1; const f = (t.styles[it2.fontName] || {}).fontFamily || 'sans-serif'; meas.font = `100px ${f}`; const all = meas.measureText(it2.str).width; return all ? meas.measureText(it2.str.slice(0, k)).width / all : k / it2.str.length; };
+  function rectsFor(p, t, at, len) {
+    const segs = new Map();
+    for (let k = at; k < at + len; k++) { const m = t.map[k]; if (!m) continue; const s = segs.get(m[0]); if (s) s[1] = m[1] + 1; else segs.set(m[0], [m[1], m[1] + 1]); }
+    const vp = p.pg.getViewport({ scale: 1 });
+    return [...segs].map(([i, [a, b]]) => {
+      const it2 = t.items[i], tr = it2.transform, fh = Math.hypot(tr[2], tr[3]) || it2.height || 10;
+      const x0 = tr[4] + it2.width * frac(t, it2, a), x1 = tr[4] + it2.width * frac(t, it2, b);
+      const p0 = vp.convertToViewportPoint(x0, tr[5] - fh * 0.22), p1 = vp.convertToViewportPoint(x1, tr[5] + fh * 0.84); const r = [p0[0], p0[1], p1[0], p1[1]];
+      const l = Math.min(r[0], r[2]), tp = Math.min(r[1], r[3]);
+      return [l / vp.width * 100, tp / vp.height * 100, Math.abs(r[2] - r[0]) / vp.width * 100, Math.abs(r[3] - r[1]) / vp.height * 100];
+    });
+  }
+  async function runSearch(term) {
+    st.qRan = term; const my = ++seq; term = term.trim().toLowerCase();
+    pages.forEach((p) => { p.hls.innerHTML = ''; }); matches = []; mi = -1; root.classList.toggle('has-q', !!term);
+    if (!term) { cnt.textContent = ''; return; }
+    cnt.textContent = 'Searching…';
+    for (const p of pages) {
+      const t = await pageText(p); if (my !== seq || st.dead) return;
+      let at = t.str.indexOf(term); const html = [];
+      while (at >= 0) { const rs = rectsFor(p, t, at, term.length); const idx = matches.length; matches.push({ n: p.n }); html.push(rs.map((r) => `<i class="pdfv-hl" data-m="${idx}" style="left:${r[0]}%;top:${r[1]}%;width:${r[2]}%;height:${r[3]}%"></i>`).join('')); at = t.str.indexOf(term, at + term.length); }
+      if (html.length) p.hls.insertAdjacentHTML('beforeend', html.join(''));
+    }
+    if (!matches.length) { cnt.textContent = 'No matches'; return; }
+    const first = matches.findIndex((m) => m.n >= st.cur); showMatch(first < 0 ? 0 : first);
+  }
+  function showMatch(i) {
+    if (!matches.length) return;
+    mi = (i + matches.length) % matches.length;
+    root.querySelectorAll('.pdfv-hl.cur').forEach((h) => h.classList.remove('cur'));
+    const hs = root.querySelectorAll(`.pdfv-hl[data-m="${mi}"]`); hs.forEach((h) => h.classList.add('cur'));
+    cnt.textContent = `${mi + 1} of ${matches.length}`;
+    const p = pages[matches[mi].n - 1], h = hs[0]; if (!h) return;
+    const top = p.el.offsetTop + h.offsetTop, left = p.el.offsetLeft + h.offsetLeft;
+    const smooth = calmMotion() ? 'auto' : 'smooth';
+    if (top < sc.scrollTop + 40 || top > sc.scrollTop + sc.clientHeight - 60) sc.scrollTo({ top: top - sc.clientHeight / 3, behavior: smooth });
+    if (left < sc.scrollLeft || left > sc.scrollLeft + sc.clientWidth - 40) sc.scrollTo({ left: left - sc.clientWidth / 3, behavior: smooth });
+  }
+  qIn.addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => { qT = null; runSearch(qIn.value); }, 250); });
+  // Print: render each page to an image in a hidden frame, so the browser's PDF viewer never shows
+  async function printDoc() {
+    toast('Getting the pages ready to print…');
+    const urls = [];
+    try {
+      for (const p of pages) {
+        const vp = p.pg.getViewport({ scale: 2 }); const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        await p.pg.render({ canvasContext: g, viewport: vp, intent: 'print' }).promise;
+        urls.push(URL.createObjectURL(await new Promise((r) => c.toBlob(r, 'image/png'))));
+      }
+    } catch (e) { urls.forEach((u) => URL.revokeObjectURL(u)); return fail(e, 'Couldn’t print'); }
+    const fr = document.createElement('iframe'); fr.setAttribute('aria-hidden', 'true'); fr.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+    fr.srcdoc = `<!doctype html><html><head><title>${esc(x.name)}</title><style>@page{margin:0}html,body{margin:0;background:#fff}img{display:block;width:100%;break-after:page}img:last-child{break-after:auto}</style></head><body>${urls.map((u) => `<img src="${u}" alt="">`).join('')}</body></html>`;
+    fr.onload = async () => { const ims = [...fr.contentDocument.images]; await Promise.all(ims.map((i) => (i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })))); fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => { fr.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); }, 60000); };
+    document.body.appendChild(fr);
+  }
+  function toggleThumbs(on) {
+    if (!thumbsEl) return;
+    on = on == null ? !root.classList.contains('thumbs-on') : on;
+    root.classList.toggle('thumbs-on', on); root.querySelector('[data-p="thumbs"]').setAttribute('aria-pressed', on);
+    if (on) { showCur(); pump(); }
+  }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-p]'); if (!b || b.disabled) return;
+    const a = b.dataset.p;
+    if (a === 'prev') goPage(st.cur - 1); else if (a === 'next') goPage(st.cur + 1);
+    else if (a === 'page') { goPage(+b.dataset.n); if (small()) toggleThumbs(false); }
+    else if (a === 'thumbs') toggleThumbs();
+    else if (a === 'in') stepZoom(1); else if (a === 'out') stepZoom(-1); else if (a === 'actual') setZoom(1);
+    else if (a === 'fitw') { setZoom(fitZ('width'), 'width'); setTimeout(centerX, 200); } else if (a === 'fitp') { setZoom(fitZ('page'), 'page'); setTimeout(() => { centerX(); goPage(st.cur); }, 200); }
+    else if (a === 'find') { root.classList.add('find-open'); qIn.focus(); qIn.select(); }
+    else if (a === 'fnext') showMatch(mi + 1); else if (a === 'fprev') showMatch(mi - 1);
+    else if (a === 'download') onDownload();
+    else if (a === 'print') printDoc();
+  });
+  pin.addEventListener('focus', () => pin.select());
+  pin.addEventListener('blur', () => { pin.value = st.cur; });
+  const ctl = {
+    id: x.id, root,
+    start() { layout(); setZoom(fitZ('auto'), 'auto', null, false); layout(); centerX(); showCur(); track(); toggleThumbs(root.classList.contains('thumbs-on')); },
+    reattach() { requestAnimationFrame(() => { sc.scrollTop = st.lastTop; sc.scrollLeft = st.lastLeft; }); },
+    destroy() { st.dead = true; io.disconnect(); if (ioT) ioT.disconnect(); ro.disconnect(); clearTimeout(qT); pages.forEach((p) => { if (p.task) try { p.task.cancel(); } catch (e) {} }); task.destroy(); },
+    // Keys while the PDF is open. Returns true when the PDF handled it.
+    key(e) {
+      const t = e.target;
+      if (t === qIn) {
+        if (e.key === 'Enter') { e.preventDefault(); if (qT || st.qRan !== qIn.value) { clearTimeout(qT); qT = null; runSearch(qIn.value); } else showMatch(mi + (e.shiftKey ? -1 : 1)); }
+        else if (e.key === 'Escape') { e.preventDefault(); if (qIn.value) { qIn.value = ''; runSearch(''); } else { qIn.blur(); root.classList.remove('find-open'); } }
+        return true;
+      }
+      if (t === pin) {
+        if (e.key === 'Enter') { e.preventDefault(); const n = parseInt(pin.value, 10); if (n >= 1 && n <= N) goPage(n); pin.blur(); }
+        else if (e.key === 'Escape') { e.preventDefault(); pin.blur(); }
+        return true;
+      }
+      if (t.closest && t.closest('input, textarea')) return false;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); root.classList.add('find-open'); qIn.focus(); qIn.select(); return true; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); printDoc(); return true; }
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      const k = e.key;
+      if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp') { e.preventDefault(); goPage(st.cur - 1); return true; }
+      if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown') { e.preventDefault(); goPage(st.cur + 1); return true; }
+      if (k === 'Home') { e.preventDefault(); goPage(1); return true; }
+      if (k === 'End') { e.preventDefault(); goPage(N); return true; }
+      if (k === '+' || k === '=') { e.preventDefault(); stepZoom(1); return true; }
+      if (k === '-') { e.preventDefault(); stepZoom(-1); return true; }
+      if (k === '0') { e.preventDefault(); setZoom(1); return true; }
+      return false;
+    },
+  };
+  return ctl;
+}
+
 // ---------- Viewer / lightbox ----------
 let V = null;
 function openViewer(ids, index, ctx = {}) {
@@ -865,7 +1259,14 @@ function openViewer(ids, index, ctx = {}) {
   Object.assign(V, { ids, index, ctx });
   drawViewer();
 }
-function closeViewer() { if (!V) return; V.el.remove(); const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null; }
+function closeViewer() {
+  if (!V) return;
+  const el = V.el; if (V.pdf) V.pdf.destroy();
+  const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null;
+  // Fade out instead of vanishing
+  if (calmMotion()) return el.remove();
+  el.classList.add('closing'); el.style.pointerEvents = 'none'; setTimeout(() => el.remove(), 170);
+}
 function refreshViewer() { if (!V) return; V.ids = V.ids.filter((id) => it(id) && live(it(id))); if (!V.ids.length) return closeViewer(); V.index = Math.min(V.index, V.ids.length - 1); drawViewer(); }
 function stepViewer(d) { if (!V) return; const n = V.index + d; if (n < 0 || n >= V.ids.length) return; V.index = n; drawViewer(); }
 function stageHtml(x) {
@@ -880,7 +1281,16 @@ async function fillStage(x) {
   const el = V && V.el.querySelector('[data-stage]'); if (!el) return;
   const id = x.id; const still = () => V && V.ids[V.index] === id && el.isConnected;
   try {
-    if (x.kind === 'pdf') { const u = await blobUrl(x); if (still()) el.outerHTML = `<iframe src="${u}" title="${esc(x.name)}"></iframe>`; }
+    if (x.kind === 'pdf') {
+      if (V.pdf && V.pdf.id === id) { el.replaceWith(V.pdf.root); V.pdf.reattach(); return; } // same PDF, viewer redrawn (star, info…)
+      const u = await blobUrl(x); const buf = await (await fetch(u)).arrayBuffer(); if (!still()) return;
+      let ctl;
+      try { ctl = await mountPdf(x, buf, { onDownload: () => download(id) }); }
+      catch (e) { console.warn('pdf', e); if (still()) el.innerHTML = `<div class="ring">${ic('pdf', 'lg')}</div><b>${esc(x.name)}</b><span>Shelf couldn’t open this PDF. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button>`; return; }
+      if (!still()) return ctl.destroy();
+      if (V.pdf) V.pdf.destroy();
+      V.pdf = ctl; el.replaceWith(ctl.root); ctl.start();
+    }
     else if (x.kind === 'text') { const u = await blobUrl(x); const t = await (await fetch(u)).text(); if (still()) el.outerHTML = `<pre class="text-view">${esc(t)}</pre>`; }
     else if (x.kind === 'video') { const u = await signedUrl(x); if (still()) el.outerHTML = `<video src="${esc(u)}" controls playsinline></video>`; }
     else if (x.kind === 'audio') { const u = await signedUrl(x); if (still()) el.innerHTML = `<div class="ring">${ic('audio', 'lg')}</div><b>${esc(x.name)}</b><audio src="${esc(u)}" controls style="margin-top:12px"></audio>`; }
@@ -888,6 +1298,7 @@ async function fillStage(x) {
 }
 function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
+  if (V.pdf && V.pdf.id !== x.id) { V.pdf.destroy(); V.pdf = null; }
   const own = mine(x), isPhoto = x.lib === 'photos';
   const album = V.ctx.album && S.albums.find((a) => a.id === V.ctx.album);
   const loc = isPhoto ? 'Photos' : x.sharedWithMe && !x.parent ? 'Shared with me' : (x.parent === 'root' ? 'My Drive' : chain(x.parent).map((f) => f.name).join(' › '));
@@ -921,7 +1332,7 @@ function drawViewer() {
   V.el.onclick = (e) => {
     const b = e.target.closest('[data-v]');
     // Click-off: only the empty backdrop closes (not the file, the top bar or the arrows)
-    if (!b) { if (e.target === V.el || e.target.classList.contains('v-stage')) closeViewer(); return; }
+    if (!b) { const c = e.target.classList; if (e.target === V.el || c.contains('v-stage') || c.contains('pdfv-scroll') || c.contains('pdfv-pages') || c.contains('pdfv-body')) closeViewer(); return; }
     const a = b.dataset.v;
     if (a === 'close') closeViewer();
     else if (a === 'prev') stepViewer(-1); else if (a === 'next') stepViewer(1);
@@ -944,7 +1355,7 @@ function drawViewer() {
 }
 function bindSwipe(el) {
   let sx = null, sy = 0;
-  el.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && e.target.closest('.v-stage')) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } }, { passive: true });
+  el.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && e.target.closest('.v-stage') && !e.target.closest('.pdfv')) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } }, { passive: true });
   el.addEventListener('touchend', (e) => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null; if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) stepViewer(dx < 0 ? 1 : -1); });
 }
 
@@ -1018,10 +1429,10 @@ function shareDialog(id) {
   const permLbl = (p) => p === 'edit' ? 'Editor' : 'Viewer';
   const key = x.type === 'folder' ? 'folder_id' : 'file_id';
   const people = () => own
-    ? `<div class="person"><span class="av s32">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">Owner</span></div>` +
+    ? `<div class="person">${meAv('s32')}<div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">Owner</span></div>` +
       x.shares.map((s, i) => `<div class="person"><span class="av s32">${esc(initials(s.name || s.email))}</span><div class="k"><b>${esc(s.name || s.email)}</b><span>${esc(s.email)}${s.uid ? '' : ' · hasn’t signed up yet'}</span></div><button class="perm-dd" data-perm="${i}">${permLbl(s.perm)}${ic('chevD')}</button></div>`).join('')
     : `<div class="person"><span class="av s32">${esc(initials(personName(x.owner)))}</span><div class="k"><b>${esc(personName(x.owner))}</b><span>${esc(person(x.owner).email)}</span></div><span class="perm-dd static">Owner</span></div>
-       <div class="person"><span class="av s32">${esc(initials(S.me.name))}</span><div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">${canEdit(x) ? 'Editor' : 'Viewer'}</span></div>`;
+       <div class="person">${meAv('s32')}<div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">${canEdit(x) ? 'Editor' : 'Viewer'}</span></div>`;
   const general = () => `<div class="linkbox"><span class="ring ${x.link === 'anyone' ? 'on' : ''}">${ic(x.link === 'anyone' ? 'globe' : 'lock')}</span><div class="k">
       ${own ? `<button class="perm-dd" data-link style="margin-left:-12px;background:none">${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}${ic('chevD')}</button>` : `<b>${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}</b>`}
       <span>${x.link === 'anyone' ? `Anyone signed in to Shelf with the link can ${x.linkPerm === 'edit' ? 'edit' : 'view'}` : 'Only people with access can open with the link'}</span></div>
@@ -1311,18 +1722,22 @@ async function saveSettings() {
     S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
   }
   const layoutChanged = DRAFT.cfg.defaultLayout !== CFG.defaultLayout;
-  CFG = cfgCopy(DRAFT.cfg); saveCfg(); applyCfg();
+  CFG = cfgCopy(DRAFT.cfg); applyCfg();
   if (layoutChanged) UI.layout = CFG.defaultLayout;
+  SYNC.pending = true; SYNC.localAt = Date.now(); saveCfg();
+  const synced = await pushSettings(); // saved to your account, so every device you sign in on gets it
+  viewJson = JSON.stringify(viewSnap());
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
   render(); if (SET) drawSettings();
-  toast('Settings saved');
+  toast(synced ? 'Settings saved' : 'Saved here. Shelf will sync it to your account when it’s back online');
   return true;
 }
 function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); toast('Changes discarded'); }
 function setGeneral() {
   const c = DRAFT.cfg;
   return `<h2>General</h2><p class="lede">Your profile and how Shelf opens.</p>
-  <div class="set-group"><div class="identity"><span class="av s56">${esc(initials(DRAFT.name || S.me.name))}</span><div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div></div>
+  <div class="set-group"><div class="identity">${meAv('s56', initials(DRAFT.name || S.me.name))}<div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div>
+      <div class="pic-acts"><button class="btn sm" data-s="avatar">${S.me.avatarUrl ? 'Change photo' : 'Upload photo'}</button>${S.me.avatarUrl ? '<button class="btn sm ghost" data-s="avatar-remove">Remove</button>' : ''}</div></div>
     <div class="set-row"><div class="k"><b>Display name</b><span>Shown in the sidebar and when you share</span></div><input class="inp inline" data-cfg="name" value="${esc(DRAFT.name)}" maxlength="60" aria-label="Display name"></div></div>
   <div class="set-group"><div class="set-group-title">Drive</div>
     <div class="set-row"><div class="k"><b>Start page</b><span>What opens when you launch Shelf</span></div>${seg('startPage', c.startPage, [['drive', 'My Drive'], ['photos', 'Photos']])}</div>
@@ -1510,7 +1925,13 @@ function applyTheme(t) {
   const light = t === 'light';
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = light ? '#F6F5F1' : '#121212';
-  // The favicon follows the browser's own light/dark setting (index.html), since that's the tab bar it sits on.
+  // The favicon follows the app's theme. Browsers only notice a new icon reliably when the <link> is replaced.
+  [16, 32, 192, 180].forEach((n) => {
+    const l = document.getElementById('fav-' + n); if (!l) return;
+    const href = `assets/favicon-${light ? 'light' : 'dark'}-${n}.png?v=10`;
+    if (l.getAttribute('href') === href) return;
+    const c = l.cloneNode(); c.setAttribute('href', href); l.replaceWith(c);
+  });
 }
 function applyCfg(c) {
   c = c || (DRAFT ? DRAFT.cfg : CFG);
@@ -1532,6 +1953,8 @@ function settingsClick(e) {
   const a = t.dataset.s; if (!a) return;
   const x = t.dataset.id && it(t.dataset.id);
   if (a === 'save') saveSettings();
+  else if (a === 'avatar') pickAvatar();
+  else if (a === 'avatar-remove') removeAvatar();
   else if (a === 'discard') discardSettings();
   else if (a === 'show') { SET.close(); if (!SET) { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); } }
   else if (a === 'trash') { trash(x.id); drawSettings(); }
@@ -1602,7 +2025,7 @@ async function maybeConsent() {
     body: `<div class="oc-logos">${aiTile(ai, false, name)}<span class="oc-swap">${ic('chevR')}</span>${SHELF_TILE}</div>
       <h3 class="oc-h">${esc(name)} wants to access your Shelf account</h3>
       <p class="oc-redirect">Requesting app: ${esc(host)}</p>
-      <div class="oc-account"><span class="av s40">${esc(initials(S.me.name))}</span><span><small>Signed in as</small><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></div>
+      <div class="oc-account">${meAv('s40')}<span><small>Signed in as</small><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></div>
       <p class="oc-allow">This will allow ${esc(name)} to</p>
       <div class="oc-perms">${sw('read', 'Read my files and photos', 'See, search and open the files and folders in your Drive.')}${sw('write', 'Add and change files', 'Create folders, upload any file up to 100 MB, rename, move, star, and restore items from Trash.')}${sw('del', 'Delete files', 'Move items to Trash, and permanently delete items that are already in Trash.', ' <span class="oc-sensitive">Sensitive</span>')}</div>
       <p class="oc-summary" id="oc-sum"></p><div class="err" id="oc-err" role="alert"></div>
@@ -1714,6 +2137,9 @@ document.addEventListener('contextmenu', (e) => {
   itemMenu(t.dataset.ctx, { x: e.clientX, y: e.clientY });
 });
 document.addEventListener('keydown', (e) => {
+  const topViewer = V && layers[layers.length - 1] && layers[layers.length - 1].viewer;
+  if (e.key === 'Escape' && menuEl) return closeMenu();
+  if (topViewer && !menuEl && V.pdf && V.pdf.key(e)) return; // the PDF viewer's own keys (pages, zoom, search)
   if (e.key === 'Escape') {
     if (menuEl) return closeMenu();
     if (layers.length) return layers[layers.length - 1].close();
@@ -1794,7 +2220,7 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
 }
 function clearData() {
-  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); pending.clear(); peopleCache = null;
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); if (S.me.avatarUrl) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); peopleCache = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
@@ -1807,7 +2233,7 @@ async function enterApp(user) {
   if (!recovering()) hideAuth(); render(); $('#content').innerHTML = `<div class="empty"><b>Loading your Drive…</b></div>`;
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   const pend = localStorage.getItem(LINK_KEY); if (pend) { localStorage.removeItem(LINK_KEY); if (!/^#\/s\//.test(location.hash)) history.replaceState(null, '', '#/s/' + pend); }
-  try { await loadAll(); cleanupStale(); }
+  try { await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
   catch (e) { $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
   route();
   loadBanner();
