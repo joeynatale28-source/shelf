@@ -17,7 +17,7 @@
 /* Paint the saved theme before anything shows, so light mode never flashes dark. */
 try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t = c.theme === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; if (/^#[0-9A-Fa-f]{6}$/.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent); } catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 <div class="app" id="app">
@@ -36,7 +36,7 @@ try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t =
 <input type="file" id="pick-photos" accept="image/*" multiple hidden>
 <input type="file" id="pick-folder" webkitdirectory multiple hidden>
 <script src="vendor/supabase-2.120.0.js"></script>
-<script src="data.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="data.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

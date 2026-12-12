@@ -1372,7 +1372,7 @@ async function loadConnections() {
       q(sb.from('mcp_audit').select('client_id,client_name,tool,target,result,created_at').order('created_at', { ascending: false }).limit(30)),
       (sb.auth.oauth && sb.auth.oauth.listGrants ? sb.auth.oauth.listGrants().catch((e) => ({ error: e })) : Promise.resolve({ error: 'unavailable' })),
     ]);
-    CONN.grants = g; CONN.log = l;
+    CONN.grants = g; CONN.log = l.filter((x) => x.tool !== 'begin_upload');
     CONN.oauth = o && !o.error ? (Array.isArray(o.data) ? o.data : ((o.data && o.data.grants) || [])) : null;
     CONN.loaded = true;
   } catch (e) { CONN.err = errMsg(e); }
@@ -1385,7 +1385,14 @@ function liveConnections() {
   // connected = a live Supabase consent (when we can see them) AND a grant Shelf has not revoked
   return CONN.grants.filter((g) => !g.revoked_at && (!CONN.oauth || Object.prototype.hasOwnProperty.call(names, g.client_id))).map((g) => ({ ...g, _name: g.client_name || names[g.client_id] || '' }));
 }
-const toolText = (l) => ({ list_files: l.target === 'My Drive' ? 'Listed My Drive' : 'Listed a folder', search_files: `Searched for “${l.target || ''}”`, read_file: `Read “${l.target || ''}”` })[l.tool] || 'Used Drive access';
+const toolText = (l) => {
+  const t = l.target || '';
+  if (/^refused/.test(l.result || '')) return `Was refused ${(l.tool || '').replace(/_/g, ' ')} (${(l.result || '').replace('refused: needs ', 'needs ')} access)`;
+  return ({ list_files: t === 'My Drive' ? 'Listed My Drive' : `Listed “${t}”`, search_files: `Searched for “${t}”`, read_file: `Read “${t}”`,
+    create_folder: `Created folder “${t}”`, begin_upload: `Started creating “${t}”`, finish_upload: `Created file “${t}”`, rename: `Renamed an item to “${t}”`,
+    move: `Moved “${t}”`, set_starred: `Changed the star on “${t}”`, restore: `Restored “${t}”`, move_to_trash: `Moved “${t}” to Trash`,
+    delete_forever: `Deleted “${t}” forever` })[l.tool] || 'Used Drive access';
+};
 function setConnections() {
   const live1 = liveConnections(), used = new Set();
   const lastFor = (ids) => { const a = CONN.log.find((x) => ids.includes(x.client_id)); return a && ms(a.created_at); };
@@ -1592,7 +1599,7 @@ async function maybeConsent() {
       <p class="oc-redirect">Requesting app: ${esc(host)}</p>
       <div class="oc-account"><span class="av s40">${esc(initials(S.me.name))}</span><span><small>Signed in as</small><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></div>
       <p class="oc-allow">This will allow ${esc(name)} to</p>
-      <div class="oc-perms">${sw('read', 'Read my files and photos', 'See, search and open the files and folders in your Drive.')}${sw('write', 'Add and change files', 'Create folders and rename or move files. Shelf’s assistant tools can’t do this yet.')}${sw('del', 'Delete files', 'Move files to Trash or delete them. Shelf’s assistant tools can’t do this yet.', ' <span class="oc-sensitive">Sensitive</span>')}</div>
+      <div class="oc-perms">${sw('read', 'Read my files and photos', 'See, search and open the files and folders in your Drive.')}${sw('write', 'Add and change files', 'Create folders and text files, rename, move, star, and restore items from Trash.')}${sw('del', 'Delete files', 'Move items to Trash, and permanently delete items that are already in Trash.', ' <span class="oc-sensitive">Sensitive</span>')}</div>
       <p class="oc-summary" id="oc-sum"></p><div class="err" id="oc-err" role="alert"></div>
       <p class="oc-foot">You can disconnect ${esc(name)} from your Shelf account at any time in Settings → Connections.</p>`,
     foot: '<button class="btn ghost" data-deny>Cancel</button><button class="btn primary" data-allow>Allow access</button>',
@@ -1601,7 +1608,7 @@ async function maybeConsent() {
       const allow = dl.querySelector('[data-allow]'), deny = dl.querySelector('[data-deny]'), err = dl.querySelector('#oc-err');
       const sync = () => {
         dl.querySelectorAll('[data-p]').forEach((b) => { b.classList.toggle('on', perm[b.dataset.p]); b.setAttribute('aria-checked', perm[b.dataset.p]); });
-        const allowed = [perm.read && 'read your files and photos', perm.write && 'add and change files', perm.del && 'permanently delete files'].filter(Boolean);
+        const allowed = [perm.read && 'see and read your files and photos', perm.write && 'create, rename, move and star items', perm.del && 'move items to Trash and permanently delete them from Trash'].filter(Boolean);
         dl.querySelector('#oc-sum').textContent = allowed.length ? `If you allow access, ${name} can ${allowed.join(', and ')}.` : 'No access is selected. Turn on Read to let this connection use Shelf.';
         allow.disabled = !perm.read;
       };
