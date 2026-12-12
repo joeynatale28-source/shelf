@@ -1101,7 +1101,7 @@ async function startUploads(entries, target = uploadTarget(), lib = 'drive') {
   else if (used() + total > QUOTA) return toast(`Not enough storage: these files need ${fmtSize(total)} and ${fmtSize(Math.max(0, QUOTA - used()))} is free`);
   const made = new Map(); const ups = [];
   entries.forEach(({ file, path }) => { const u = { id: uid('up'), file, name: file.name, size: file.size, path, tgt: target, lib, dest: null, loaded: 0, state: 'queued' }; UI.uploads.push(u); ups.push(u); });
-  UI.upMin = false; UI.upTarget = target;
+  UI.upMin = false; UI.upTarget = target; UI.upLib = lib;
   drawUploads();
   toast(`Uploading ${entries.length} ${entries.length === 1 ? 'file' : 'files'} to ${lib === 'photos' ? 'Photos' : folderLabel(target)}`);
   try { for (const u of ups) u.dest = u.path.length ? await ensurePath(target, u.path, made) : target; }
@@ -1171,7 +1171,7 @@ function drawUploads(progressOnly) {
   box.innerHTML = `<div class="up-h"><b>${busy ? `Uploading ${Math.min(total, done + bad + 1)} of ${total}` : bad ? `${done} of ${total} uploaded · ${bad} failed` : `${total} ${total === 1 ? 'upload' : 'uploads'} complete`}</b>
       <button class="icon-btn sm" data-up-act="min" aria-label="${UI.upMin ? 'Expand' : 'Collapse'} uploads">${ic(UI.upMin ? 'chevU' : 'chevD')}</button>
       <button class="icon-btn sm" data-up-act="close" aria-label="${busy ? 'Cancel uploads' : 'Close'}">${ic('x')}</button></div>
-    <div class="up-sub">To ${esc(folderLabel(UI.upTarget))}</div>
+    <div class="up-sub">To ${UI.upLib === 'photos' ? 'Photos' : esc(folderLabel(UI.upTarget))}</div>
     <div class="up-list">${UI.uploads.map((u) => `<div class="up-row ${u.state === 'done' ? 'done' : ''}" data-up="${u.id}" ${u.state === 'done' ? 'role="button" tabindex="0" title="Show file"' : ''}>${ic(kindOf(u.name, u.file.type), 'sm')}
       <div class="t"><b>${esc(u.name)}</b><span${u.state === 'error' ? ' style="color:var(--danger)"' : ''}>${status(u)}</span><div class="bar"><i style="width:${(u.loaded / (u.size || 1) * 100).toFixed(1)}%"></i></div></div>
       ${u.state === 'done' ? `<span class="ok">${ic('check2')}</span>` : u.state === 'up' || u.state === 'queued' ? `<button class="icon-btn sm" data-up-act="cancel" data-id="${u.id}" aria-label="Cancel ${esc(u.name)}">${ic('x')}</button>` : ''}</div>`).join('')}</div>`;
