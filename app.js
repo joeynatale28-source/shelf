@@ -140,7 +140,10 @@ Object.defineProperty(UI, 'sort', { get() { const k = UI.q ? 'search' : UI.route
 
 // ---------- Model ----------
 const it = (id) => S.items[id];
-const all = () => Object.values(S.items);
+// Drive and Photos are separate libraries. all() is Drive only; Photos has its own list.
+const every = () => Object.values(S.items);
+const all = () => every().filter((x) => x.lib !== 'photos');
+const allPhotos = () => every().filter((x) => x.lib === 'photos');
 const kids = (id) => all().filter((x) => x.parent === id);
 const mine = (x) => !!x && x.owner === S.me.id;
 function isGone(x) { let c = x; let guard = 0; while (c && guard++ < 64) { if (c.trashed) return true; c = S.items[c.parent]; } return false; }
@@ -155,7 +158,7 @@ function displayName(x) {
   const i = x.name.lastIndexOf('.'); return i > 0 ? x.name.slice(0, i) : x.name;
 }
 function folderSize(id) { return kids(id).filter((x) => !x.trashed).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0); }
-const photos = () => all().filter((x) => x.type === 'file' && x.kind === 'image' && mine(x) && live(x)).sort((a, b) => b.modified - a.modified);
+const photos = () => allPhotos().filter((x) => mine(x) && live(x)).sort((a, b) => b.modified - a.modified);
 const used = () => S.usage.bytes || 0;
 function canEdit(x) { if (mine(x)) return true; let c = x, g = 0; while (c && g++ < 64) { if (c.myPerm) return c.myPerm === 'edit'; c = it(c.parent); } return false; }
 const dbParent = (p) => (p === 'root' || !p ? null : p);
@@ -166,7 +169,7 @@ function fromFolder(r) {
   return { id: r.id, type: 'folder', name: r.name, owner: r.owner, parentDb: r.parent_id, color: r.color, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
 }
 function fromFile(r) {
-  return { id: r.id, type: 'file', name: r.name, owner: r.owner, parentDb: r.folder_id, size: Number(r.size) || 0, mime: r.mime, kind: kindOf(r.name, r.mime), path: r.storage_path, w: r.width, h: r.height, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
+  return { id: r.id, type: 'file', name: r.name, owner: r.owner, parentDb: r.folder_id, size: Number(r.size) || 0, mime: r.mime, kind: kindOf(r.name, r.mime), path: r.storage_path, lib: r.library === 'photos' ? 'photos' : 'drive', w: r.width, h: r.height, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
 }
 let loadSeq = 0;
 async function loadAll() {
@@ -189,7 +192,7 @@ async function loadAll() {
   profiles.forEach((p) => { people[p.id] = { name: p.display_name || '', email: p.email }; });
   swm.forEach((s) => { if (!people[s.owner_id]) people[s.owner_id] = { name: s.owner_name || '', email: s.owner_email || '' }; });
   // Where each item sits: owned top-level items are in My Drive; shared items whose folder you can't see are in Shared with me
-  Object.values(items).forEach((x) => { x.parent = x.parentDb ? (items[x.parentDb] ? x.parentDb : null) : (x.owner === S.me.id ? 'root' : null); x.sharedWithMe = x.owner !== S.me.id && !x.parent; });
+  Object.values(items).forEach((x) => { if (x.lib === 'photos') { x.parent = null; x.sharedWithMe = false; return; } x.parent = x.parentDb ? (items[x.parentDb] ? x.parentDb : null) : (x.owner === S.me.id ? 'root' : null); x.sharedWithMe = x.owner !== S.me.id && !x.parent; });
   const rank = { view: 1, edit: 2 };
   swm.forEach((s) => {
     const x = items[s.item_id]; if (!x) return;
@@ -496,12 +499,12 @@ function recentView() {
   return head + groups.map((g) => `<div class="sec-h">${g.g}</div>${itemsBlock(g.l, { noHeads: true, where: true })}`).join('');
 }
 function trashView() {
-  const list = sorted(all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))));
+  const list = sorted(trashList());
   const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">Restore items, or delete them forever</div></div>${sortBtn()}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
   if (!list.length) return head + emptyHtml('trash', 'Trash is empty', 'Deleted files and folders wait here until you delete them forever.');
   const h = (key, label) => `<button data-act="sort" data-k="${key}" class="${UI.sort.key === key ? 'on' : ''}">${label}${UI.sort.key === key ? ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs') : ''}</button>`;
   return head + `<div class="list trash"><div class="lhead">${h('name', 'Name')}${h('date', 'Deleted')}${h('size', 'Size')}<span></span></div>${list.map((x) => `
-    <div class="lrow" data-ctx="${x.id}"><div class="n">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>Deleted ${fmtDate(x.trashedAt || x.modified)} · from ${esc(x.parent === 'root' ? 'My Drive' : (it(x.parent) || {}).name || 'My Drive')}</small></span></div>
+    <div class="lrow" data-ctx="${x.id}"><div class="n">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>Deleted ${fmtDate(x.trashedAt || x.modified)} · from ${esc(x.lib === 'photos' ? 'Photos' : x.parent === 'root' ? 'My Drive' : (it(x.parent) || {}).name || 'My Drive')}</small></span></div>
     <div class="c">${fmtDate(x.trashedAt || x.modified)}</div><div class="c">${x.type === 'folder' ? fmtSize(folderSize(x.id)) : fmtSize(x.size)}</div>
     <div class="acts"><button class="btn sm" data-act="restore" data-id="${x.id}">${ic('restore')}Restore</button><button class="btn sm ghost danger" data-act="forever" data-id="${x.id}" aria-label="Delete ${esc(x.name)} forever">${ic('trash')}</button></div></div>`).join('')}</div>`;
 }
@@ -549,8 +552,8 @@ function photosView(r) {
     if (!list.length) return head + emptyHtml('album', 'This album is empty', 'Add photos from your library.', `<button class="btn primary" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>`);
     return head + selbar + `<div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i)).join('')}</div>`;
   }
-  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${list.length} ${list.length === 1 ? 'photo' : 'photos'}${r.tab === 'favorites' ? ' marked as favorite' : ' · photos you upload to Drive appear here'}</div></div>${tabs}</div>`;
-  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('heart', 'No favorites yet', 'Tap the heart on a photo to add it here.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload photos</button>`));
+  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${list.length} ${list.length === 1 ? 'photo' : 'photos'}${r.tab === 'favorites' ? ' marked as favorite' : ''}</div></div>${tabs}</div>`;
+  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('heart', 'No favorites yet', 'Tap the heart on a photo to add it here.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
   const groups = [];
   list.forEach((x) => { const g = dateGroup(x.modified); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
@@ -703,7 +706,7 @@ async function trash(id, quiet) {
   return ok;
 }
 async function restore(id) {
-  const x = it(id); const toRoot = x.parent !== 'root' && (!it(x.parent) || isGone(it(x.parent)));
+  const x = it(id); const toRoot = x.lib !== 'photos' && x.parent !== 'root' && (!it(x.parent) || isGone(it(x.parent)));
   const fields = { trashed_at: null }; if (toRoot) fields[x.type === 'folder' ? 'parent_id' : 'folder_id'] = null;
   const oldP = x.parent;
   if (await patch(x, fields, () => { x.trashed = false; if (toRoot) x.parent = 'root'; }, () => { x.trashed = true; x.parent = oldP; })) toast(`Restored “${x.name}”${toRoot ? ' to My Drive' : ''}`);
@@ -729,7 +732,7 @@ function forever(id) {
   const doIt = async () => { try { await purgeMany([x]); render(); refreshUsage(); toast(`Deleted “${x.name}” forever`); } catch (e) { fail(e, 'Couldn’t delete'); sync(); } };
   if (CFG.confirmForever) confirmDialog({ title: 'Delete forever?', text: `“${x.name}” will be deleted forever. You can’t undo this.`, ok: 'Delete forever', run: doIt }); else doIt();
 }
-function trashList() { return all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))); }
+function trashList() { return every().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))); }
 function emptyTrash(after) {
   const list = trashList();
   const doIt = async () => { try { await purgeMany(list); render(); refreshUsage(); toast(`Deleted ${list.length} ${list.length === 1 ? 'item' : 'items'} forever`); } catch (e) { fail(e, 'Couldn’t empty Trash'); sync(); } after && after(); };
@@ -885,9 +888,9 @@ async function fillStage(x) {
 }
 function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
-  const own = mine(x), isPhoto = x.kind === 'image';
+  const own = mine(x), isPhoto = x.lib === 'photos';
   const album = V.ctx.album && S.albums.find((a) => a.id === V.ctx.album);
-  const loc = x.sharedWithMe && !x.parent ? 'Shared with me' : (x.parent === 'root' ? 'My Drive' : chain(x.parent).map((f) => f.name).join(' › '));
+  const loc = isPhoto ? 'Photos' : x.sharedWithMe && !x.parent ? 'Shared with me' : (x.parent === 'root' ? 'My Drive' : chain(x.parent).map((f) => f.name).join(' › '));
   V.el.classList.toggle('with-info', V.info);
   V.el.innerHTML = `
     <div class="v-top">
@@ -916,7 +919,9 @@ function drawViewer() {
       ${isPhoto ? `<dt>Albums</dt><dd>${esc(S.albums.filter((a) => a.photos.includes(x.id)).map((a) => a.name).join(', ') || 'None')}</dd>` : ''}
     </dl></aside>` : ''}`;
   V.el.onclick = (e) => {
-    const b = e.target.closest('[data-v]'); if (!b) return;
+    const b = e.target.closest('[data-v]');
+    // Click-off: only the empty backdrop closes (not the file, the top bar or the arrows)
+    if (!b) { if (e.target === V.el || e.target.classList.contains('v-stage')) closeViewer(); return; }
     const a = b.dataset.v;
     if (a === 'close') closeViewer();
     else if (a === 'prev') stepViewer(-1); else if (a === 'next') stepViewer(1);
@@ -928,11 +933,11 @@ function drawViewer() {
     else if (a === 'delete') { trash(x.id); refreshViewer(); }
     else if (a === 'more') openMenu(b, [
       { label: 'Rename', icon: 'pencil', disabled: !canEdit(x), run: () => rename(x.id) },
-      own && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
+      own && !isPhoto && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
       { label: 'Download', icon: 'download', run: () => download(x.id) },
       { label: 'Copy link', icon: 'link', run: () => copy(shareUrl(x), 'Link copied') },
       album && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
-      { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
+      !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
   };
   fillStage(x);
@@ -1088,16 +1093,17 @@ async function ensurePath(parent, dirs, made) {
   }
   return cur;
 }
-async function startUploads(entries, target = uploadTarget()) {
+async function startUploads(entries, target = uploadTarget(), lib = 'drive') {
+  if (lib === 'photos') { entries = entries.filter((e) => /^image\//.test(e.file.type) || kindOf(e.file.name, e.file.type) === 'image'); if (!entries.length) return toast('Photos takes image files. Upload other files in Drive.'); entries = entries.map((e) => ({ ...e, path: [] })); }
   if (!entries.length) return;
   const total = entries.reduce((a, e) => a + e.file.size, 0);
   if (it(target) && !mine(it(target))) { /* uploads into someone else's folder count toward their storage */ }
   else if (used() + total > QUOTA) return toast(`Not enough storage: these files need ${fmtSize(total)} and ${fmtSize(Math.max(0, QUOTA - used()))} is free`);
   const made = new Map(); const ups = [];
-  entries.forEach(({ file, path }) => { const u = { id: uid('up'), file, name: file.name, size: file.size, path, tgt: target, dest: null, loaded: 0, state: 'queued' }; UI.uploads.push(u); ups.push(u); });
+  entries.forEach(({ file, path }) => { const u = { id: uid('up'), file, name: file.name, size: file.size, path, tgt: target, lib, dest: null, loaded: 0, state: 'queued' }; UI.uploads.push(u); ups.push(u); });
   UI.upMin = false; UI.upTarget = target;
   drawUploads();
-  toast(`Uploading ${entries.length} ${entries.length === 1 ? 'file' : 'files'} to ${folderLabel(target)}`);
+  toast(`Uploading ${entries.length} ${entries.length === 1 ? 'file' : 'files'} to ${lib === 'photos' ? 'Photos' : folderLabel(target)}`);
   try { for (const u of ups) u.dest = u.path.length ? await ensurePath(target, u.path, made) : target; }
   catch (e) { ups.forEach((u) => { if (!u.dest) { u.state = 'error'; u.err = errMsg(e); } }); }
   if (made.size) render();
@@ -1117,7 +1123,7 @@ async function uploadOne(u) {
   let row = null;
   try {
     const mime = u.file.type || 'application/octet-stream';
-    row = await q(sb.from('files').insert({ id: crypto.randomUUID(), folder_id: dbParent(u.dest), name: u.name.slice(0, 255), size: u.size, mime }).select().single());
+    row = await q(sb.from('files').insert({ id: crypto.randomUUID(), folder_id: u.lib === 'photos' ? null : dbParent(u.dest), library: u.lib === 'photos' ? 'photos' : 'drive', name: u.name.slice(0, 255), size: u.size, mime }).select().single());
     if (u.state === 'canceled') throw new Error('Canceled');
     const headers = await authHeaders();
     await new Promise((res, rej) => {
@@ -1135,9 +1141,9 @@ async function uploadOne(u) {
     const fields = { ready: true };
     if (kind === 'image') { const [w, h] = await readImageSize(u.file); if (w) { fields.width = w; fields.height = h; } }
     const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
-    const x = fromFile(done); x.parent = u.dest; S.items[x.id] = x; u.itemId = x.id;
+    const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
     if (kind === 'image') BLOBS.set(x.id, URL.createObjectURL(u.file));
-    await applyDefaultLink(x);
+    if (x.lib !== 'photos') await applyDefaultLink(x);
     u.state = 'done'; u.loaded = u.size;
     renderSide(); renderContent();
   } catch (e) {
@@ -1200,7 +1206,7 @@ async function entriesFromDrop(dt) {
 function uploadMenu(at) {
   openMenu(at, [{ head: `Upload to ${folderLabel(uploadTarget())}` }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'folderPlus', run: () => $('#pick-folder').click() }]);
 }
-$('#pick-photos').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: [] }))); e.target.value = ''; });
+$('#pick-photos').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: [] })), 'root', 'photos'); e.target.value = ''; });
 $('#pick-files').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: [] }))); e.target.value = ''; });
 $('#pick-folder').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: (file.webkitRelativePath || file.name).split('/').slice(0, -1) }))); e.target.value = ''; });
 
@@ -1238,6 +1244,7 @@ document.addEventListener('drop', async (e) => {
   } else if (isFiles(e)) {
     e.preventDefault();
     const ok = t && t.dataset.drop !== 'trash' && (t.dataset.drop === 'root' || (it(t.dataset.drop) && mine(it(t.dataset.drop))));
+    if (UI.route.view === 'photos' && !UI.q) return startUploads(await entriesFromDrop(e.dataTransfer), 'root', 'photos');
     const target = ok ? t.dataset.drop : uploadTarget();
     startUploads(await entriesFromDrop(e.dataTransfer), target);
   }
@@ -1503,9 +1510,7 @@ function applyTheme(t) {
   const light = t === 'light';
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = light ? '#F6F5F1' : '#121212';
-  // Favicon follows the chosen theme (the media queries only cover the system setting before the app loads)
-  document.querySelectorAll('link[rel="icon"]').forEach((l) => { l.removeAttribute('media'); l.href = `assets/favicon-${light ? 'light' : 'dark'}-32.png`; });
-  const t2 = document.querySelector('link[rel="apple-touch-icon"]'); if (t2) t2.href = `assets/favicon-${light ? 'light' : 'dark'}-180.png`;
+  // The favicon follows the browser's own light/dark setting (index.html), since that's the tab bar it sits on.
 }
 function applyCfg(c) {
   c = c || (DRAFT ? DRAFT.cfg : CFG);
