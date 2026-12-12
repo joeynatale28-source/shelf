@@ -26,9 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site
-          cp index.html styles.css app.js data.js .nojekyll _site/
+          cp index.html 404.html styles.css app.js data.js .nojekyll _site/
           cp -r vendor _site/vendor
-          for f in index.html styles.css app.js data.js vendor/supabase-2.120.0.js; do test -s "_site/$f"; done
+          for f in index.html 404.html styles.css app.js data.js vendor/supabase-2.120.0.js; do test -s "_site/$f"; done
       - uses: actions/configure-pages@v5
         with:
           enablement: true
