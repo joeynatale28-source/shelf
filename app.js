@@ -854,8 +854,8 @@ function marks(x, noStar) {
   return `${x.starred && mine(x) && !noStar ? ic('star', 'star-ic filled') : ''}${mine(x) ? shareBadge(x) : ''}`;
 }
 function folderCard(f) {
-  return `<div class="fcard" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} tabindex="0" role="button" aria-label="Folder ${esc(f.name)}">
-    ${folderIc(f.color)}<span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>${marks(f, true)}${mine(f) ? shareBtn(f.id, f.name) + starBtn(f.id, f.starred, f.name) : ''}
+  return `<div class="fcard ${mine(f) && f.starred ? 'starred' : ''}" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} tabindex="0" role="button" aria-label="Folder ${esc(f.name)}">
+    ${folderIc(f.color)}<span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>${marks(f, true)}${mine(f) ? `<span class="fc-acts">${shareBtn(f.id, f.name)}${starBtn(f.id, f.starred, f.name)}</span>` : ''}
     <button class="icon-btn sm" data-act="more" data-id="${f.id}" aria-label="More actions for ${esc(f.name)}">${ic('more')}</button></div>`;
 }
 function fileCard(x, sub) {

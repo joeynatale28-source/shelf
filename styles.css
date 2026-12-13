@@ -1231,6 +1231,16 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 .me { gap: 10px; padding: 12px 12px calc(12px + var(--sab)) 12px; }
 .me-btn { margin: 0; padding: 8px; gap: 12px; }
 .me .who { line-height: 1.35; }
+/* Folder tiles: star + share float over the end of the name on hover, so hidden buttons never squeeze the name */
+.fcard { position: relative; }
+.fcard .fc-acts { position: absolute; right: 44px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; padding-left: 18px; background: linear-gradient(to right, transparent, var(--card-hover) 18px); opacity: 0; transition: opacity var(--fast) var(--ease); pointer-events: none; }
+.fcard:hover .fc-acts, .fcard:focus-within .fc-acts { opacity: 1; pointer-events: auto; }
+.fcard .fc-acts .star-btn { opacity: 1; margin: 0; }
+.fcard.starred .fc-acts { opacity: 1; pointer-events: auto; background: none; }
+.fcard.starred:not(:hover):not(:focus-within) .fc-acts .share-btn { visibility: hidden; }
+.fcard.starred:hover .fc-acts, .fcard.starred:focus-within .fc-acts { background: linear-gradient(to right, transparent, var(--card-hover) 18px); }
+.fcard.starred > .icon-btn { margin-left: 34px; }
+@media (hover: none) { .fcard .fc-acts { position: static; transform: none; opacity: 1; pointer-events: auto; background: none; padding: 0; } .fcard.starred > .icon-btn { margin-left: 0; } }
 
 /* ---------- Share dialog: People, Public link, Add-photos link ---------- */
 .dialog.share .dlg-h { border-bottom: 1px solid var(--line); }
