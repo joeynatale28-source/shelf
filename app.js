@@ -583,7 +583,7 @@ function parseHash() {
   if (a === 'drive') return { view: 'drive', id: b && it(b) ? b : 'root' };
   if (a === 'photos') {
     if (b === 'album' && S.albums.some((x) => x.id === c)) return { view: 'photos', tab: 'album', album: c };
-    return { view: 'photos', tab: ['favorites', 'albums'].includes(b) ? b : 'library' };
+    return { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
   }
   if (a === 's' && b) return { view: 'link', token: b };
   if (a === 'i' && b) return { view: 'item', id: b };
@@ -595,7 +595,7 @@ function rawRoute() {
   const [a, b, c] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (!a) return CFG.startPage === 'photos' ? { view: 'photos', tab: 'library' } : { view: 'drive', id: 'root' };
   if (a === 'drive') return { view: 'drive', id: b || 'root' };
-  if (a === 'photos') return b === 'album' && c ? { view: 'photos', tab: 'album', album: c } : { view: 'photos', tab: ['favorites', 'albums'].includes(b) ? b : 'library' };
+  if (a === 'photos') return b === 'album' && c ? { view: 'photos', tab: 'album', album: c } : { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
   return { view: 'drive', id: 'root' };
 }
@@ -627,7 +627,7 @@ function route() {
     else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('You don’t have access to that item, or it was deleted'), 60); }
   }
   if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
-  UI.route = r; UI.sel.clear();
+  UI.route = r; UI.sel.clear(); dropMenus();
   if (UI.q) { UI.q = ''; const s = $('#q'); if (s) s.value = ''; }
   document.body.classList.remove('side-open');
   render(); $('#content').scrollTop = 0;
@@ -730,7 +730,7 @@ function selBarHtml() {
   return `<button class="icon-btn sm" data-act="sel-clear" aria-label="Exit selection" title="Exit selection (Esc)">${ic('x')}</button>
     <b class="sel-n" aria-live="polite">${n ? `${n} selected` : 'Select photos'}</b>
     <button class="btn sm ghost sel-all" data-act="sel-all" ${ids.length ? '' : 'disabled'}>${all ? 'Deselect all' : 'Select all'}</button>
-    <span class="sel-acts">${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'heart', 'Favorite') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
+    <span class="sel-acts">${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'star', 'Star') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
 }
 function syncSel() {
   const main = $('#main'); if (!main) return;
@@ -991,7 +991,7 @@ function photoTile(x, i = 99, noPick) {
   return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
     ${x.kind === 'video' ? `${vthumb(x)}${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">`}${fbTile(x)}
     ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-pressed="${UI.sel.has(x.id)}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
-    ${x.starred && mine(x) ? ic('heart', 'fav filled') : ''}</div>`;
+    ${x.starred && mine(x) ? ic('star', 'fav filled') : ''}</div>`;
 }
 // Album cover tile: auto collage; the star sits on the cover (owner only); shared albums say who shared them.
 function albumTile(a) {
@@ -1002,7 +1002,7 @@ function albumTile(a) {
     <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
 }
 function photosView(r) {
-  const tabs = `<div class="seg ptabs" role="tablist" aria-label="Photos">${[['library', 'Library', 'photos'], ['favorites', 'Favorites', 'heart'], ['albums', 'Albums', 'album']].map(([k, l, icn]) => { const on = r.tab === k || (k === 'albums' && r.tab === 'album'); return `<button class="${on ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + k}" role="tab" aria-selected="${on}">${ic(icn)}<span>${l}</span></button>`; }).join('')}</div>`;
+  const tabs = `<div class="seg ptabs" role="tablist" aria-label="Photos">${[['library', 'Library', 'photos'], ['favorites', 'Starred', 'star'], ['albums', 'Albums', 'album']].map(([k, l, icn]) => { const on = r.tab === k || (k === 'albums' && r.tab === 'album'); return `<button class="${on ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + (k === 'favorites' ? 'starred' : k)}" role="tab" aria-selected="${on}">${ic(icn)}<span>${l}</span></button>`; }).join('')}</div>`;
   const selBtn = `<button class="btn sel-toggle" data-act="sel-mode" aria-pressed="${selecting()}">${ic('check')}<span>Select</span></button>`;
   if (r.tab === 'albums') {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;
@@ -1026,10 +1026,10 @@ function photosView(r) {
     return head.replace(`<button class="icon-btn" data-act="album-menu"`, `${edit ? selBtn : ''}<button class="icon-btn" data-act="album-menu"`) + `<div class="pgrid ${selecting() ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i, !edit)).join('')}</div>`;
   }
   const favAlbums = r.tab === 'favorites' ? S.albums.filter((a) => a.starred && ownAlbum(a)) : [];
-  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} favorite ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}</div></div>${list.length ? selBtn : ''}${tabs}</div>`;
+  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} starred ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}</div></div>${list.length ? selBtn : ''}${tabs}</div>`;
   const albumsRow = favAlbums.length ? `<div class="sec-h">Starred albums</div><div class="agrid fav-albums">${favAlbums.map(albumTile).join('')}</div>${list.length ? '<div style="height:20px"></div>' : ''}` : '';
   if (!list.length && favAlbums.length) return head + albumsRow;
-  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('heart', 'No favorites yet', 'Tap the heart on a photo, or the star on an album, to add it here.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
+  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('star', 'Nothing starred yet', 'Star a photo or an album to find it here quickly.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
   const groups = [];
   list.forEach((x) => { const g = dateGroup(x.modified); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
@@ -1065,12 +1065,14 @@ function toast(text, undo) {
 
 // ---------- Menus ----------
 let menuEl = null;
+// Navigating drops every menu at once, including one that is still fading out, so nothing ghosts over the new view
+function dropMenus() { menuEl = null; $$('body > .menu').forEach((m) => m.remove()); }
 function closeMenu() {
   if (!menuEl) return;
   const m = menuEl; menuEl = null;
   if (m._anchor && m._anchor.setAttribute) m._anchor.setAttribute('aria-expanded', 'false');
   if (calmMotion()) return m.remove();
-  m.classList.add('out'); m.style.pointerEvents = 'none'; setTimeout(() => m.remove(), 120);
+  m.classList.add('out'); m.style.pointerEvents = 'none'; setTimeout(() => m.remove(), 140);
 }
 // Menus open from their trigger and stay inside the viewport and inside the column they belong to (the sidebar's
 // menus never spill over the files, a card's menu never covers the sidebar). Clicking the trigger again closes it.
@@ -1145,15 +1147,15 @@ function confirmDialog({ title, text, ok = 'Delete', danger = true, run }) {
 }
 function promptDialog({ title, label, value = '', ok = 'Save', placeholder = '', extra = '', validate, run, selectStem }) {
   openDialog({ title, body: `<label class="field-l" for="pd-in">${esc(label)}</label><input id="pd-in" class="inp" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" ${selectStem ? 'data-sel="no"' : ''}><div class="err" id="pd-err"></div>${extra}`,
-    foot: `<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok>${esc(ok)}</button>`,
+    foot: `<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok ${value.trim() ? '' : 'disabled'}>${esc(ok)}</button>`,
     onMount: (d, close) => {
-      const inp = d.querySelector('#pd-in'), err = d.querySelector('#pd-err');
+      const inp = d.querySelector('#pd-in'), err = d.querySelector('#pd-err'), okb = d.querySelector('[data-ok]');
       if (selectStem) setTimeout(() => { const i = value.lastIndexOf('.'); inp.setSelectionRange(0, i > 0 ? i : value.length); }, 40);
       let done = false;
       const go = () => { if (done) return; const v = inp.value.trim(); const msg = !v ? 'Enter a name' : validate && validate(v); if (msg) { err.textContent = msg; inp.classList.add('bad'); inp.focus(); return; } done = true; close(); run(v, d); };
       d.querySelector('[data-ok]').onclick = go;
       inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
-      inp.addEventListener('input', () => { err.textContent = ''; inp.classList.remove('bad'); });
+      inp.addEventListener('input', () => { err.textContent = ''; inp.classList.remove('bad'); okb.disabled = !inp.value.trim(); });
       d._extraMount && d._extraMount();
     } });
 }
@@ -1803,7 +1805,7 @@ function drawViewer() {
     <div class="v-top">
       <button class="icon-btn" data-v="close" aria-label="Close">${ic('x')}</button>
       <div class="t"><b>${esc(x.name)}</b><span>${fmtLong(x.modified)} · ${fmtSize(x.size)}${V.ids.length > 1 ? ` · ${V.index + 1} of ${V.ids.length}` : ''}</span></div>
-      ${own ? `<button class="icon-btn ${x.starred ? 'on' : ''}" data-v="star" aria-label="${x.starred ? 'Remove from favorites' : 'Add to favorites'}" title="${isPhoto ? 'Favorite' : 'Star'}">${ic(isPhoto ? 'heart' : 'star', x.starred ? 'filled' : '')}</button>` : ''}
+      ${own ? `<button class="icon-btn ${x.starred ? 'on' : ''}" data-v="star" aria-label="${x.starred ? 'Remove from Starred' : 'Add to Starred'}" title="${x.starred ? 'Starred' : 'Star'}">${ic('star', x.starred ? 'filled' : '')}</button>` : ''}
       ${isPhoto && own ? `<button class="icon-btn" data-v="album" aria-label="Add to album" title="Add to album">${ic('album')}</button>` : ''}
       <button class="icon-btn" data-v="share" aria-label="Share" title="Share">${ic('share')}</button>
       <button class="icon-btn hide-sm" data-v="download" aria-label="Download" title="Download">${ic('download')}</button>
@@ -1832,7 +1834,7 @@ function drawViewer() {
     const a = b.dataset.v;
     if (a === 'close') closeViewer();
     else if (a === 'prev') stepViewer(-1); else if (a === 'next') stepViewer(1);
-    else if (a === 'star') { const v = !x.starred; star(x.id, true).then(() => { if (x.starred === v) toast(v ? (isPhoto ? 'Added to favorites' : 'Added to Starred') : (isPhoto ? 'Removed from favorites' : 'Removed from Starred')); }); }
+    else if (a === 'star') { const v = !x.starred; star(x.id, true).then(() => { if (x.starred === v) toast(v ? 'Added to Starred' : 'Removed from Starred'); }); }
     else if (a === 'album') albumMenu(b, [x.id]);
     else if (a === 'share') shareDialog(x.id);
     else if (a === 'download') download(x.id);
@@ -1888,7 +1890,7 @@ function newAlbum(ids = []) {
 async function starAlbum(aid) {
   const a = albumOf(aid); if (!a) return; if (!ownAlbum(a)) return toast('Only the owner can star this');
   const v = !a.starred; a.starred = v; render();
-  try { const rows = await q(sb.from('albums').update({ starred: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to change this'); toast(v ? `Added “${a.name}” to Favorites` : `Removed “${a.name}” from Favorites`); }
+  try { const rows = await q(sb.from('albums').update({ starred: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to change this'); toast(v ? `Added “${a.name}” to Starred` : `Removed “${a.name}” from Starred`); }
   catch (e) { a.starred = !v; render(); fail(e, 'Couldn’t save'); }
 }
 function leaveAlbum(a) {
@@ -1899,18 +1901,18 @@ function leaveAlbum(a) {
 }
 function albumActions(aid, at) {
   const a = albumOf(aid); if (!a) return;
+  const onPage = UI.route.view === 'photos' && UI.route.tab === 'album' && UI.route.album === aid;
   if (!ownAlbum(a)) return openMenu(at, [
     { head: `Shared by ${personName(a.owner)} · ${canEditAlbum(a) ? 'can edit' : 'can view'}` },
-    canEditAlbum(a) && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
+    canEditAlbum(a) && !onPage && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
     canEditAlbum(a) && { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
     { sep: true },
     { label: 'Remove from Shared with you', icon: 'x', danger: true, run: () => leaveAlbum(a) },
   ]);
   openMenu(at, [
-    { label: 'Upload photos here', icon: 'upload', run: () => pickPhotos(aid) },
-    { label: 'Add from Photos', icon: 'plus', run: () => addPhotosDialog(aid) },
-    { label: 'Share', icon: 'share', run: () => shareDialog(a) },
-    { label: a.starred ? 'Remove from Favorites' : 'Add to Favorites', icon: 'star', run: () => starAlbum(aid) },
+    !onPage && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
+    !onPage && { label: 'Share', icon: 'share', run: () => shareDialog(a) },
+    !onPage && { label: a.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => starAlbum(aid) },
     { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
     { sep: true },
     { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted${a.shares.length ? ' for everyone it’s shared with' : ''}. The photos stay in your library.`, ok: 'Delete album', run: async () => {
@@ -2346,8 +2348,9 @@ function openSettings(sec = 'general') {
 const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-tog="${key}" ${extra}></button>`;
 const seg = (key, val, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-seg="${key}" data-v="${v}" role="radio" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
 function saveBar() {
-  const d = isDirty();
-  return `<div class="set-bar${d ? ' dirty' : ''}"><span class="sb-note">${d ? 'You have unsaved changes' : 'All changes saved'}</span><button class="btn ghost" data-s="discard" ${d ? '' : 'disabled'}>Discard</button><button class="btn primary" data-s="save" ${d ? '' : 'disabled'}>Save changes</button></div>`;
+  const d = isDirty(), noName = !!DRAFT && !DRAFT.name.trim();
+  const note = noName ? 'Enter a display name to save' : d ? 'You have unsaved changes' : 'Nothing to save. Change something above first';
+  return `<div class="set-bar${d ? ' dirty' : ''}${noName ? ' bad' : ''}"><span class="sb-note">${note}</span><button class="btn ghost" data-s="discard" ${d ? '' : 'disabled'}>Discard</button><button class="btn primary" data-s="save" ${d && !noName ? '' : 'disabled'} title="${esc(note)}">Save changes</button></div>`;
 }
 function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
 function drawSettings() {
@@ -2516,8 +2519,8 @@ function setAppearance() {
   <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${themeCard('dark', 'Dark', c.theme)}${themeCard('light', 'Light', c.theme)}</div></div>
   <div class="set-group"><div class="set-group-title">Accent color</div>
     <div class="set-row stack"><div class="k"><span>Used for the selected item, buttons, links, the storage bar and focus rings.</span></div>
-      <div class="accent-sw" role="radiogroup" aria-label="Accent color">${ACCENTS.map(([h, n]) => `<button class="swatch ${c.accent.toUpperCase() === h ? 'on' : ''}" style="--sw:${h}" data-seg="accent" data-v="${h}" role="radio" aria-checked="${c.accent.toUpperCase() === h}" aria-label="${n}" title="${n}"></button>`).join('')}
-        <label class="swatch custom ${ACCENTS.some(([h]) => h === c.accent.toUpperCase()) ? '' : 'on'}" style="--sw:${esc(c.accent)}" title="Custom color"><input type="color" value="${esc(c.accent)}" data-accent-custom aria-label="Custom accent color"><span>${ic('plus', 'xs')}</span></label>
+      <div class="accent-sw" role="radiogroup" aria-label="Accent color">${ACCENTS.map(([h, n]) => `<button class="swatch ${c.accent.toUpperCase() === h ? 'on' : ''}" style="--sw:${h};--sw-check:${onAccent(h)}" data-seg="accent" data-v="${h}" role="radio" aria-checked="${c.accent.toUpperCase() === h}" aria-label="${n}" title="${n}"></button>`).join('')}
+        <label class="swatch custom ${ACCENTS.some(([h]) => h === c.accent.toUpperCase()) ? '' : 'on'}" style="--sw:${esc(c.accent)};--sw-check:${onAccent(c.accent)}" title="Custom color"><input type="color" value="${esc(c.accent)}" data-accent-custom aria-label="Custom accent color"><span>${ic('plus', 'xs')}</span></label>
         <span class="sw-name">${esc((ACCENTS.find(([h]) => h === c.accent.toUpperCase()) || [0, 'Custom ' + c.accent.toUpperCase()])[1])}</span></div></div></div>
   <div class="set-group">
     <div class="set-row"><div class="k"><b>Thumbnail size</b><span>Photo and file grids</span></div>${seg('thumbSize', c.thumbSize, [['comfortable', 'Large'], ['compact', 'Compact']])}</div>
@@ -2777,7 +2780,7 @@ const ACT = {
   'sel-fav': async () => {
     const xs = [...UI.sel].map(it).filter(mine); const allFav = xs.every((x) => x.starred); UI.sel.clear();
     xs.forEach((x) => { x.starred = !allFav; }); render();
-    try { await q(sb.from('files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(allFav ? `Removed ${xs.length} from favorites` : `Added ${xs.length} to favorites`); }
+    try { await q(sb.from('files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(allFav ? `Removed ${xs.length} from Starred` : `Added ${xs.length} to Starred`); }
     catch (e) { xs.forEach((x) => { x.starred = allFav; }); render(); fail(e, 'Couldn’t save'); }
   },
   'sel-del': async () => {
@@ -2823,7 +2826,7 @@ document.addEventListener('contextmenu', (e) => {
   const t = e.target.closest('[data-ctx]'); if (!t) return;
   e.preventDefault();
   if (t.dataset.photo) { const x = it(t.dataset.ctx); return openMenu({ x: e.clientX, y: e.clientY }, [
-    { label: 'Open', icon: 'eye', run: () => t.click() }, { label: x.starred ? 'Remove from favorites' : 'Add to favorites', icon: 'heart', run: () => star(x.id) },
+    { label: 'Open', icon: 'eye', run: () => t.click() }, { label: x.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => star(x.id) },
     { label: 'Add to album', icon: 'album', run: () => albumMenu({ x: e.clientX, y: e.clientY }, [x.id]) }, { label: 'Share', icon: 'share', run: () => shareDialog(x.id) },
     { label: 'Download', icon: 'download', run: () => download(x.id) }, { sep: true }, { label: 'Move to Trash', icon: 'trash', danger: true, run: () => trash(x.id) }]); }
   itemMenu(t.dataset.ctx, { x: e.clientX, y: e.clientY });

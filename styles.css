@@ -1038,7 +1038,62 @@ body.calm .spin { animation-duration: 1.6s !important; }
   .v-top [data-v="close"] { margin-right: auto; }
   .v-top .icon-btn { width: 38px; height: 38px; }
 }
-=======
+/* ==============================================================================================
+   One popup system (Dec 13 audit). Dialogs, Settings, menus and toasts share one surface, radius, ring, shadow and
+   open/close motion. New popups (the share dialog too) should use these tokens and classes instead of their own.
+   ============================================================================================== */
+:root {
+  --pop-bg: var(--panel); --pop-r: 16px; --pop-r-sm: 10px;
+  --pop-ring: inset 0 0 0 1px var(--line2); --pop-shadow: var(--shadow-lg);
+  --pop-pad: 22px; --pop-gap: 16px;
+  --pop-in: 180ms; --pop-out: 140ms;
+  /* Selected state: one filled pill with an edge, everywhere (sidebar, Settings rail, segmented controls, cards) */
+  --sel-bg: color-mix(in srgb, var(--accent) 24%, transparent);
+  --sel-edge: color-mix(in srgb, var(--accent) 60%, transparent);
+  --sel-ink: var(--ink);
+}
+:root[data-theme="light"] { --sel-bg: color-mix(in srgb, var(--accent) 16%, transparent); --pop-shadow: 0 24px 64px rgba(25,24,23,.16), 0 2px 8px rgba(25,24,23,.08); }
+:root[data-accent="low"] { --sel-bg: color-mix(in srgb, var(--ink) 15%, transparent); --sel-edge: var(--ink3); }
+@keyframes popIn { from { opacity: 0; translate: 0 8px; scale: .98; } }
+@keyframes popOut { to { opacity: 0; translate: 0 6px; scale: .985; } }
+.dialog, .settings, .menu, .toast { background: var(--pop-bg); border-radius: var(--pop-r); box-shadow: var(--pop-ring), var(--pop-shadow); backdrop-filter: none; -webkit-backdrop-filter: none; animation: popIn var(--pop-in) var(--ease); }
+.closing .dialog, .closing .settings, .menu.out, .toast.out { animation: popOut var(--pop-out) var(--ease) forwards; transition: none; }
+.dialog { max-height: calc(100dvh - 128px); }
+.settings { height: min(680px, calc(100dvh - 128px)); }
+.dlg-h { padding: 10px 10px 4px var(--pop-pad); }
+.dlg-h h2 { font-size: 17px; font-weight: 650; }
+.dlg-b { padding: 6px var(--pop-pad) 10px; }
+.dlg-f { padding: 14px calc(var(--pop-pad) - 4px) 18px; }
+.menu { padding: 6px; }
+.mi { border-radius: var(--pop-r-sm); }
+/* Toasts: always bottom center, above everything, never moved by an open dialog */
+.toast-wrap, body:has(#layer:not(:empty)) .toast-wrap { top: auto; bottom: calc(20px + var(--sab)); }
+.toast { min-height: 44px; padding: 8px 8px 8px 18px; font-size: 13.5px; }
+@media (max-width: 860px) { .dialog { max-height: calc(100dvh - 32px); } .settings { height: calc(100dvh - 16px - var(--sat)); } }
+
+/* ---------- Switches: one style, both themes. On = filled track + bright knob on the right; off = quiet track + dim knob on the left ---------- */
+.tog, :root[data-theme="light"] .tog { width: 42px; height: 24px; background: var(--tog-off); box-shadow: inset 0 0 0 1px var(--line2); }
+.tog::after, :root[data-theme="light"] .tog::after { background: var(--tog-knob-off); box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform var(--mid) var(--ease), background var(--mid) var(--ease); }
+.tog.on, :root[data-theme="light"] .tog.on { background: var(--accent); box-shadow: none; }
+.tog.on::after, :root[data-theme="light"] .tog.on::after { background: var(--on-accent); transform: translateX(18px); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+:root { --tog-knob-off: #7A7A7A; }
+:root[data-theme="light"] { --tog-knob-off: #FFFFFF; }
+:root[data-accent="low"] .tog.on { background: var(--ink); box-shadow: none; }
+:root[data-accent="low"] .tog.on::after { background: var(--bg); }
+
+/* ---------- Selected states ---------- */
+.nav.sel, .side .nav.sel, .settings-rail .nav.sel, .tree-row.sel, .tree-row.sel:hover { background: var(--sel-bg); color: var(--sel-ink); box-shadow: inset 0 0 0 1px var(--sel-edge); font-weight: 600; }
+.nav.sel > .svg, .settings-rail .nav.sel > .svg { color: var(--accent-ink); }
+.seg button.on, .seg.ptabs button.on { background: var(--sel-bg); color: var(--sel-ink); box-shadow: inset 0 0 0 1px var(--sel-edge); font-weight: 600; }
+:root[data-accent="low"] .seg button.on, :root[data-accent="low"] .nav.sel { box-shadow: inset 0 0 0 1px var(--sel-edge); }
+.theme-card.sel, :root[data-accent="low"] .theme-card.sel { background: var(--sel-bg); box-shadow: inset 0 0 0 2px var(--sel-edge); }
+.sel-toggle[aria-pressed="true"] { background: var(--sel-bg); box-shadow: inset 0 0 0 1px var(--sel-edge); }
+/* Accent swatches: the chosen one gets a ring in the text color plus a check, so white, black and custom read the same */
+.swatch.on, :root[data-accent="low"] .swatch.on { box-shadow: inset 0 0 0 1px var(--line2), 0 0 0 2px var(--panel), 0 0 0 4px var(--ink); }
+.swatch.on::after { content: ""; position: absolute; left: 50%; top: 45%; width: 6px; height: 11px; border: solid var(--sw-check, #fff); border-width: 0 2.5px 2.5px 0; transform: translate(-50%, -50%) rotate(45deg); filter: drop-shadow(0 0 1px rgba(0,0,0,.55)); pointer-events: none; }
+.swatch.custom.on span { display: none; }
+.set-bar.bad .sb-note { color: var(--danger); }
+
 /* ---------- Stars on folder and album tiles, album/folder sharing ---------- */
 :root { --star: #F2B84B; }
 :root[data-theme="light"] { --star: #C98A0C; }
