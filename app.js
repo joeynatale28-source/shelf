@@ -709,9 +709,11 @@ function syncSel() {
   const main = $('#main'); if (!main) return;
   const on = UI.loaded && !UI.q && UI.route.view === 'photos' && UI.route.tab !== 'albums' && selecting() && selectable().length > 0;
   if (!on && (UI.sel.size || UI.selMode) && UI.route.view !== 'photos') UI.sel.clear();
-  document.querySelectorAll('#content .ph[data-photo]').forEach((el) => { const s = UI.sel.has(el.dataset.photo); el.classList.toggle('on', s); const b = el.querySelector('.pick'); if (b) b.setAttribute('aria-pressed', s); });
-  document.querySelectorAll('#content .pgrid').forEach((g) => g.classList.toggle('selecting', on));
-  document.querySelectorAll('#content .sel-toggle').forEach((b) => b.setAttribute('aria-pressed', on));
+  // Only tiles whose state changed are touched
+  const setA = (el, k, v) => { v = String(v); if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
+  document.querySelectorAll('#content .ph[data-photo]').forEach((el) => { const s = UI.sel.has(el.dataset.photo); if (el.classList.contains('on') !== s) el.classList.toggle('on', s); const b = el.querySelector('.pick'); if (b) setA(b, 'aria-pressed', s); });
+  document.querySelectorAll('#content .pgrid').forEach((g) => { if (g.classList.contains('selecting') !== on) g.classList.toggle('selecting', on); });
+  document.querySelectorAll('#content .sel-toggle').forEach((b) => setA(b, 'aria-pressed', on));
   let bar = $('#selbar');
   if (on) {
     if (!bar) { bar = document.createElement('div'); bar.id = 'selbar'; bar.className = 'selbar float'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selection'); main.appendChild(bar); requestAnimationFrame(() => bar.classList.add('in')); }
@@ -970,7 +972,7 @@ function albumTile(a) {
     <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
 }
 function photosView(r) {
-  const tabs = `<div class="seg" role="tablist">${[['library', 'Library'], ['favorites', 'Favorites'], ['albums', 'Albums']].map(([k, l]) => `<button class="${r.tab === k || (k === 'albums' && r.tab === 'album') ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + k}" role="tab">${l}</button>`).join('')}</div>`;
+  const tabs = `<div class="seg ptabs" role="tablist" aria-label="Photos">${[['library', 'Library', 'photos'], ['favorites', 'Favorites', 'heart'], ['albums', 'Albums', 'album']].map(([k, l, icn]) => { const on = r.tab === k || (k === 'albums' && r.tab === 'album'); return `<button class="${on ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + k}" role="tab" aria-selected="${on}">${ic(icn)}<span>${l}</span></button>`; }).join('')}</div>`;
   const selBtn = `<button class="btn sel-toggle" data-act="sel-mode" aria-pressed="${selecting()}">${ic('check')}<span>Select</span></button>`;
   if (r.tab === 'albums') {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;

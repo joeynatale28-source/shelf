@@ -1110,3 +1110,19 @@ body.calm .spin { animation-duration: 1.6s !important; }
 @media (prefers-reduced-motion: reduce) { .selbar.float, .ph img, .ph video { transition: none; } }
 .ph.on .pick .svg { color: var(--on-accent, #fff); }
 @media (max-width: 860px) { .page-head:has(.sel-toggle) { flex-wrap: wrap; } .page-head:has(.sel-toggle) .seg { order: 5; flex-basis: 100%; } .page-head:has(.sel-toggle) .seg button { flex: 1; } }
+
+/* ---------- Photos tabs (Library / Favorites / Albums) ---------- */
+/* Equal-width segments, so switching never nudges the row; same 38 px height as the buttons beside them */
+.seg.ptabs { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(104px, 1fr); gap: 2px; padding: 3px; }
+.seg.ptabs button { height: 32px; padding: 0 14px; gap: 7px; font-size: 13px; font-weight: 500; }
+.seg.ptabs button.on { font-weight: 500; }
+.seg.ptabs button .svg { width: 15px; height: 15px; color: var(--ink3); transition: color var(--fast) var(--ease); }
+.seg.ptabs button:hover .svg { color: var(--ink2); }
+.seg.ptabs button.on .svg { color: var(--accent-ink); }
+:root[data-accent="low"] .seg.ptabs button.on .svg { color: var(--ink); }
+@media (max-width: 860px) {
+  .seg.ptabs { grid-auto-columns: 1fr; }
+  .page-head .seg.ptabs { order: 5; flex-basis: 100%; width: 100%; }
+  .seg.ptabs button { padding: 0 8px; }
+}
+@media (max-width: 360px) { .seg.ptabs button .svg { display: none; } }
