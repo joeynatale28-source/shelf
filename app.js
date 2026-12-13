@@ -119,7 +119,15 @@ const BUCKET = 'files';
 const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const errMsg = (e) => { const m = (e && (e.message || e.error_description || e.error)) || String(e || 'Something went wrong'); return /Failed to fetch|NetworkError|Load failed/i.test(m) ? 'Can’t reach Shelf right now. Check your connection.' : m; };
 const fail = (e, what) => { console.warn(what, e); toast(`${what ? what + ': ' : ''}${errMsg(e)}`); };
-async function q(p) { const { data, error } = await p; if (error) throw error; return data; }
+// Every database write bumps WGEN when it starts and when it ends. A background refresh that overlapped a write is
+// thrown away (and retried), so it can never paint the page from data read before your change landed.
+let WGEN = 0, INFLIGHT = 0;
+const isWrite = (p) => !!p && typeof p.method === 'string' && !/^(GET|HEAD)$/.test(p.method) && !(p.url && /\/rpc\//.test(String(p.url)));
+async function q(p) {
+  const w = isWrite(p); if (w) { WGEN++; INFLIGHT++; }
+  try { const { data, error } = await p; if (error) throw error; return data; }
+  finally { if (w) { INFLIGHT--; WGEN++; } }
+}
 
 // ---------- State ----------
 const SET_KEY = 'shelf.settings.v1';
@@ -165,7 +173,7 @@ function storedUid() { try { const s = JSON.parse(localStorage.getItem('sb-klude
 const UI = {
   route: { view: 'drive', id: 'root' }, q: '', layout: CFG.defaultLayout || 'grid',
   sorts: { drive: { key: 'name', dir: 1 }, shared: { key: 'date', dir: -1 }, starred: { key: 'name', dir: 1 }, recent: { key: 'date', dir: -1 }, trash: { key: 'date', dir: -1 }, search: { key: 'name', dir: 1 } },
-  expanded: new Set(['root']), sel: new Set(),
+  expanded: new Set(['root']), sel: new (class extends Set { clear() { super.clear(); if (typeof UI !== 'undefined') UI.selMode = false; } })(), selMode: false,
   uploads: [], upMin: false, dragId: null, loaded: false,
 };
 
@@ -210,7 +218,7 @@ function fromFile(r) {
 }
 let loadSeq = 0;
 async function loadAll() {
-  const seq = ++loadSeq;
+  const seq = ++loadSeq, g0 = WGEN, guard = UI.loaded;
   const [folders, files, shares, swm, profiles, usage, albums, aphotos] = await Promise.all([
     q(sb.from('folders').select('*')),
     q(sb.from('files').select('*').eq('ready', true)),
@@ -222,6 +230,7 @@ async function loadAll() {
     q(sb.from('album_photos').select('album_id,file_id,added_at').order('added_at')),
   ]);
   if (seq !== loadSeq) return false;
+  if (guard && (WGEN !== g0 || INFLIGHT)) { setTimeout(sync, 1500); return false; } // a change of yours landed meanwhile: read again
   const items = {};
   folders.forEach((r) => { items[r.id] = fromFolder(r); });
   files.forEach((r) => { items[r.id] = fromFile(r); });
@@ -682,8 +691,49 @@ function renderContent() {
   else if (r.view === 'starred') c.innerHTML = listPage('Starred', all().filter((x) => x.starred && mine(x) && live(x)), { emptyIcon: 'star', empty: 'No starred items', emptySub: 'Tap the star on a folder, or star any file, to find it here quickly.' });
   else if (r.view === 'recent') c.innerHTML = recentView();
   else if (r.view === 'trash') c.innerHTML = trashView();
-  rememberShape();
+  rememberShape(); syncSel();
 }
+// ---------- Selection (Photos): toggles update the page in place, so nothing reloads or jumps ----------
+const selecting = () => UI.selMode || UI.sel.size > 0;
+const selectable = () => [...document.querySelectorAll('#content .ph .pick')].map((b) => b.dataset.id);
+function selBarHtml() {
+  const r = UI.route, n = UI.sel.size, a = r.tab === 'album' ? albumOf(r.album) : null, own = !a || ownAlbum(a);
+  const ids = selectable(), all = ids.length > 0 && ids.every((id) => UI.sel.has(id)), dis = n ? '' : 'disabled';
+  const B = (act, icon, label, cls = '') => `<button class="btn sm ${cls}" data-act="${act}" ${dis} title="${label}" aria-label="${label}">${ic(icon)}<span>${label}</span></button>`;
+  return `<button class="icon-btn sm" data-act="sel-clear" aria-label="Exit selection" title="Exit selection (Esc)">${ic('x')}</button>
+    <b class="sel-n" aria-live="polite">${n ? `${n} selected` : 'Select photos'}</b>
+    <button class="btn sm ghost sel-all" data-act="sel-all" ${ids.length ? '' : 'disabled'}>${all ? 'Deselect all' : 'Select all'}</button>
+    <span class="sel-acts">${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'heart', 'Favorite') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
+}
+function syncSel() {
+  const main = $('#main'); if (!main) return;
+  const on = UI.loaded && !UI.q && UI.route.view === 'photos' && UI.route.tab !== 'albums' && selecting() && selectable().length > 0;
+  if (!on && (UI.sel.size || UI.selMode) && UI.route.view !== 'photos') UI.sel.clear();
+  document.querySelectorAll('#content .ph[data-photo]').forEach((el) => { const s = UI.sel.has(el.dataset.photo); el.classList.toggle('on', s); const b = el.querySelector('.pick'); if (b) b.setAttribute('aria-pressed', s); });
+  document.querySelectorAll('#content .pgrid').forEach((g) => g.classList.toggle('selecting', on));
+  document.querySelectorAll('#content .sel-toggle').forEach((b) => b.setAttribute('aria-pressed', on));
+  let bar = $('#selbar');
+  if (on) {
+    if (!bar) { bar = document.createElement('div'); bar.id = 'selbar'; bar.className = 'selbar float'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selection'); main.appendChild(bar); requestAnimationFrame(() => bar.classList.add('in')); }
+    bar.classList.remove('out'); const h = selBarHtml(); if (bar._h !== h) { bar._h = h; bar.innerHTML = h; }
+  } else if (bar && !bar.classList.contains('out')) { bar.classList.add('out'); bar.classList.remove('in'); setTimeout(() => { if (bar.classList.contains('out')) bar.remove(); }, 160); }
+}
+function toggleSel(id, force) { const s = force === undefined ? !UI.sel.has(id) : force; s ? UI.sel.add(id) : UI.sel.delete(id); syncSel(); }
+// Phones: press and hold a photo to start selecting
+(() => {
+  let t = null, sx = 0, sy = 0, fired = 0;
+  const cancel = () => { clearTimeout(t); t = null; };
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return; const ph = e.target.closest('#content .ph[data-photo]'); if (!ph || !ph.querySelector('.pick')) return;
+    sx = e.clientX; sy = e.clientY; cancel();
+    t = setTimeout(() => { t = null; fired = Date.now(); UI.selMode = true; toggleSel(ph.dataset.photo, true); if (navigator.vibrate) navigator.vibrate(10); }, 450);
+  }, { passive: true });
+  document.addEventListener('pointermove', (e) => { if (t && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) cancel(); }, { passive: true });
+  ['pointerup', 'pointercancel', 'scroll'].forEach((ev) => document.addEventListener(ev, cancel, { passive: true, capture: true }));
+  // the click and the long-press menu that follow a hold are swallowed
+  document.addEventListener('click', (e) => { if (Date.now() - fired < 700 && e.target.closest('#content .ph')) { e.preventDefault(); e.stopImmediatePropagation(); fired = 0; } }, true);
+  document.addEventListener('contextmenu', (e) => { if (Date.now() - fired < 1200 && e.target.closest('#content .ph')) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+})();
 // ---------- Skeletons: the same boxes as the real page, so nothing moves when it lands ----------
 const viewKey = () => { const r = UI.route; return r.view === 'drive' ? 'drive/' + r.id : r.view === 'photos' ? 'photos/' + (r.tab === 'album' ? 'album/' + r.album : r.tab) : r.view; };
 // After a real render, note the page's shape (its header and how many cards of each kind) for the next first paint
@@ -908,7 +958,7 @@ function photoList(r) {
 function photoTile(x, i = 99, noPick) {
   return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
     ${x.kind === 'video' ? `${vthumb(x)}${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">`}${fbTile(x)}
-    ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
+    ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-pressed="${UI.sel.has(x.id)}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
     ${x.starred && mine(x) ? ic('heart', 'fav filled') : ''}</div>`;
 }
 // Album cover tile: auto collage; the star sits on the cover (owner only); shared albums say who shared them.
@@ -921,12 +971,7 @@ function albumTile(a) {
 }
 function photosView(r) {
   const tabs = `<div class="seg" role="tablist">${[['library', 'Library'], ['favorites', 'Favorites'], ['albums', 'Albums']].map(([k, l]) => `<button class="${r.tab === k || (k === 'albums' && r.tab === 'album') ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + k}" role="tab">${l}</button>`).join('')}</div>`;
-  const selbar = UI.sel.size ? `<div class="selbar"><b>${UI.sel.size} selected</b>
-      <button class="btn sm" data-act="sel-album">${ic('album')}Add to album</button>
-      <button class="btn sm" data-act="sel-fav">${ic('heart')}Favorite</button>
-      ${r.tab === 'album' ? `<button class="btn sm" data-act="sel-unalbum">${ic('minus')}Remove from album</button>` : ''}
-      <button class="btn sm danger" data-act="sel-del">${ic('trash')}Delete</button>
-      <button class="icon-btn sm" data-act="sel-clear" aria-label="Clear selection">${ic('x')}</button></div>` : '';
+  const selBtn = `<button class="btn sel-toggle" data-act="sel-mode" aria-pressed="${selecting()}">${ic('check')}<span>Select</span></button>`;
   if (r.tab === 'albums') {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;
     const minez = S.albums.filter(ownAlbum), others = S.albums.filter((a) => !ownAlbum(a));
@@ -946,18 +991,17 @@ function photosView(r) {
       ${own ? `<button class="btn" data-act="album-share" data-id="${a.id}">${ic('share')}Share</button>` : ''}
       ${edit ? `<button class="btn" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>` : ''}<button class="icon-btn" data-act="album-menu" data-id="${a.id}" aria-label="Album actions">${ic('more')}</button></div>`;
     if (!list.length) return head + (edit ? emptyHtml('album', 'This album is empty', 'Upload photos and videos straight into it, or pick some from your library.', `<button class="btn primary" data-act="album-upload" data-id="${a.id}">${ic('upload')}Upload here</button><button class="btn" data-act="album-pick" data-id="${a.id}">${ic('plus')}Choose from Photos</button>`) : emptyHtml('album', 'This album is empty', 'Photos added to it will show up here.'));
-    const abar = own ? selbar : UI.sel.size ? `<div class="selbar"><b>${UI.sel.size} selected</b><button class="btn sm" data-act="sel-unalbum">${ic('minus')}Remove from album</button><button class="icon-btn sm" data-act="sel-clear" aria-label="Clear selection">${ic('x')}</button></div>` : '';
-    return head + abar + `<div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i, !edit)).join('')}</div>`;
+    return head.replace(`<button class="icon-btn" data-act="album-menu"`, `${edit ? selBtn : ''}<button class="icon-btn" data-act="album-menu"`) + `<div class="pgrid ${selecting() ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i, !edit)).join('')}</div>`;
   }
   const favAlbums = r.tab === 'favorites' ? S.albums.filter((a) => a.starred && ownAlbum(a)) : [];
-  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} favorite ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}</div></div>${tabs}</div>`;
+  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} favorite ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}</div></div>${list.length ? selBtn : ''}${tabs}</div>`;
   const albumsRow = favAlbums.length ? `<div class="sec-h">Starred albums</div><div class="agrid fav-albums">${favAlbums.map(albumTile).join('')}</div>${list.length ? '<div style="height:20px"></div>' : ''}` : '';
   if (!list.length && favAlbums.length) return head + albumsRow;
   if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('heart', 'No favorites yet', 'Tap the heart on a photo, or the star on an album, to add it here.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
   const groups = [];
   list.forEach((x) => { const g = dateGroup(x.modified); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
-  return head + albumsRow + selbar + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${g.l.map((x) => photoTile(x, n++)).join('')}</div>`).join('');
+  return head + albumsRow + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${selecting() ? 'selecting' : ''}">${g.l.map((x) => photoTile(x, n++)).join('')}</div>`).join('');
 }
 
 // Album covers build themselves from what's inside: one picture, two side by side, or a big one with two or three
@@ -1073,9 +1117,10 @@ function promptDialog({ title, label, value = '', ok = 'Save', placeholder = '',
     onMount: (d, close) => {
       const inp = d.querySelector('#pd-in'), err = d.querySelector('#pd-err');
       if (selectStem) setTimeout(() => { const i = value.lastIndexOf('.'); inp.setSelectionRange(0, i > 0 ? i : value.length); }, 40);
-      const go = () => { const v = inp.value.trim(); const msg = !v ? 'Enter a name' : validate && validate(v); if (msg) { err.textContent = msg; inp.classList.add('bad'); inp.focus(); return; } close(); run(v, d); };
+      let done = false;
+      const go = () => { if (done) return; const v = inp.value.trim(); const msg = !v ? 'Enter a name' : validate && validate(v); if (msg) { err.textContent = msg; inp.classList.add('bad'); inp.focus(); return; } done = true; close(); run(v, d); };
       d.querySelector('[data-ok]').onclick = go;
-      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
       inp.addEventListener('input', () => { err.textContent = ''; inp.classList.remove('bad'); });
       d._extraMount && d._extraMount();
     } });
@@ -1788,10 +1833,13 @@ async function removeFromAlbum(a, ids) {
   try { await q(sb.from('album_photos').delete().eq('album_id', a.id).in('file_id', ids)); a.photos = a.photos.filter((p) => !ids.includes(p)); render(); toast(ids.length === 1 ? `Removed from “${a.name}”` : `Removed ${ids.length} from “${a.name}”`); return true; }
   catch (e) { fail(e, 'Couldn’t remove from the album'); return false; }
 }
+let creatingAlbum = false;
 function newAlbum(ids = []) {
+  if (creatingAlbum) return;
   promptDialog({ title: 'New album', label: 'Album name', value: '', placeholder: 'e.g. Winter break', ok: 'Create', validate: (v) => (v.length > 120 ? 'Name is too long' : ''), run: async (v) => {
     try {
-      const row = await q(sb.from('albums').insert({ name: v }).select().single());
+      creatingAlbum = true;
+      const row = await q(sb.from('albums').insert({ name: v }).select().single()).finally(() => { creatingAlbum = false; });
       const a = { id: row.id, type: 'album', name: row.name, owner: row.owner || S.me.id, starred: !!row.starred, photos: [], created: ms(row.created_at), shares: [], link: 'restricted', linkPerm: 'view' }; S.albums.unshift(a);
       if (ids.length) { await q(sb.from('album_photos').insert(ids.map((file_id) => ({ album_id: a.id, file_id })))); a.photos = ids.slice(); }
       UI.sel.clear();
@@ -2574,8 +2622,10 @@ const ACT = {
   forever: (b) => forever(b.dataset.id),
   'empty-trash': () => emptyTrash(),
   'clear-search': () => { UI.q = ''; $('#q').value = ''; render(); },
-  pick: (b) => { const id = b.dataset.id; UI.sel.has(id) ? UI.sel.delete(id) : UI.sel.add(id); renderContent(); },
-  'sel-clear': () => { UI.sel.clear(); renderContent(); },
+  pick: (b) => { UI.selMode = true; toggleSel(b.dataset.id); },
+  'sel-clear': () => { UI.sel.clear(); syncSel(); },
+  'sel-mode': () => { if (selecting()) UI.sel.clear(); else UI.selMode = true; syncSel(); },
+  'sel-all': () => { const ids = selectable(); if (ids.every((id) => UI.sel.has(id))) ids.forEach((id) => UI.sel.delete(id)); else ids.forEach((id) => UI.sel.add(id)); syncSel(); },
   'sel-album': (b) => albumMenu(b, [...UI.sel]),
   'sel-fav': async () => {
     const xs = [...UI.sel].map(it).filter(mine); const allFav = xs.every((x) => x.starred); UI.sel.clear();
@@ -2615,7 +2665,7 @@ document.addEventListener('click', (e) => {
   const ph = e.target.closest('[data-photo]');
   if (ph) {
     const id = ph.dataset.photo;
-    if (UI.sel.size) { UI.sel.has(id) ? UI.sel.delete(id) : UI.sel.add(id); return renderContent(); }
+    if (selecting() && ph.querySelector('.pick')) return toggleSel(id);
     const list = photoList(UI.route); return openViewer(list.map((x) => x.id), list.findIndex((x) => x.id === id), { album: UI.route.tab === 'album' ? UI.route.album : null });
   }
   const o = e.target.closest('[data-open]');
@@ -2640,7 +2690,7 @@ document.addEventListener('keydown', (e) => {
     if (menuEl) return closeMenu();
     if (layers.length) return layers[layers.length - 1].close();
     if (document.body.classList.contains('side-open')) return document.body.classList.remove('side-open');
-    if (UI.sel.size) { UI.sel.clear(); return renderContent(); }
+    if (selecting()) { UI.sel.clear(); return syncSel(); }
   }
   if (V && layers[layers.length - 1] && layers[layers.length - 1].viewer) { if (e.key === 'ArrowLeft') stepViewer(-1); if (e.key === 'ArrowRight') stepViewer(1); }
   if (e.key === '/' && !e.target.closest('input, textarea') && !layers.length) { e.preventDefault(); $('#q').focus(); }
