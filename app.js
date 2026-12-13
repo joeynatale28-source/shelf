@@ -1349,7 +1349,7 @@ async function mountPdf(x, buf, { onDownload }) {
     thumbsEl.innerHTML = pages.map((p) => `<button class="pdfv-th" data-p="page" data-n="${p.n}" aria-label="Page ${p.n}"><span class="pdfv-thc" style="aspect-ratio:${p.w} / ${p.h}"></span><small>${p.n}</small></button>`).join('');
     pages.forEach((p) => { p.th = thumbsEl.children[p.n - 1]; });
   }
-  const st = { z: 1, fit: 'auto', cur: 1, dead: false, lastTop: 0, lastLeft: 0, zt: null, near: new Set(), nearTh: new Set(), queue: false };
+  const st = { z: 1, fit: 'page', cur: 1, dead: false, lastTop: 0, lastLeft: 0, zt: null, near: new Set(), nearTh: new Set(), queue: false };
   const clampZ = (z) => Math.min(5, Math.max(0.25, z));
   const fitZ = (mode) => {
     const p = pages[st.cur - 1] || pages[0];
@@ -1528,7 +1528,7 @@ async function mountPdf(x, buf, { onDownload }) {
   pin.addEventListener('blur', () => { pin.value = st.cur; });
   const ctl = {
     id: x.id, root,
-    start() { layout(); setZoom(fitZ('auto'), 'auto', null, false); layout(); centerX(); showCur(); track(); toggleThumbs(root.classList.contains('thumbs-on')); },
+    start() { layout(); setZoom(fitZ('page'), 'page', null, false); /* opens with the whole first page on screen */ layout(); centerX(); showCur(); track(); toggleThumbs(root.classList.contains('thumbs-on')); },
     reattach() { requestAnimationFrame(() => { sc.scrollTop = st.lastTop; sc.scrollLeft = st.lastLeft; }); },
     destroy() { st.dead = true; io.disconnect(); if (ioT) ioT.disconnect(); ro.disconnect(); clearTimeout(qT); pages.forEach((p) => { if (p.task) try { p.task.cancel(); } catch (e) {} }); task.destroy(); },
     // Keys while the PDF is open. Returns true when the PDF handled it.
