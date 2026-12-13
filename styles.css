@@ -784,3 +784,15 @@ body.has-ann .app { padding-top: 0; }
 .share-scope b { color: var(--ink); font-weight: 500; }
 .person [data-unshare] { margin-left: -4px; color: var(--ink3); }
 .person [data-unshare]:hover { color: var(--danger); }
+/* ---------- Smart search: skeleton while content matches load, highlighted words in text matches ---------- */
+.sk { display: block; border-radius: 6px; background: linear-gradient(100deg, var(--panel) 30%, var(--shimmer) 50%, var(--panel) 70%) 0 0 / 200% 100%; animation: shimmer 1.3s linear infinite; }
+.card.skel { cursor: default; pointer-events: none; }
+.card.skel .thumb { background: none; }
+.card.skel .thumb.sk { border-radius: 10px; }
+.card.skel .card-b .t { display: grid; gap: 7px; padding: 3px 0 4px; }
+.sk-t { height: 11px; width: 72%; } .sk-s { height: 9px; width: 46%; }
+.lrow.skel { pointer-events: none; } .lrow.skel .nt { display: grid; gap: 7px; flex: 1; } .sk-ic { width: 20px; height: 20px; flex: none; }
+.lrow.skel .sk-t { width: 38%; } .lrow.skel .sk-s { width: 22%; }
+.snip mark { background: var(--accent-soft); color: var(--ink); border-radius: 3px; padding: 0 2px; }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+body.calm .sk { animation: none; }
