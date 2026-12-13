@@ -264,14 +264,30 @@ async function loadAll() {
 }
 async function refreshUsage() { try { const u = await q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
 // Pick up changes made by other people (shares, revokes, edits) without a reload
-let syncing = false;
+let syncing = false, syncAgain = false;
 async function sync() {
-  if (!S.me.id || syncing || document.hidden || UI.uploads.some((u) => u.state === 'up')) return;
-  syncing = true;
+  if (syncing) { syncAgain = true; return; }
+  if (!S.me.id || document.hidden || UI.uploads.some((u) => u.state === 'up')) return;
+  syncing = true; syncAgain = false;
   pullSettings();
   try { if (await loadAll()) { refreshAvatar(); pruneSel(); if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (V && !V.ids.every((id) => it(id) && live(it(id)))) refreshViewer(); } } catch (e) { console.warn('sync', e); }
-  finally { syncing = false; }
+  finally { syncing = false; if (syncAgain) { syncAgain = false; setTimeout(sync, 0); } }
 }
+// Live updates: folders and files changed anywhere else (the MCP connector, another tab or device) show up right away.
+// The server only sends rows you can see; a short pause folds a burst of changes into one refresh.
+let LIVE = null, liveT = 0;
+function startLive() {
+  stopLive(); if (!S.me.id) return;
+  const kick = () => { clearTimeout(liveT); liveT = setTimeout(() => { sync(); refreshUsage(); }, 300); };
+  LIVE = sb.channel('drive-' + S.me.id);
+  ['files', 'folders'].forEach((table) => {
+    LIVE.on('postgres_changes', { event: 'INSERT', schema: 'public', table }, kick)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table }, kick)
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table }, kick);
+  });
+  LIVE.subscribe();
+}
+function stopLive() { clearTimeout(liveT); if (LIVE) { try { sb.removeChannel(LIVE); } catch (e) {} LIVE = null; } }
 function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(id); }); }
 setInterval(sync, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
@@ -2795,6 +2811,7 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
 }
 function clearData() {
+  stopLive();
   BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); peopleCache = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
@@ -2836,6 +2853,7 @@ async function enterApp(user) {
   catch (e) { if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
   route();
   if (!recovering()) hideAuth(); hideBoot();
+  startLive();
   loadBanner();
   maybeConsent();
   if (window.ShelfSmart) ShelfSmart.init({ sb, me: () => S.me, item: it, myFiles: () => every().filter((x) => x.type === 'file' && mine(x) && !x.trashed), fetchObject, loadPdfjs, pdfAbs, busy: () => UI.uploads.some((u) => u.state === 'up'), onStatus: onSmartStatus });
