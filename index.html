@@ -23,6 +23,8 @@ try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t =
 <link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
+<!-- Shown from the very first paint until Shelf knows whether you are signed in (then it fades away) -->
+<div class="boot" id="boot"><div class="boot-card"><span class="brand-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span><span class="spin" role="progressbar" aria-label="Loading Shelf"></span></div></div>
 <div class="app" id="app">
   <aside class="side" id="side" aria-label="Navigation"></aside>
   <main class="main" id="main" aria-label="Content">
@@ -36,10 +38,10 @@ try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t =
 <div class="uploads" id="uploads" hidden></div>
 <div class="toast-wrap" id="toasts" aria-live="polite"></div>
 <input type="file" id="pick-files" multiple hidden>
-<input type="file" id="pick-photos" accept="image/*" multiple hidden>
+<input type="file" id="pick-photos" accept="image/*,video/*,.heic,.heif,.mov,.mp4,.m4v" multiple hidden>
 <input type="file" id="pick-folder" webkitdirectory multiple hidden>
 <script src="vendor/supabase-2.120.0.js"></script>
-<script src="data.js?v=10"></script>
+<script src="data.js?v=11"></script>
 <script src="app.js?v=11"></script>
 </body>
 </html>
