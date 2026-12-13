@@ -127,7 +127,8 @@ async function indexImage(blob) {
   const emb = norm(image_embeds.data);
   const objs = softmaxScores(emb, vocab.objects), scenes = softmaxScores(emb, vocab.scenes), kinds = softmaxScores(emb, vocab.kinds);
   const pick = (list, min, max) => list.filter((x) => x.p >= min && !x.v.skip).slice(0, max);
-  const tags = [...pick(objs, 0.15, 4), ...pick(scenes, 0.25, 2), ...kinds.slice(0, 1).filter((x) => x.p >= 0.5 && !x.v.skip)];
+  // The best object counts from 15%; a second or third one needs 30%, so a dog photo doesn't also become a guinea pig
+  const tags = [...pick(objs, 0.15, 1), ...pick(objs.slice(1), 0.3, 3), ...pick(scenes, 0.25, 2), ...kinds.slice(0, 1).filter((x) => x.p >= 0.5 && !x.v.skip)];
   const colors = colorsOf(tiny.data);
   const texty = tags.some((x) => TEXTY.includes(x.v.label)) || kinds.slice(0, 2).some((x) => !x.v.skip && TEXTY.includes(x.v.label) && x.p >= 0.35);
   return {

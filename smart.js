@@ -8,8 +8,8 @@
    On phones and small-memory devices pictures and scans are left for a computer to index (the model is too heavy). */
 (() => {
 'use strict';
-const VERSION = 2; // bump to re-index everything
-const MIN_SIM = 0.24; // how close a photo must look to the words, for "meaning" matches
+const VERSION = 3; // bump to re-index everything
+const MIN_SIM = 0.19; // how close a photo must look to the words, for "looks like" matches (measured: real matches 0.19-0.31, others under 0.18)
 const TEXT_MAX = 150000;
 const DOC_EXT = { docx: 'docx', docm: 'docx', dotx: 'docx', xlsx: 'xlsx', xlsm: 'xlsx', pptx: 'pptx', odt: 'odf', ods: 'odf', odp: 'odf' };
 const TEXT_EXT = new Set(['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'js', 'ts', 'css', 'html', 'htm', 'py', 'xml', 'yml', 'yaml', 'log', 'ini', 'toml', 'sql', 'sh', 'java', 'c', 'cpp', 'h', 'swift', 'kt', 'go', 'rs', 'rb', 'php', 'tex', 'srt', 'vtt', 'rtf']);
@@ -39,7 +39,7 @@ function kindFor(x) {
 let W = null, wSeq = 0; const wWait = new Map();
 function worker() {
   if (W) return W;
-  W = new Worker(new URL('smart-worker.js?v=2', location.href), { type: 'module' });
+  W = new Worker(new URL('smart-worker.js?v=3', location.href), { type: 'module' });
   W.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') { st.model = { what: d.what, pct: Math.round(d.loaded / d.total * 100) }; note(); return; }
