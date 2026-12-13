@@ -44,7 +44,15 @@ function kindOf(name, type = '') {
   if (type.startsWith('text/') || ['txt', 'md', 'json', 'js', 'css', 'html', 'py', 'xml', 'yml', 'yaml', 'log'].includes(ext)) return 'text';
   return 'file';
 }
-const fmtSize = (b) => { b = Number(b) || 0; if (b < 1024) return b + ' B'; const u = ['KB', 'MB', 'GB']; let i = -1; do { b /= 1024; i++; } while (b >= 1024 && i < 2); return (b < 10 ? b.toFixed(1) : Math.round(b)) + ' ' + u[i]; };
+// Same size format as the app (Drive, Settings, viewer)
+const KB = 1024, MB = KB * 1024, GB = MB * 1024;
+function fmtSize(b) {
+  if (b == null) return '—'; b = Number(b) || 0;
+  if (b < KB) return b + ' B';
+  if (b < MB) return Math.round(b / KB) + ' KB';
+  if (b < GB) return (b / MB).toFixed(b < 10 * MB ? 1 : 0) + ' MB';
+  return (b / GB).toFixed(1) + ' GB';
+}
 const fmtDate = (s) => new Date(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 // ---------- state and routing ----------
@@ -151,7 +159,8 @@ function draw() {
     else body = (d.folders.length ? `<div class="pub-sec">Folders</div><div class="fgrid">${d.folders.map((f) => `<button class="fcard" data-folder="${f.id}">${folderIc(f.color)}<span class="nm">${esc(f.name)}</span></button>`).join('')}</div>` : '')
       + (d.files.length ? `<div class="pub-sec">Files</div><div class="cgrid">${d.files.map((f, i) => `<button class="card" data-i="${i}"><div class="thumb">${thumb(f)}</div><div class="card-b"><div class="t"><b>${esc(f.name)}</b><span>${fmtSize(f.size)}</span></div></div></button>`).join('')}</div>` : '');
   }
-  root.innerHTML = `<div class="pub-wrap"><div class="page-head">${brand}${head}</div>${body}<footer class="pub-foot">Shared with Shelf</footer></div>`;
+  const kindIc = item.type === 'file' ? ic(kindOf(item.name, d.files[0] && d.files[0].mime), 'fi') : item.type === 'album' ? ic('album', 'fi') : ic('folder', 'fi');
+  root.innerHTML = `<div class="pub-wrap ${item.type === 'file' ? 'is-file' : ''}"><div class="page-head"><span class="pub-kind" aria-hidden="true">${kindIc}</span>${head}</div>${body}<footer class="pub-foot">${brand}<span>Shared with Shelf</span></footer></div>`;
   root.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => openViewer(+b.dataset.i); });
   root.querySelectorAll('[data-folder]').forEach((b) => { b.onclick = () => goFolder(b.dataset.folder || null); });
   if (!dl) root.querySelectorAll('img, video').forEach(guard);
@@ -224,8 +233,8 @@ function openViewer(i) {
 }
 async function mountPreview(host, f, inViewer) {
   const k = kindOf(f.name, f.mime), dl = S.lim.downloads;
-  const none = (msg) => { host.innerHTML = `<div class="empty"><span class="ring">${ic(k, 'lg')}</span><b>${esc(msg)}</b><span>${dl ? 'Download it to open it on your device.' : 'Downloads are turned off for this link.'}</span>${dl ? `<div class="btns"><a class="btn primary" href="${fileUrl(f.id, 1)}" download>${ic('download')}Download</a></div>` : ''}</div>`; };
-  host.innerHTML = '<span class="spin" role="progressbar" aria-label="Loading"></span>';
+  const none = (msg) => { host.innerHTML = `<div class="empty"><span class="ring">${ic(k, 'lg')}</span><b>${esc(msg)}</b><span>${dl ? 'Use Download to open it on your device.' : 'Downloads are turned off for this link.'}</span></div>`; };
+  host.innerHTML = `<div class="pub-loading" role="progressbar" aria-label="Loading preview"><span class="ring sk"></span><span class="sk sk-line" style="width:140px"></span></div>`;
   try {
     if (k === 'image') { const u = await imageUrl(f); if (!host.isConnected) return; host.innerHTML = `<img class="pub-img" src="${u}" alt="${esc(f.name)}" draggable="false">`; }
     else if (k === 'video') host.innerHTML = `<video class="pub-vid" src="${fileUrl(f.id)}" controls playsinline ${inViewer ? 'autoplay' : ''}></video>`;
