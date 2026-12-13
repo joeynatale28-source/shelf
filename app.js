@@ -516,14 +516,25 @@ const POSTER = new Map(), VURL = new Map();
 const DUR_KEY = 'shelf.dur.v1';
 const DUR = new Map((() => { try { return Object.entries(JSON.parse(localStorage.getItem(DUR_KEY) || '{}')); } catch (e) { return []; } })());
 let durT = null;
+// In Photos a clip under 3 seconds (an iPhone Live Photo, a burst) counts as a photo: still frame, no badge, no player.
+// Its length is read from the file itself (when the tile loads, or on upload); the stored file is never changed.
+const CLIP_MAX = 3;
+const isClip = (x) => !!x && x.kind === 'video' && x.lib === 'photos' && DUR.has(x.id) && DUR.get(x.id) < CLIP_MAX;
+const asPhoto = (x) => x.kind === 'image' || isClip(x);
+let clipT = null;
+function readDur(file) { return new Promise((res, rej) => { const v = document.createElement('video'), u = URL.createObjectURL(file); const end = (f, val) => { URL.revokeObjectURL(u); v.removeAttribute('src'); f(val); }; v.preload = 'metadata'; v.muted = true; v.onloadedmetadata = () => end(res, v.duration); v.onerror = () => end(rej, new Error('unreadable')); setTimeout(() => end(rej, new Error('timeout')), 15000); v.src = u; }); }
 function noteDur(id, d) {
   if (!isFinite(d) || d <= 0 || DUR.get(id) === Math.round(d * 10) / 10) return;
+  const was = DUR.has(id) ? DUR.get(id) < CLIP_MAX : null;
   DUR.set(id, Math.round(d * 10) / 10);
-  document.querySelectorAll(`[data-vb="${id}"]`).forEach((b) => { b.innerHTML = vbadgeIn(id); });
+  const short = DUR.get(id) < CLIP_MAX, x = it(id), clip = isClip(x);
+  document.querySelectorAll(`[data-vb="${id}"]`).forEach((b) => { b.innerHTML = vbadgeIn(id); b.hidden = clip; });
+  // counts ("3 photos · 1 video") and an open preview follow as soon as a clip turns out to be short
+  if (x && x.lib === 'photos' && was !== short) { clearTimeout(clipT); clipT = setTimeout(() => { if (UI.loaded && UI.route.view === 'photos' && !menuEl) renderContent(); if (V && V.ids[V.index] === id && short) drawViewer(); }, 250); }
   clearTimeout(durT); durT = setTimeout(() => { try { localStorage.setItem(DUR_KEY, JSON.stringify(Object.fromEntries([...DUR].slice(-800)))); } catch (e) {} }, 500);
 }
 const vbadgeIn = (id) => `${ic('play', 'xs filled')}${DUR.get(id) ? `<i>${fmtDur(DUR.get(id))}</i>` : ''}`;
-const vbadge = (x) => `<span class="vbadge" data-vb="${x.id}">${vbadgeIn(x.id)}</span>`;
+const vbadge = (x) => `<span class="vbadge" data-vb="${x.id}" ${!DUR.has(x.id) || isClip(x) ? 'hidden' : ''}>${vbadgeIn(x.id)}</span>`; // shown once the length is known and it's a real video
 async function videoUrl(x) { const c = VURL.get(x.id); if (c && c.t > Date.now() - 8 * 60e3) return c.u; const u = await signedUrl(x); VURL.set(x.id, { u, t: Date.now() }); return u; }
 function loadVid(v) {
   const x = it(v.dataset.vid); if (!x) return;
@@ -1008,13 +1019,13 @@ function photosView(r) {
 
 // Album covers build themselves from what's inside: one picture, two side by side, or a big one with two or three
 // beside it. Photos come first (logos and graphics last), newest additions don't reshuffle the first picks.
-const countLabel = (ps) => { const v = ps.filter((x) => x.kind === 'video').length, p = ps.length - v; return !ps.length ? 'Empty' : [p ? `${p} ${p === 1 ? 'photo' : 'photos'}` : '', v ? `${v} ${v === 1 ? 'video' : 'videos'}` : ''].filter(Boolean).join(' · '); };
+const countLabel = (ps) => { const v = ps.filter((x) => x.kind === 'video' && !isClip(x)).length, p = ps.length - v; return !ps.length ? 'Empty' : [p ? `${p} ${p === 1 ? 'photo' : 'photos'}` : '', v ? `${v} ${v === 1 ? 'video' : 'videos'}` : ''].filter(Boolean).join(' · '); };
 function mediaTile(x) {
   return `<span class="ct">${x.kind === 'video' ? vthumb(x) + vbadge(x) : `<img ${isrc(x)} alt="" loading="lazy" decoding="async" draggable="false">`}${fbTile(x)}</span>`;
 }
 function albumCover(ps) {
   if (!ps.length) return `<div class="cover empty-cover"><span class="ec-stack"><i></i><i></i><i>${ic('plus')}</i></span><small>Add photos</small></div>`;
-  const score = (x) => (x.kind === 'image' ? 0 : 1) + ((FIT.get(x.id) || {}).fit ? 2 : 0);
+  const score = (x) => (asPhoto(x) ? 0 : 1) + ((FIT.get(x.id) || {}).fit ? 2 : 0);
   const pick = ps.map((x, i) => [x, i]).sort((a, b) => score(a[0]) - score(b[0]) || a[1] - b[1]).slice(0, 4).map((p) => p[0]);
   const n = ps.length >= 4 ? 4 : ps.length >= 3 ? 3 : ps.length;
   return `<div class="cover col-${n}">${pick.slice(0, n).map(mediaTile).join('')}</div>`;
@@ -1650,6 +1661,11 @@ async function fillStage(x) {
       V.pdf = ctl; el.replaceWith(ctl.root); ctl.start();
     }
     else if (x.kind === 'text') { const u = await blobUrl(x); const t = await (await fetch(u)).text(); if (still()) el.outerHTML = `<pre class="text-view">${esc(t)}</pre>`; }
+    else if (isClip(x)) {
+      if (V.video) { V.video.destroy(); V.video = null; }
+      const u = await videoUrl(x); if (!still()) return;
+      el.outerHTML = `<video class="clip-still" src="${esc(u)}#t=0.1" muted playsinline preload="auto" disablepictureinpicture></video>`;
+    }
     else if (x.kind === 'video') {
       if (V.video && V.video.id === id) { el.replaceWith(V.video.root); return; } // same video, viewer redrawn (star, info…): keep playing
       const u = await videoUrl(x); if (!still()) return;
@@ -1784,7 +1800,7 @@ function drawViewer() {
       <dt>${isPhoto ? 'Taken' : 'Modified'}</dt><dd>${fmtLong(x.modified)}</dd>
       <dt>Size</dt><dd>${fmtSize(x.size)}</dd>
       ${isPhoto && x.w ? `<dt>Dimensions</dt><dd>${x.w} × ${x.h}</dd>` : ''}
-      <dt>Type</dt><dd>${esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', zip: 'Archive' }[x.kind] || 'File')}</dd>
+      <dt>Type</dt><dd>${isClip(x) ? 'Photo (short clip)' : esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', zip: 'Archive' }[x.kind] || 'File')}</dd>
       <dt>Location</dt><dd>${esc(loc)}</dd>
       <dt>Owner</dt><dd>${esc(mine(x) ? S.me.name + ' (you)' : personName(x.owner))}</dd>
       <dt>Access</dt><dd>${mine(x) ? (x.shares.length ? x.shares.length + (x.shares.length === 1 ? ' person' : ' people') : 'Only you') + (x.link === 'anyone' ? ' · Anyone with the link' : '') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view')}</dd>
@@ -2060,6 +2076,7 @@ async function uploadOne(u) {
     const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
     const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
     if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else BLOBS.set(x.id, URL.createObjectURL(u.file)); }
+    if (kind === 'video') readDur(u.file).then((d) => noteDur(x.id, d), () => {}); // knows right away whether it's a short clip
     if (window.ShelfSmart) ShelfSmart.enqueue(x, u.file);
     if (x.lib !== 'photos') await applyDefaultLink(x);
     // Uploaded from inside an album: it lands in Photos and in that album, in one step
@@ -2268,7 +2285,7 @@ function setGeneral() {
 }
 function breakdown() {
   // Fixed, clearly different hues (not the accent, which can be any color, even white)
-  const cats = [['Photos', '#4C8DFF', (x) => x.kind === 'image'], ['Videos', '#A58BEF', (x) => x.kind === 'video'], ['Documents', '#E0AE57', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#4DBDB3', (x) => x.kind === 'audio'], ['Other', 'var(--ink3)', () => true]];
+  const cats = [['Photos', '#4C8DFF', (x) => asPhoto(x)], ['Videos', '#A58BEF', (x) => x.kind === 'video' && !isClip(x)], ['Documents', '#E0AE57', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#4DBDB3', (x) => x.kind === 'audio'], ['Other', 'var(--ink3)', () => true]];
   const files = every().filter((x) => mine(x) && x.type === 'file'); const seen = new Set();
   return cats.map(([n, c, f]) => { let s = 0; files.forEach((x) => { if (!seen.has(x.id) && f(x)) { seen.add(x.id); s += x.size || 0; } }); return { n, c, s }; });
 }

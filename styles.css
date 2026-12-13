@@ -1126,3 +1126,6 @@ body.calm .spin { animation-duration: 1.6s !important; }
   .seg.ptabs button { padding: 0 8px; }
 }
 @media (max-width: 360px) { .seg.ptabs button .svg { display: none; } }
+/* Short clips (under 3 s) count as photos: shown as a still, sized like an image */
+.v-stage > video.clip-still { width: 100%; height: 100%; object-fit: contain; border-radius: 4px; animation: pvIn var(--mid) var(--ease); background: transparent; }
+.vbadge[hidden] { display: none; }
