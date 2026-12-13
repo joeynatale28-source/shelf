@@ -743,13 +743,14 @@ function listRow(x, opts = {}) {
   const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' ? `<img ${isrc(x, 'mini-img')} alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
   const n = x.type === 'folder' ? kids(x.id).filter(live).length : 0;
   const size = x.type === 'folder' ? (n === 1 ? '1 item' : `${n} items`) : fmtSize(x.size);
-  const where = opts.where ? ` · ${esc(whereLabel(x))}` : '';
+  const where = (opts.where ? ` · ${esc(whereLabel(x))}` : '') + (opts.whyList && opts.whyList(x) ? ` · ${opts.whyList(x)}` : '');
   return `<div class="lrow" data-open="${x.id}" data-ctx="${x.id}" ${x.type === 'folder' ? `data-drop="${x.id}"` : ''} ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''} tabindex="0" role="button">
     <div class="n">${icon}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>${fmtDate(x.modified)} · ${size}${where}</small></span>${marks(x)}</div>
     <div class="c">${esc(opts.where ? whereLabel(x) : ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div><div class="c">${size}</div>
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div>`;
 }
 function whereLabel(x) {
+  if (x.lib === 'photos') return 'Photos';
   if (x.sharedWithMe && !x.parent) return 'Shared with me';
   const p = x.parent === 'root' ? null : it(x.parent);
   return p ? p.name : 'My Drive';
@@ -811,13 +812,51 @@ function trashView() {
     <div class="c">${fmtDate(x.trashedAt || x.modified)}</div><div class="c">${x.type === 'folder' ? fmtSize(folderSize(x.id)) : fmtSize(x.size)}</div>
     <div class="acts"><button class="btn sm" data-act="restore" data-id="${x.id}">${ic('restore')}Restore</button><button class="btn sm ghost danger" data-act="forever" data-id="${x.id}" aria-label="Delete ${esc(x.name)} forever">${ic('trash')}</button></div></div>`).join('')}</div>`;
 }
+// Search covers Drive, Photos and Shared with me. Names match right away; what's inside files and photos
+// (objects, scenes, colors, text) comes from smart.js and the search_index table, with a skeleton until it arrives.
+let SEARCH_IDS = [], smartT = null;
+const searchPool = () => every().filter((x) => x.type === 'file' || x.lib !== 'photos').filter((x) => live(x) && (x.lib !== 'photos' || mine(x)));
+function smartFor(q) {
+  const SM = window.ShelfSmart; if (!SM || q.trim().length < 2 || SM.status().off) return { off: true };
+  const ent = SM.peek(q); if (ent) return ent;
+  clearTimeout(smartT);
+  smartT = setTimeout(() => { if (UI.q !== q) return; const e = SM.search(q); if (!e) return; const again = () => { if (UI.q === q) renderContent(); }; e.lex.then(again); e.sem.then(again); }, 220);
+  return { pending: true };
+}
+function smartWhy(r) {
+  if (r.matched === 'text' && r.snippet) return `<span class="snip">“${esc(r.snippet.replace(/\s+/g, ' ').trim()).replace(/\[\[/g, '<mark>').replace(/\]\]/g, '</mark>')}”</span>`;
+  return esc({ labels: `Shows “${UI.q}”`, colors: `Color matches “${UI.q}”`, looks: `Looks like “${UI.q}”`, text: `Mentions “${UI.q}”` }[r.matched] || 'Content match');
+}
+function searchStatus() {
+  const SM = window.ShelfSmart; if (!SM) return '';
+  const s = SM.status(); if (s.off || !s.left) return '';
+  return s.model && s.model.pct < 100 ? ` · Getting smart search ready (${s.model.pct}%)` : ` · Still reading ${s.left} ${s.left === 1 ? 'file' : 'files'}, more results may appear`;
+}
+const smartSkeleton = () => skelBlock(UI.layout === 'list' ? ['list', 3] : ['cgrid', 4]);
 function searchView() {
   const q = UI.q.toLowerCase();
-  const list = all().filter((x) => live(x) && x.name.toLowerCase().includes(q));
-  const head = `<div class="page-head"><div class="grow"><h1>Results for “${esc(UI.q)}”</h1><div class="sub">${list.length} ${list.length === 1 ? 'item' : 'items'} in My Drive and Shared with me</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>`;
-  if (!list.length) return head + emptyHtml('search', 'No matches', 'Try a different word, or check the spelling.');
-  return head + itemsBlock(sorted(list), { where: true });
+  const pool = searchPool();
+  const byName = sorted(pool.filter((x) => x.name.toLowerCase().includes(q)));
+  const seen = new Set(byName.map((x) => x.id));
+  const ent = smartFor(UI.q);
+  const rows = ent.off ? [] : ent.semDone || ent.lexDone;
+  const loading = !ent.off && rows === undefined;
+  const hits = [];
+  (rows || []).forEach((r) => { const x = it(r.file_id); if (!x || seen.has(x.id) || !live(x) || (x.lib === 'photos' && !mine(x))) return; seen.add(x.id); hits.push({ x, r }); });
+  const files = byName.filter((x) => x.type === 'file').concat(hits.map((h) => h.x));
+  SEARCH_IDS = files.map((x) => x.id);
+  const n = byName.length + hits.length;
+  const where = (x) => x.lib === 'photos' ? 'Photos' : whereLabel(x);
+  const why = new Map(hits.map((h) => [h.x.id, smartWhy(h.r)]));
+  const sub = (x) => `${esc(where(x))} · ${why.get(x.id) || fmtDate(x.modified)}`;
+  const head = `<div class="page-head"><div class="grow"><h1>Results for “${esc(UI.q)}”</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${n} ${n === 1 ? 'item' : 'items'} in Drive, Photos and Shared with me`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>`;
+  if (!n && !loading) return head + emptyHtml('search', 'No matches', 'Try a different word, or check the spelling.');
+  const named = byName.length ? `${hits.length || loading ? '<div class="sec-h">Name matches</div>' : ''}${itemsBlock(byName, { where: true, noHeads: !!(hits.length || loading), sub, whyList: (x) => why.get(x.id) })}` : '';
+  const inside = loading ? `<div class="sec-h">Inside files and photos</div>${smartSkeleton()}`
+    : hits.length ? `<div class="sec-h">Inside files and photos</div>${itemsBlock(hits.map((h) => h.x), { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
+  return head + `<div id="smart-res">${named}${inside}</div>`;
 }
+function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Still reading).*$/, '') + searchStatus(); }
 
 // ---------- Photos ----------
 function photoList(r) {
@@ -1024,7 +1063,7 @@ function openFile(id) {
   const x = it(id);
   const r = UI.route;
   let ctx;
-  if (UI.q) ctx = all().filter((y) => live(y) && y.type === 'file' && y.name.toLowerCase().includes(UI.q.toLowerCase()));
+  if (UI.q) ctx = SEARCH_IDS.map(it).filter((y) => live(y) && y.type === 'file');
   else if (r.view === 'drive') ctx = sorted(kids(r.id).filter((y) => live(y) && y.type === 'file'));
   else if (r.view === 'shared') ctx = sorted(all().filter((y) => y.sharedWithMe && live(y) && y.type === 'file'));
   else if (r.view === 'starred') ctx = sorted(all().filter((y) => y.starred && mine(y) && live(y) && y.type === 'file'));
@@ -1930,6 +1969,7 @@ async function uploadOne(u) {
     const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
     const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
     if (kind === 'image') BLOBS.set(x.id, URL.createObjectURL(u.file));
+    if (window.ShelfSmart) ShelfSmart.enqueue(x, u.file);
     if (x.lib !== 'photos') await applyDefaultLink(x);
     // Uploaded from inside an album: it lands in Photos and in that album, in one step
     if (u.album && x.lib === 'photos') {
@@ -2646,6 +2686,7 @@ function clearData() {
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
+  if (window.ShelfSmart) ShelfSmart.reset();
 }
 // The boot screen (logo + spinner, in index.html) covers the page until Shelf knows what to show, then fades out once.
 function hideBoot() { const b = $('#boot'); if (!b || b.classList.contains('out')) return; b.classList.add('out'); setTimeout(() => b.remove(), 260); }
@@ -2684,6 +2725,7 @@ async function enterApp(user) {
   if (!recovering()) hideAuth(); hideBoot();
   loadBanner();
   maybeConsent();
+  if (window.ShelfSmart) ShelfSmart.init({ sb, me: () => S.me, item: it, myFiles: () => every().filter((x) => x.type === 'file' && mine(x) && !x.trashed), fetchObject, loadPdfjs, pdfAbs, busy: () => UI.uploads.some((u) => u.state === 'up'), onStatus: onSmartStatus });
   setTimeout(() => { if (S.me.id && !CONN.loaded && !CONN.loading) loadConnections(); }, 1500); // ready before Settings opens
 }
 // Uploads that never finished (closed tab, lost connection) leave a placeholder row: tidy up your own after a day

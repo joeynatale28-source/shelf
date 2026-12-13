@@ -1064,3 +1064,5 @@ body.calm .spin { animation-duration: 1.6s !important; }
 .share-scope b { color: var(--ink); font-weight: 500; }
 .person [data-unshare] { margin-left: -4px; color: var(--ink3); }
 .person [data-unshare]:hover { color: var(--danger); }
+/* ---------- Smart search: highlighted words in text matches ---------- */
+.snip mark { background: var(--accent-soft); color: var(--ink); border-radius: 3px; padding: 0 2px; }
