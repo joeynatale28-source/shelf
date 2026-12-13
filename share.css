@@ -1,0 +1,60 @@
+/* Shelf public link page (share.html). Uses the app's tokens and components from styles.css; this file only adds the
+   page frame (no sidebar, no toolbar), the password card and the viewer. */
+body.pub { overflow: auto; }
+.pub-main { min-height: 100dvh; }
+.pub-wrap { max-width: 1180px; margin: 0 auto; padding: calc(28px + var(--sat)) 28px calc(28px + var(--sab)); }
+.pub-wrap > .page-head { margin-top: 0; }
+.pub-wrap > .page-head .brand-tile { margin: 0; }
+.pub-wrap .page-head h1 { line-height: 1.25; }
+.pub-crumbs { font-size: 22px; }
+.pub-crumbs > :first-child { margin-left: -8px; }
+.pub-sec { font-size: 12px; font-weight: 600; color: var(--ink3); margin: 18px 0 10px; }
+.pub-sec:first-child { margin-top: 4px; }
+.pub-wrap a.fcard, .pub-wrap a.crumb { color: inherit; text-decoration: none; }
+.pub-wrap .card { text-align: left; padding: 0; color: inherit; }
+.pub-wrap .thumb img, .pub-ph img { opacity: 0; transition: opacity var(--mid) var(--ease); }
+.pub-wrap .thumb img.loaded, .pub-ph img.loaded { opacity: 1; }
+.pub-wrap .thumb video, .pub-ph video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.pub-ph { display: block; padding: 0; width: 100%; }
+.pub-ph > .svg, .pub-ph > span:not(.pub-play) { position: absolute; inset: 0; margin: auto; color: var(--ink3); }
+.pub-play { position: absolute; right: 8px; bottom: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--badge); color: #fff; display: grid; place-items: center; }
+.pub-play .svg { width: 12px; height: 12px; }
+.pub-foot { margin-top: 40px; text-align: center; font-size: 12px; color: var(--ink3); }
+.pub-single { min-height: 50vh; display: grid; place-items: center; border-radius: var(--r); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); padding: 16px; overflow: hidden; }
+.pub-single .pub-img { max-width: 100%; max-height: 75vh; border-radius: 8px; display: block; }
+.pub-single .pub-vid { max-width: 100%; max-height: 75vh; border-radius: 8px; background: #000; }
+
+/* Password and "not available" card */
+.pub-center { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+.pub-card { width: min(380px, 100%); display: grid; justify-items: center; text-align: center; gap: 6px; }
+.pub-card .brand-tile { margin-bottom: 14px; }
+.pub-card h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
+.pub-card p { margin: 0 0 14px; color: var(--ink2); }
+.pub-form { width: 100%; display: grid; gap: 4px; }
+.pub-form .err { text-align: left; }
+
+/* Viewer */
+.pub-viewer { position: fixed; inset: 0; z-index: 900; background: var(--viewer); display: flex; flex-direction: column; animation: pubIn var(--mid) var(--ease); }
+@keyframes pubIn { from { opacity: 0; } }
+.pub-vbar { display: flex; align-items: center; gap: 10px; padding: calc(10px + var(--sat)) 14px 10px; }
+.pub-vbar .grow { flex: 1; min-width: 0; display: grid; line-height: 1.3; }
+.pub-vbar .grow b { font-weight: 550; }
+.pub-vbar .grow span { font-size: 12px; color: var(--ink3); }
+.pub-vo { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink3); padding: 0 8px; }
+.pub-vbody { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 64px calc(16px + var(--sab)); overflow: auto; }
+.pub-vbody .pub-img { max-width: 100%; max-height: calc(100dvh - 90px); object-fit: contain; display: block; user-select: none; }
+.pub-vbody .pub-vid { max-width: 100%; max-height: calc(100dvh - 90px); background: #000; }
+.pub-vbody .empty { padding: 40px 20px; }
+.pub-audio { display: grid; justify-items: center; gap: 18px; color: var(--ink2); }
+.pub-text { margin: 0; width: min(900px, 100%); align-self: start; padding: 20px 24px; border-radius: var(--r); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.pub-pdf { display: grid; justify-items: center; gap: 12px; align-self: start; padding: 4px 0 24px; }
+.pub-page { background: #fff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.pub-single .pub-pdf { max-height: 80vh; overflow: auto; width: 100%; }
+.pub-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--badge); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
+.pub-nav:hover { background: var(--panel); }
+.pub-nav.l { left: 12px; } .pub-nav.r { right: 12px; }
+@media (max-width: 640px) {
+  .pub-wrap { padding: calc(18px + var(--sat)) 16px calc(18px + var(--sab)); }
+  .pub-vbody { padding: 0 8px calc(8px + var(--sab)); }
+  .pub-nav { top: auto; bottom: calc(14px + var(--sab)); transform: none; }
+}
