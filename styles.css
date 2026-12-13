@@ -1217,3 +1217,28 @@ body.calm .spin { animation-duration: 1.6s !important; }
 .star-btn.share-btn .svg { width: 16px; height: 16px; }
 @media (prefers-reduced-motion: reduce) { .album:hover, .album:focus-within, .fcard:hover { transform: none; } }
 body.calm .album:hover, body.calm .fcard:hover { transform: none; }
+
+/* ---------- Layout and contrast (Dec 13 audit) ---------- */
+/* Secondary text (dates, sizes, "Empty", storage) readable in both themes */
+:root { --ink3: #9E9E9E; }
+:root[data-theme="light"] { --ink3: #716E67; }
+/* Wide screens: Drive-style pages sit in a centered column instead of stretching across; Photos keeps the full width */
+.content:not([data-view="photos"]) { padding-left: max(28px, calc((100% - 1360px) / 2)); padding-right: max(28px, calc((100% - 1360px) / 2)); }
+@media (max-width: 860px) { .content:not([data-view="photos"]) { padding-left: 14px; padding-right: 14px; } }
+/* Folder tiles keep a tile shape instead of three very wide rows */
+.fgrid { grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); }
+.fcard { height: 60px; }
+/* Empty states: a compact centered card, not a huge bordered box */
+.content > .empty { max-width: 560px; margin: 40px auto 0; padding: 40px 28px; border: 1px solid var(--line); border-radius: var(--r); background: var(--wash); }
+.content > .empty.dropzone { max-width: 640px; border: 1.5px dashed var(--line2); background: transparent; }
+/* List view: columns sized to their content, rows a little denser */
+.lhead, .lrow { grid-template-columns: minmax(0, 2.6fr) minmax(110px, 1fr) minmax(110px, 1fr) minmax(76px, .6fr) 44px; }
+.lrow { min-height: 48px; }
+@media (max-width: 860px) { .lrow { grid-template-columns: minmax(0, 1fr) auto; } }
+/* Sidebar: a storage bar you can see, and a roomier profile row */
+.meter { height: 6px; background: var(--bar); }
+.storage { padding: 12px 12px 14px; }
+.storage small { color: var(--ink2); }
+.me { gap: 10px; padding: 12px 12px calc(12px + var(--sab)) 12px; }
+.me-btn { margin: 0; padding: 8px; gap: 12px; }
+.me .who { line-height: 1.35; }
