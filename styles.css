@@ -1196,3 +1196,24 @@ body.calm .spin { animation-duration: 1.6s !important; }
 .pl-cap { font-size: 12px; font-weight: 600; color: var(--ink3); padding: 10px 0 2px; }
 .pl-warn { margin-top: 8px; font-size: 12.5px; color: var(--danger); }
 @media (max-width: 640px) { .pl-row { flex-wrap: wrap; } .pl-row .k { flex: 1 1 100%; } .pl-row > :not(.k) { margin-left: auto; } }
+
+/* ---------- Tile hover actions: star + share on album covers and Drive folder tiles, with a soft lift ---------- */
+.tip.below::after { bottom: auto; top: calc(100% + 6px); }
+.tip::after { z-index: 6; }
+.album { position: relative; transition: transform var(--mid) var(--ease); }
+.album .cover { transition: box-shadow var(--mid) var(--ease); }
+.album:hover, .album:focus-within { transform: translateY(-2px); }
+.album:not(.new):hover .cover { box-shadow: inset 0 0 0 1px var(--line2), 0 10px 24px rgba(0,0,0,.32); }
+:root[data-theme="light"] .album:not(.new):hover .cover { box-shadow: inset 0 0 0 1px var(--line2), 0 10px 24px rgba(25,24,23,.12); }
+.album .tile-acts { position: absolute; top: 8px; right: 8px; z-index: 4; display: flex; gap: 6px; }
+.album .tile-acts .star-btn { background: rgba(18, 18, 18, .7); color: #EDEDED; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.album .tile-acts .star-btn:hover { background: rgba(18, 18, 18, .92); color: #fff; }
+.album .tile-acts .star-btn.on { color: var(--star); }
+.album:hover .tile-acts .star-btn, .album:focus-within .tile-acts .star-btn { opacity: 1; }
+.fcard { transition: background var(--fast) var(--ease), box-shadow var(--mid) var(--ease), transform var(--mid) var(--ease); }
+.fcard:hover { transform: translateY(-1px); box-shadow: inset 0 0 0 1px var(--line2), 0 8px 20px rgba(0,0,0,.28); }
+:root[data-theme="light"] .fcard:hover { box-shadow: inset 0 0 0 1px var(--line2), 0 8px 20px rgba(25,24,23,.1); }
+.fcard .share-btn { margin-right: -6px; }
+.star-btn.share-btn .svg { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: reduce) { .album:hover, .album:focus-within, .fcard:hover { transform: none; } }
+body.calm .album:hover, body.calm .fcard:hover { transform: none; }

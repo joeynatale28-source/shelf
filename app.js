@@ -842,15 +842,17 @@ function docPreview(x) {
   const ext = (x.name.includes('.') ? x.name.split('.').pop() : '').toUpperCase().slice(0, 6);
   return `<div class="ftile k-${x.kind}"><span class="ft-ic">${ic(x.kind, 'lg')}</span><span class="ft-l">${esc(ext || KIND_LABEL[x.kind] || 'File')}</span></div>`;
 }
-function starBtn(id, on, label, act = 'star') {
-  return `<button class="star-btn ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(label)} ${on ? 'from' : 'to'} Starred" title="${on ? 'Starred' : 'Star'}">${ic('star', on ? 'filled' : '')}</button>`;
+function starBtn(id, on, label, act = 'star', cls = '') {
+  return `<button class="star-btn tip ${cls} ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(label)} ${on ? 'from' : 'to'} Starred" data-tip="${on ? 'Remove from Starred' : 'Add to Starred'}">${ic('star', on ? 'filled' : '')}</button>`;
 }
+// Share from the tile, without opening the folder or album; opens the same share dialog as everywhere else
+const shareBtn = (id, label, act = 'share-item', cls = '') => `<button class="star-btn share-btn tip ${cls}" data-act="${act}" data-id="${id}" aria-label="Share ${esc(label)}" data-tip="Share">${ic('share')}</button>`;
 function marks(x, noStar) {
   return `${x.starred && mine(x) && !noStar ? ic('star', 'star-ic filled') : ''}${mine(x) && (x.shares.length || x.link === 'anyone') ? `<span title="Shared">${ic('shared', 'share-ic')}</span>` : ''}`;
 }
 function folderCard(f) {
   return `<div class="fcard" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} tabindex="0" role="button" aria-label="Folder ${esc(f.name)}">
-    ${folderIc(f.color)}<span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>${marks(f, true)}${mine(f) ? starBtn(f.id, f.starred, f.name) : ''}
+    ${folderIc(f.color)}<span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>${marks(f, true)}${mine(f) ? shareBtn(f.id, f.name) + starBtn(f.id, f.starred, f.name) : ''}
     <button class="icon-btn sm" data-act="more" data-id="${f.id}" aria-label="More actions for ${esc(f.name)}">${ic('more')}</button></div>`;
 }
 function fileCard(x, sub) {
@@ -997,8 +999,9 @@ function photoTile(x, i = 99, noPick) {
 function albumTile(a) {
   const ps = a.photos.map(it).filter((x) => x && live(x)); const own = ownAlbum(a);
   const sub = own ? `${countLabel(ps)}${a.shares.length ? ' · Shared' : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
-  const cover = albumCover(ps).replace(/<\/div>\s*$/, `${own ? starBtn(a.id, a.starred, a.name, 'album-star') : `<span class="shared-tag" title="Shared with you">${ic('shared')}</span>`}</div>`);
-  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}">${cover}
+  const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
+  const acts = own ? `<div class="tile-acts">${shareBtn(a.id, a.name, 'album-share', 'below')}${starBtn(a.id, a.starred, a.name, 'album-star', 'below')}</div>` : '';
+  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}">${cover}${acts}
     <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
 }
 function photosView(r) {
@@ -2797,6 +2800,7 @@ const ACT = {
   'album-upload': (b) => pickPhotos(b.dataset.id),
   star: (b) => star(b.dataset.id),
   'album-star': (b) => starAlbum(b.dataset.id),
+  'share-item': (b) => shareDialog(b.dataset.id),
   'album-share': (b) => { const a = albumOf(b.dataset.id); if (a) shareDialog(a); },
   'album-menu': (b) => albumActions(b.dataset.id, b),
   'album-pick': (b) => addPhotosDialog(b.dataset.id),
