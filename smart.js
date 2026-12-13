@@ -8,7 +8,7 @@
    On phones and small-memory devices pictures and scans are left for a computer to index (the model is too heavy). */
 (() => {
 'use strict';
-const VERSION = 1; // bump to re-index everything
+const VERSION = 2; // bump to re-index everything
 const MIN_SIM = 0.24; // how close a photo must look to the words, for "meaning" matches
 const TEXT_MAX = 150000;
 const DOC_EXT = { docx: 'docx', docm: 'docx', dotx: 'docx', xlsx: 'xlsx', xlsm: 'xlsx', pptx: 'pptx', odt: 'odf', ods: 'odf', odp: 'odf' };
@@ -39,7 +39,7 @@ function kindFor(x) {
 let W = null, wSeq = 0; const wWait = new Map();
 function worker() {
   if (W) return W;
-  W = new Worker(new URL('smart-worker.js?v=1', location.href), { type: 'module' });
+  W = new Worker(new URL('smart-worker.js?v=2', location.href), { type: 'module' });
   W.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') { st.model = { what: d.what, pct: Math.round(d.loaded / d.total * 100) }; note(); return; }
@@ -133,7 +133,8 @@ async function textFile(blob, ext) {
 }
 async function pdfText(blob, scans) {
   const lib = await C.loadPdfjs();
-  const doc = await lib.getDocument({ data: await blob.arrayBuffer(), cMapUrl: C.pdfAbs('cmaps/'), cMapPacked: true, standardFontDataUrl: C.pdfAbs('standard_fonts/'), wasmUrl: C.pdfAbs('wasm/'), isEvalSupported: false, enableXfa: false }).promise;
+  const task = lib.getDocument({ data: await blob.arrayBuffer(), cMapUrl: C.pdfAbs('cmaps/'), cMapPacked: true, standardFontDataUrl: C.pdfAbs('standard_fonts/'), wasmUrl: C.pdfAbs('wasm/'), isEvalSupported: false, enableXfa: false });
+  const doc = await task.promise;
   try {
     const out = []; let len = 0;
     for (let i = 1; i <= Math.min(doc.numPages, 80) && len < TEXT_MAX; i++) {
@@ -156,7 +157,7 @@ async function pdfText(blob, scans) {
       text = got.join('\n');
     }
     return text;
-  } finally { doc.destroy(); }
+  } finally { task.destroy(); }
 }
 
 // ---------- Index one file ----------
