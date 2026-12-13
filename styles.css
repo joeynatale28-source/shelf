@@ -1066,3 +1066,47 @@ body.calm .spin { animation-duration: 1.6s !important; }
 .person [data-unshare]:hover { color: var(--danger); }
 /* ---------- Smart search: highlighted words in text matches ---------- */
 .snip mark { background: var(--accent-soft); color: var(--ink); border-radius: 3px; padding: 0 2px; }
+
+/* ---------- Selection (Photos), Dec 2026 ---------- */
+/* The bar floats over the bottom of the page, so selecting never pushes the grid down */
+.selbar.float { position: absolute; top: auto; left: 50%; height: auto; bottom: calc(18px + var(--sab)); z-index: 30; width: max-content; max-width: calc(100% - 32px); margin: 0; flex-wrap: nowrap; gap: 6px; padding: 6px 8px; border-radius: var(--pill); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2), 0 12px 32px rgba(0,0,0,.35); opacity: 0; transform: translate(-50%, 12px); transition: opacity 170ms var(--ease), transform 170ms var(--ease); }
+.selbar.float.in { opacity: 1; transform: translate(-50%, 0); }
+.selbar.float.out { opacity: 0; transform: translate(-50%, 12px); pointer-events: none; }
+.selbar.float .sel-n { flex: none; min-width: 92px; padding: 0 6px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.selbar.float .sel-acts { display: flex; gap: 6px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
+.selbar.float .btn { white-space: nowrap; }
+.selbar.float .btn[disabled] { opacity: .4; pointer-events: none; }
+:root[data-theme="light"] .selbar.float { background: var(--surface, #FFFEFA); box-shadow: inset 0 0 0 1px var(--line2), 0 12px 32px rgba(25,24,23,.14); }
+.content:has(.pgrid.selecting) { padding-bottom: calc(96px + var(--sab)); }
+.sel-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* Tiles: a big enough check target, always above the picture; selected = ring + inset picture */
+.ph { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.ph .pick { z-index: 3; top: 6px; left: 6px; width: 26px; height: 26px; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.ph .pick::before { content: ""; position: absolute; inset: -8px; } /* 42px tap area */
+.ph .pick .svg { display: block; opacity: 0; transition: opacity var(--fast) var(--ease); }
+.ph.on .pick .svg { opacity: 1; }
+.pgrid.selecting .ph:not(.on) .pick { background: rgba(0,0,0,.28); }
+.ph.on { box-shadow: none; }
+.ph::before { content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; box-shadow: inset 0 0 0 0 var(--accent); transition: box-shadow var(--fast) var(--ease); pointer-events: none; }
+.ph.on::before { box-shadow: inset 0 0 0 3px var(--accent); }
+.ph img, .ph video, .ph > .m-fb { transition: opacity 180ms var(--ease), transform 160ms var(--ease), border-radius 160ms var(--ease); }
+.ph.on img, .ph.on video, .ph.on > .m-fb { transform: scale(.9); border-radius: 4px; }
+.pgrid.selecting .ph:hover img { transform: none; }
+.pgrid.selecting .ph.on:hover img { transform: scale(.9); }
+.ph.on .vbadge, .ph.on .fav { z-index: 3; }
+:root[data-accent="low"] .ph.on::before { box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 4.5px var(--accent-edge); }
+@media (hover: none) { .ph .pick { opacity: 0; } .pgrid.selecting .ph .pick { opacity: 1; } }
+
+@media (max-width: 860px) {
+  .selbar.float { left: 8px; right: 8px; width: auto; max-width: none; transform: translateY(12px); bottom: calc(10px + var(--sab)); border-radius: 16px; }
+  .selbar.float.in { transform: none; } .selbar.float.out { transform: translateY(12px); }
+  .selbar.float .sel-n { min-width: 0; flex: 1; padding: 0 2px; font-size: 13.5px; }
+  .selbar.float .btn span { display: none; }
+  .selbar.float .sel-acts .btn { width: 36px; padding: 0; justify-content: center; }
+  .selbar.float .sel-acts .btn .svg { margin: 0; }
+  .sel-toggle span { display: none; } .sel-toggle { width: 38px; padding: 0; justify-content: center; } .sel-toggle .svg { margin: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .selbar.float, .ph img, .ph video { transition: none; } }
+.ph.on .pick .svg { color: var(--on-accent, #fff); }
+@media (max-width: 860px) { .page-head:has(.sel-toggle) { flex-wrap: wrap; } .page-head:has(.sel-toggle) .seg { order: 5; flex-basis: 100%; } .page-head:has(.sel-toggle) .seg button { flex: 1; } }
