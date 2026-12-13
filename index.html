@@ -20,7 +20,7 @@
 /* Paint the saved theme before anything shows, so light mode never flashes dark. */
 try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t = c.theme === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') { document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; [16, 32, 192, 180].forEach(function (n) { var l = document.getElementById('fav-' + n); if (l) l.href = 'assets/favicon-light-' + n + '.png?v=10'; }); } if (/^#[0-9A-Fa-f]{6}$/.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent); } catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body>
 <!-- Shown from the very first paint until Shelf knows whether you are signed in (then it fades away) -->
