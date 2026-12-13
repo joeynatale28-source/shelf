@@ -758,3 +758,29 @@ body.has-ann .app { padding-top: 0; }
 .ban-acts { display: flex; gap: 8px; margin-top: 2px; }
 .set-row.stack .inp { width: 100%; margin-top: 8px; }
 @media (max-width: 600px) { .ann .ann-t { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; } }
+
+/* ---------- Stars on folder and album tiles, album/folder sharing ---------- */
+:root { --star: #F2B84B; }
+:root[data-theme="light"] { --star: #C98A0C; }
+.star-ic.filled { color: var(--star); }
+.star-btn { width: 32px; height: 32px; flex: none; display: inline-grid; place-items: center; border-radius: var(--pill); color: var(--ink3); opacity: 0; transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.star-btn .svg { width: 17px; height: 17px; }
+.star-btn:hover { background: var(--btn-hover); color: var(--ink); }
+.star-btn:active { transform: scale(.88); }
+.star-btn:focus-visible, .fcard:hover .star-btn, .fcard:focus-within .star-btn, .album:hover .star-btn, .album:focus-within .star-btn, .page-head .star-btn { opacity: 1; }
+.star-btn.on { opacity: 1; color: var(--star); }
+.star-btn.on:hover { color: var(--star); }
+.fcard .star-btn { margin-right: -4px; }
+.star-btn.lg { width: 40px; height: 40px; } .star-btn.lg .svg { width: 20px; height: 20px; }
+@media (hover: none) { .star-btn { opacity: 1; } }
+.album .cover { position: relative; }
+.album .cover .star-btn { position: absolute; top: 8px; right: 8px; background: var(--badge); color: #EDEDED; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.album .cover .star-btn:hover { background: rgba(18, 18, 18, .92); }
+.album .cover .star-btn.on { color: var(--star); }
+.album .cover .shared-tag { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: var(--pill); display: grid; place-items: center; background: var(--badge); color: #EDEDED; }
+.album .cover .shared-tag .svg { width: 15px; height: 15px; }
+.share-scope { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; margin-bottom: 14px; border-radius: var(--r-sm); background: var(--wash); box-shadow: inset 0 0 0 1px var(--line); font-size: 13px; color: var(--ink2); line-height: 1.45; }
+.share-scope .svg { flex: none; margin-top: 1px; color: var(--ink3); }
+.share-scope b { color: var(--ink); font-weight: 500; }
+.person [data-unshare] { margin-left: -4px; color: var(--ink3); }
+.person [data-unshare]:hover { color: var(--danger); }

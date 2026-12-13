@@ -157,6 +157,9 @@ const all = () => every().filter((x) => x.lib !== 'photos');
 const allPhotos = () => every().filter((x) => x.lib === 'photos');
 const kids = (id) => all().filter((x) => x.parent === id);
 const mine = (x) => !!x && x.owner === S.me.id;
+const albumOf = (id) => S.albums.find((a) => a.id === id);
+const ownAlbum = (a) => !!a && a.owner === S.me.id;
+const canEditAlbum = (a) => ownAlbum(a) || (!!a && a.myPerm === 'edit');
 function isGone(x) { let c = x; let guard = 0; while (c && guard++ < 64) { if (c.trashed) return true; c = S.items[c.parent]; } return false; }
 const live = (x) => x && !isGone(x) && !x.removed;
 function chain(id) { const out = []; let c = it(id); let g = 0; while (c && g++ < 64) { out.unshift(c); c = it(c.parent); } return out; }
@@ -188,11 +191,11 @@ async function loadAll() {
   const [folders, files, shares, swm, profiles, usage, albums, aphotos] = await Promise.all([
     q(sb.from('folders').select('*')),
     q(sb.from('files').select('*').eq('ready', true)),
-    q(sb.from('shares').select('id,file_id,folder_id,kind,grantee_email,grantee_id,permission,token,created_at').eq('owner', S.me.id)),
+    q(sb.from('shares').select('id,file_id,folder_id,album_id,kind,grantee_email,grantee_id,permission,token,created_at').eq('owner', S.me.id)),
     q(sb.rpc('shared_with_me')),
     q(sb.from('profiles').select('id,email,display_name,avatar_path,avatar_updated_at')),
     q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()),
-    q(sb.from('albums').select('id,name,created_at').order('created_at', { ascending: false })),
+    q(sb.from('albums').select('id,name,created_at,owner,starred').order('created_at', { ascending: false })),
     q(sb.from('album_photos').select('album_id,file_id,added_at').order('added_at')),
   ]);
   if (seq !== loadSeq) return false;
@@ -218,7 +221,10 @@ async function loadAll() {
   });
   S.items = items; S.people = people;
   if (usage) S.usage = { bytes: Number(usage.bytes) || 0, quota: Number(usage.quota) || 15 * GB };
-  S.albums = albums.map((a) => ({ id: a.id, name: a.name, created: ms(a.created_at), photos: aphotos.filter((p) => p.album_id === a.id).map((p) => p.file_id) }));
+  S.albums = albums.map((a) => ({ id: a.id, type: 'album', name: a.name, owner: a.owner || S.me.id, starred: !!a.starred, created: ms(a.created_at), photos: aphotos.filter((p) => p.album_id === a.id).map((p) => p.file_id), shares: [], link: 'restricted', linkPerm: 'view' }));
+  const albumBy = Object.fromEntries(S.albums.map((a) => [a.id, a]));
+  swm.forEach((s) => { const a = s.item_type === 'album' && albumBy[s.item_id]; if (!a) return; if (!a.myPerm || rank[s.permission] > rank[a.myPerm]) a.myPerm = s.permission; a.sharedAt = Math.max(a.sharedAt || 0, ms(s.shared_at)); (a.via || (a.via = [])).push({ id: s.share_id, kind: s.kind }); });
+  shares.forEach((s) => { const a = s.album_id && albumBy[s.album_id]; if (a && s.kind === 'person') a.shares.push({ id: s.id, email: s.grantee_email, uid: s.grantee_id, perm: s.permission, name: (people[s.grantee_id] || {}).name || '' }); });
   const me = people[S.me.id]; if (me) S.me.name = me.name || S.me.email.split('@')[0];
   UI.loaded = true;
   return true;
@@ -511,7 +517,7 @@ function renderContent() {
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);
   else if (r.view === 'shared') c.innerHTML = sharedView();
-  else if (r.view === 'starred') c.innerHTML = listPage('Starred', all().filter((x) => x.starred && live(x)), { emptyIcon: 'star', empty: 'No starred items', emptySub: 'Star files and folders to find them here quickly.' });
+  else if (r.view === 'starred') c.innerHTML = listPage('Starred', all().filter((x) => x.starred && mine(x) && live(x)), { emptyIcon: 'star', empty: 'No starred items', emptySub: 'Tap the star on a folder, or star any file, to find it here quickly.' });
   else if (r.view === 'recent') c.innerHTML = recentView();
   else if (r.view === 'trash') c.innerHTML = trashView();
 }
@@ -553,12 +559,15 @@ function docPreview(x) {
   const what = { audio: 'Audio', video: 'Video', zip: 'Archive' }[x.kind] || 'File';
   return `<div class="mini type"><div class="type-h">${ic(x.kind === 'image' ? 'image' : x.kind, 'sm')}<span>${esc(what)}</span></div><b>${esc(displayName(x))}</b><div class="bars">${bars([80, 64, 72])}</div><small>${fmtSize(x.size)}</small></div><span class="ext">${esc(ext)}</span>`;
 }
-function marks(x) {
-  return `${x.starred ? ic('star', 'star-ic filled') : ''}${mine(x) && (x.shares.length || x.link === 'anyone') ? `<span title="Shared">${ic('shared', 'share-ic')}</span>` : ''}`;
+function starBtn(id, on, label, act = 'star') {
+  return `<button class="star-btn ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(label)} ${on ? 'from' : 'to'} Starred" title="${on ? 'Starred' : 'Star'}">${ic('star', on ? 'filled' : '')}</button>`;
+}
+function marks(x, noStar) {
+  return `${x.starred && mine(x) && !noStar ? ic('star', 'star-ic filled') : ''}${mine(x) && (x.shares.length || x.link === 'anyone') ? `<span title="Shared">${ic('shared', 'share-ic')}</span>` : ''}`;
 }
 function folderCard(f) {
   return `<div class="fcard" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} tabindex="0" role="button" aria-label="Folder ${esc(f.name)}">
-    ${folderIc(f.color)}<span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>${marks(f)}
+    ${folderIc(f.color)}<span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>${marks(f, true)}${mine(f) ? starBtn(f.id, f.starred, f.name) : ''}
     <button class="icon-btn sm" data-act="more" data-id="${f.id}" aria-label="More actions for ${esc(f.name)}">${ic('more')}</button></div>`;
 }
 function fileCard(x, sub) {
@@ -609,7 +618,7 @@ function driveView(id) {
 }
 function sharedView() {
   const list = sorted(all().filter((x) => x.sharedWithMe && !x.parent && live(x)));
-  const head = `<div class="page-head"><div class="grow"><h1>Shared with me</h1><div class="sub">Files and folders other people shared with you</div></div>${sortBtn()}</div>`;
+  const head = `<div class="page-head"><div class="grow"><h1>Shared with me</h1><div class="sub">Files and folders other people shared with you${S.albums.some((a) => !ownAlbum(a)) ? ` · <button class="link-btn" data-go="#/photos/albums">Shared albums are in Photos</button>` : ''}</div></div>${sortBtn()}</div>`;
   if (!list.length) return head + emptyHtml('shared', 'Nothing shared with you', 'When someone shares a file or folder with you, it shows up here.');
   if (UI.layout === 'list') return head + `<div class="list">${listHead('Shared by')}${list.map((x) => listRow(x).replace(`<div class="c">${esc(ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div>`, `<div class="c">${esc(ownerLabel(x))}</div><div class="c">${fmtDate(x.sharedAt)}</div>`)).join('')}</div>`;
   return head + itemsBlock(list, { sub: (x) => `${esc(ownerLabel(x))} · ${x.myPerm === 'edit' ? 'Can edit' : 'Can view'}` });
@@ -650,14 +659,22 @@ function searchView() {
 // ---------- Photos ----------
 function photoList(r) {
   if (r.tab === 'favorites') return photos().filter((x) => x.starred);
-  if (r.tab === 'album') { const a = S.albums.find((x) => x.id === r.album); return a ? a.photos.map(it).filter((x) => x && live(x)) : []; }
+  if (r.tab === 'album') { const a = albumOf(r.album); return a ? a.photos.map(it).filter((x) => x && live(x)) : []; }
   return photos();
 }
-function photoTile(x, i = 99) {
-  return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" data-ctx="${x.id}" tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
+function photoTile(x, i = 99, noPick) {
+  return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
     <img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">
-    <button class="pick" data-act="pick" data-id="${x.id}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>
-    ${x.starred ? ic('heart', 'fav filled') : ''}</div>`;
+    ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
+    ${x.starred && mine(x) ? ic('heart', 'fav filled') : ''}</div>`;
+}
+// Album cover tile: the star sits on the cover (owner only); shared albums say who shared them.
+function albumTile(a) {
+  const ps = a.photos.map(it).filter((x) => x && live(x)); const cover = ps[0]; const own = ownAlbum(a);
+  const sub = own ? `${ps.length} ${ps.length === 1 ? 'photo' : 'photos'}${a.shares.length ? ' · Shared' : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
+  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}"><div class="cover">${cover ? `<img ${isrc(cover)} alt="" loading="lazy" decoding="async">` : ic('album', 'lg')}
+    ${own ? starBtn(a.id, a.starred, a.name, 'album-star') : `<span class="shared-tag" title="Shared with you">${ic('shared')}</span>`}</div>
+    <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
 }
 function photosView(r) {
   const tabs = `<div class="seg" role="tablist">${[['library', 'Library'], ['favorites', 'Favorites'], ['albums', 'Albums']].map(([k, l]) => `<button class="${r.tab === k || (k === 'albums' && r.tab === 'album') ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + k}" role="tab">${l}</button>`).join('')}</div>`;
@@ -669,26 +686,35 @@ function photosView(r) {
       <button class="icon-btn sm" data-act="sel-clear" aria-label="Clear selection">${ic('x')}</button></div>` : '';
   if (r.tab === 'albums') {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;
+    const minez = S.albums.filter(ownAlbum), others = S.albums.filter((a) => !ownAlbum(a));
     return head + `<div class="agrid">
       <div class="album new" data-act="new-album" role="button" tabindex="0"><div class="cover">${ic('plus', 'lg')}</div><b>New album</b><span>Group photos together</span></div>
-      ${S.albums.map((a) => { const ps = a.photos.map(it).filter((x) => x && live(x)); const cover = ps[0];
-        return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0"><div class="cover">${cover ? `<img ${isrc(cover)} alt="" loading="lazy" decoding="async">` : ic('album', 'lg')}</div><b class="ell">${esc(a.name)}</b><span>${ps.length} ${ps.length === 1 ? 'photo' : 'photos'}</span></div>`; }).join('')}
-    </div>`;
+      ${minez.map(albumTile).join('')}
+    </div>${others.length ? `<div class="sec-h" style="margin-top:28px">Shared with you</div><div class="agrid">${others.map(albumTile).join('')}</div>` : ''}`;
   }
   const list = photoList(r);
   if (r.tab === 'album') {
-    const a = S.albums.find((x) => x.id === r.album);
-    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<button class="crumb cur" data-act="album-menu" data-id="${a.id}">${esc(a.name)} ${ic('chevD', 'xs')}</button></nav><div class="sub" style="padding-left:0">${list.length} ${list.length === 1 ? 'photo' : 'photos'}</div></div>
-      <button class="btn" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button><button class="icon-btn" data-act="album-menu" data-id="${a.id}" aria-label="Album actions">${ic('more')}</button></div>`;
-    if (!list.length) return head + emptyHtml('album', 'This album is empty', 'Add photos from your library.', `<button class="btn primary" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>`);
-    return head + selbar + `<div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i)).join('')}</div>`;
+    const a = albumOf(r.album);
+    if (!a) return `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button></nav></div></div>` + emptyHtml('album', 'Album not available', 'It was deleted, or you no longer have access to it.');
+    const own = ownAlbum(a), edit = canEditAlbum(a);
+    const who = own ? (a.shares.length ? ` · Shared with ${a.shares.length === 1 ? esc(a.shares[0].name || a.shares[0].email) : a.shares.length + ' people'}` : '') : ` · Shared by ${esc(personName(a.owner))} · ${edit ? 'You can edit' : 'You can view'}`;
+    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<button class="crumb cur" data-act="album-menu" data-id="${a.id}">${esc(a.name)} ${ic('chevD', 'xs')}</button></nav><div class="sub" style="padding-left:0">${list.length} ${list.length === 1 ? 'photo' : 'photos'}${who}</div></div>
+      ${own ? starBtn(a.id, a.starred, a.name, 'album-star').replace('star-btn', 'star-btn lg') : ''}
+      ${own ? `<button class="btn" data-act="album-share" data-id="${a.id}">${ic('share')}Share</button>` : ''}
+      ${edit ? `<button class="btn" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>` : ''}<button class="icon-btn" data-act="album-menu" data-id="${a.id}" aria-label="Album actions">${ic('more')}</button></div>`;
+    if (!list.length) return head + (edit ? emptyHtml('album', 'This album is empty', 'Add photos from your library.', `<button class="btn primary" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>`) : emptyHtml('album', 'This album is empty', 'Photos added to it will show up here.'));
+    const abar = own ? selbar : UI.sel.size ? `<div class="selbar"><b>${UI.sel.size} selected</b><button class="btn sm" data-act="sel-unalbum">${ic('minus')}Remove from album</button><button class="icon-btn sm" data-act="sel-clear" aria-label="Clear selection">${ic('x')}</button></div>` : '';
+    return head + abar + `<div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i, !edit)).join('')}</div>`;
   }
-  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${list.length} ${list.length === 1 ? 'photo' : 'photos'}${r.tab === 'favorites' ? ' marked as favorite' : ''}</div></div>${tabs}</div>`;
-  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('heart', 'No favorites yet', 'Tap the heart on a photo to add it here.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
+  const favAlbums = r.tab === 'favorites' ? S.albums.filter((a) => a.starred && ownAlbum(a)) : [];
+  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} favorite ${list.length === 1 ? 'photo' : 'photos'}` : `${list.length} ${list.length === 1 ? 'photo' : 'photos'}`}</div></div>${tabs}</div>`;
+  const albumsRow = favAlbums.length ? `<div class="sec-h">Starred albums</div><div class="agrid fav-albums">${favAlbums.map(albumTile).join('')}</div>${list.length ? '<div style="height:20px"></div>' : ''}` : '';
+  if (!list.length && favAlbums.length) return head + albumsRow;
+  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('heart', 'No favorites yet', 'Tap the heart on a photo, or the star on an album, to add it here.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
   const groups = [];
   list.forEach((x) => { const g = dateGroup(x.modified); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
-  return head + selbar + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${g.l.map((x) => photoTile(x, n++)).join('')}</div>`).join('');
+  return head + albumsRow + selbar + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${g.l.map((x) => photoTile(x, n++)).join('')}</div>`).join('');
 }
 
 // ---------- Toasts ----------
@@ -1347,7 +1373,7 @@ function drawViewer() {
       own && !isPhoto && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
       { label: 'Download', icon: 'download', run: () => download(x.id) },
       { label: 'Copy link', icon: 'link', run: () => copy(shareUrl(x), 'Link copied') },
-      album && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
+      album && canEditAlbum(album) && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
       !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
   };
@@ -1361,10 +1387,10 @@ function bindSwipe(el) {
 
 // ---------- Albums ----------
 function albumMenu(anchor, ids) {
-  openMenu(anchor, [{ head: 'Add to album' }, ...S.albums.map((a) => ({ label: a.name, icon: 'album', check: ids.every((i) => a.photos.includes(i)), run: () => addToAlbum(a.id, ids) })), { sep: true }, { label: 'New album…', icon: 'plus', run: () => newAlbum(ids) }]);
+  openMenu(anchor, [{ head: 'Add to album' }, ...S.albums.filter(canEditAlbum).map((a) => ({ label: a.name, icon: 'album', check: ids.every((i) => a.photos.includes(i)), run: () => addToAlbum(a.id, ids) })), { sep: true }, { label: 'New album…', icon: 'plus', run: () => newAlbum(ids) }]);
 }
 async function addToAlbum(aid, ids) {
-  const a = S.albums.find((x) => x.id === aid); const add = ids.filter((i) => !a.photos.includes(i));
+  const a = albumOf(aid); const add = ids.filter((i) => !a.photos.includes(i));
   UI.sel.clear();
   if (!add.length) { render(); return toast(`Already in “${a.name}”`); }
   try { await q(sb.from('album_photos').insert(add.map((file_id) => ({ album_id: aid, file_id })))); a.photos.push(...add); render(); refreshViewer(); toast(`Added ${add.length} ${add.length === 1 ? 'photo' : 'photos'} to “${a.name}”`); }
@@ -1378,7 +1404,7 @@ function newAlbum(ids = []) {
   promptDialog({ title: 'New album', label: 'Album name', value: '', placeholder: 'e.g. Winter break', ok: 'Create', validate: (v) => (v.length > 120 ? 'Name is too long' : ''), run: async (v) => {
     try {
       const row = await q(sb.from('albums').insert({ name: v }).select().single());
-      const a = { id: row.id, name: row.name, photos: [], created: ms(row.created_at) }; S.albums.unshift(a);
+      const a = { id: row.id, type: 'album', name: row.name, owner: row.owner || S.me.id, starred: !!row.starred, photos: [], created: ms(row.created_at), shares: [], link: 'restricted', linkPerm: 'view' }; S.albums.unshift(a);
       if (ids.length) { await q(sb.from('album_photos').insert(ids.map((file_id) => ({ album_id: a.id, file_id })))); a.photos = ids.slice(); }
       UI.sel.clear();
       if (V) { refreshViewer(); render(); toast(`Created “${v}” with 1 photo`); }
@@ -1386,22 +1412,46 @@ function newAlbum(ids = []) {
     } catch (e) { fail(e, 'Couldn’t create the album'); sync(); }
   } });
 }
+async function starAlbum(aid) {
+  const a = albumOf(aid); if (!a) return; if (!ownAlbum(a)) return toast('Only the owner can star this');
+  const v = !a.starred; a.starred = v; render();
+  try { const rows = await q(sb.from('albums').update({ starred: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to change this'); toast(v ? `Added “${a.name}” to Favorites` : `Removed “${a.name}” from Favorites`); }
+  catch (e) { a.starred = !v; render(); fail(e, 'Couldn’t save'); }
+}
+function leaveAlbum(a) {
+  confirmDialog({ title: 'Remove shared album?', text: `You’ll lose access to “${a.name}”. To get it back, ${personName(a.owner)} has to share it again.`, ok: 'Remove', run: async () => {
+    try { for (const v of a.via || []) await q(sb.from('shares').delete().eq('id', v.id)); await loadAll(); go('#/photos/albums'); render(); toast(`Removed “${a.name}”`); }
+    catch (e) { fail(e, 'Couldn’t remove it'); }
+  } });
+}
 function albumActions(aid, at) {
-  const a = S.albums.find((x) => x.id === aid);
+  const a = albumOf(aid); if (!a) return;
+  if (!ownAlbum(a)) return openMenu(at, [
+    { head: `Shared by ${personName(a.owner)} · ${canEditAlbum(a) ? 'can edit' : 'can view'}` },
+    canEditAlbum(a) && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
+    canEditAlbum(a) && { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
+    { sep: true },
+    { label: 'Remove from Shared with you', icon: 'x', danger: true, run: () => leaveAlbum(a) },
+  ]);
   openMenu(at, [
     { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
-    { label: 'Rename album', icon: 'pencil', run: () => promptDialog({ title: 'Rename album', label: 'Album name', value: a.name, ok: 'Rename', run: async (v) => {
-      const old = a.name; a.name = v; render();
-      try { await q(sb.from('albums').update({ name: v }).eq('id', a.id)); toast(`Renamed to “${v}”`); } catch (e) { a.name = old; render(); fail(e, 'Couldn’t rename'); }
-    } }) },
+    { label: 'Share', icon: 'share', run: () => shareDialog(a) },
+    { label: a.starred ? 'Remove from Favorites' : 'Add to Favorites', icon: 'star', run: () => starAlbum(aid) },
+    { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
     { sep: true },
-    { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted. The photos stay in your library.`, ok: 'Delete album', run: async () => {
+    { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted${a.shares.length ? ' for everyone it’s shared with' : ''}. The photos stay in your library.`, ok: 'Delete album', run: async () => {
       try { await q(sb.from('albums').delete().eq('id', a.id)); S.albums.splice(S.albums.indexOf(a), 1); go('#/photos/albums'); toast(`Deleted album “${a.name}”`); } catch (e) { fail(e, 'Couldn’t delete the album'); }
     } }) },
   ]);
 }
+function renameAlbum(a) {
+  promptDialog({ title: 'Rename album', label: 'Album name', value: a.name, ok: 'Rename', run: async (v) => {
+      const old = a.name; a.name = v; render();
+      try { const rows = await q(sb.from('albums').update({ name: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to rename this'); toast(`Renamed to “${v}”`); } catch (e) { a.name = old; render(); fail(e, 'Couldn’t rename'); }
+    } });
+}
 function addPhotosDialog(aid) {
-  const a = S.albums.find((x) => x.id === aid); const pick = new Set();
+  const a = albumOf(aid); const pick = new Set();
   const list = photos();
   openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: `<p>Select photos from your library.</p><div class="pgrid" style="--thumb:110px">${list.map((x) => `<div class="ph ${a.photos.includes(x.id) ? 'on' : ''}" data-p="${x.id}" ${a.photos.includes(x.id) ? 'aria-disabled="true" style="opacity:.45;cursor:default"' : ''} role="button" tabindex="0"><img ${isrc(x)} alt="" loading="lazy" decoding="async"><span class="pick" style="opacity:1">${ic('check')}</span></div>`).join('')}</div>`,
     foot: `<span class="note" id="ap-n">Nothing selected</span><button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Add</button>`,
@@ -1424,25 +1474,30 @@ async function copy(text, msg) {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let peopleCache = null;
 async function sharePeople() { if (!peopleCache) { try { peopleCache = await q(sb.rpc('share_people')); } catch (e) { peopleCache = []; } } return peopleCache; }
+// Folders and albums share everything inside them, including things added later. Albums are shared with people only (no link).
 function shareDialog(id) {
-  const x = it(id); const own = mine(x); let newPerm = CFG.defaultPerm; let busy = false;
+  const x = typeof id === 'object' ? id : it(id); if (!x) return;
+  const isAlbum = x.type === 'album'; const own = isAlbum ? ownAlbum(x) : mine(x); let newPerm = CFG.defaultPerm; let busy = false;
   const permLbl = (p) => p === 'edit' ? 'Editor' : 'Viewer';
-  const key = x.type === 'folder' ? 'folder_id' : 'file_id';
+  const key = isAlbum ? 'album_id' : x.type === 'folder' ? 'folder_id' : 'file_id';
+  const myLevel = () => isAlbum ? (canEditAlbum(x) ? 'Editor' : 'Viewer') : (canEdit(x) ? 'Editor' : 'Viewer');
+  const scope = isAlbum ? `<div class="share-scope">${ic('album', 'sm')}<span>Everyone here sees every photo in this album, including ones added later. <b>Editors</b> can also add and remove photos and rename it.</span></div>`
+    : x.type === 'folder' ? `<div class="share-scope">${ic('drive', 'sm')}<span>Everything in this folder is shared too, including subfolders and anything added later. <b>Editors</b> can also upload, rename and organize what’s inside.</span></div>` : '';
   const people = () => own
     ? `<div class="person">${meAv('s32')}<div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">Owner</span></div>` +
-      x.shares.map((s, i) => `<div class="person"><span class="av s32">${esc(initials(s.name || s.email))}</span><div class="k"><b>${esc(s.name || s.email)}</b><span>${esc(s.email)}${s.uid ? '' : ' · hasn’t signed up yet'}</span></div><button class="perm-dd" data-perm="${i}">${permLbl(s.perm)}${ic('chevD')}</button></div>`).join('')
+      x.shares.map((s, i) => `<div class="person"><span class="av s32">${esc(initials(s.name || s.email))}</span><div class="k"><b>${esc(s.name || s.email)}</b><span>${esc(s.email)}${s.uid ? '' : ' · no Shelf account with this email yet'}</span></div><button class="perm-dd" data-perm="${i}">${permLbl(s.perm)}${ic('chevD')}</button><button class="icon-btn sm" data-unshare="${i}" aria-label="Remove access for ${esc(s.name || s.email)}" title="Remove access">${ic('x')}</button></div>`).join('')
     : `<div class="person"><span class="av s32">${esc(initials(personName(x.owner)))}</span><div class="k"><b>${esc(personName(x.owner))}</b><span>${esc(person(x.owner).email)}</span></div><span class="perm-dd static">Owner</span></div>
-       <div class="person">${meAv('s32')}<div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">${canEdit(x) ? 'Editor' : 'Viewer'}</span></div>`;
+       <div class="person">${meAv('s32')}<div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">${myLevel()}</span></div>`;
   const general = () => `<div class="linkbox"><span class="ring ${x.link === 'anyone' ? 'on' : ''}">${ic(x.link === 'anyone' ? 'globe' : 'lock')}</span><div class="k">
       ${own ? `<button class="perm-dd" data-link style="margin-left:-12px;background:none">${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}${ic('chevD')}</button>` : `<b>${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}</b>`}
       <span>${x.link === 'anyone' ? `Anyone signed in to Shelf with the link can ${x.linkPerm === 'edit' ? 'edit' : 'view'}` : 'Only people with access can open with the link'}</span></div>
       ${x.link === 'anyone' && own ? `<button class="perm-dd" data-linkperm>${permLbl(x.linkPerm)}${ic('chevD')}</button>` : ''}</div>`;
-  const body = () => `${own ? `<div class="add-line"><input class="inp" id="sh-email" type="email" list="sh-people" placeholder="Add people by email" autocomplete="off"><button class="perm-dd" data-newperm>${permLbl(newPerm)}${ic('chevD')}</button><button class="btn primary" data-add>Add</button></div>
+  const body = () => `${scope}${own ? `<div class="add-line"><input class="inp" id="sh-email" type="email" list="sh-people" placeholder="Add people by email" autocomplete="off"><button class="perm-dd" data-newperm>${permLbl(newPerm)}${ic('chevD')}</button><button class="btn primary" data-add>Add</button></div>
       <datalist id="sh-people">${(peopleCache || []).map((p) => `<option value="${esc(p.email)}">${esc(p.display_name)}</option>`).join('')}</datalist><div class="err" id="sh-err"></div>` : `<p>Only the owner can change who has access.</p>`}
-    <div class="group-t">People with access</div><div class="people">${people()}</div>
-    <div class="group-t" style="margin-bottom:8px">General access</div>${general()}
-    <div class="copy-line"><code title="${esc(shareUrl(x))}">${esc(shareUrl(x))}</code><button class="btn" data-copy>${ic('copy')}Copy link</button></div>`;
-  openDialog({ title: `Share “${x.name}”`, cls: 'wide', body: '<div id="sh-body"></div>', foot: `<span class="note">${own ? 'No email is sent. They’ll find it in Shared with me when they sign in with that email.' : ''}</span><button class="btn primary" data-cancel>Done</button>`,
+    <div class="group-t">People with access${own && x.shares.length ? ` · ${x.shares.length}` : ''}</div><div class="people">${people()}</div>
+    ${isAlbum ? '' : `<div class="group-t" style="margin-bottom:8px">General access</div>${general()}
+    <div class="copy-line"><code title="${esc(shareUrl(x))}">${esc(shareUrl(x))}</code><button class="btn" data-copy>${ic('copy')}Copy link</button></div>`}`;
+  openDialog({ title: `Share “${x.name}”`, cls: 'wide', body: '<div id="sh-body"></div>', foot: `<span class="note">${own ? `No email is sent. They’ll find it in ${isAlbum ? 'Photos › Albums' : 'Shared with me'} when they sign in with that email.` : ''}</span><button class="btn primary" data-cancel>Done</button>`,
     onMount: (d) => {
       const host = d.querySelector('#sh-body');
       const draw = (focus) => { if (!host.isConnected) return; const v = host.querySelector('#sh-email'); const val = v ? v.value : ''; host.innerHTML = body(); const e = host.querySelector('#sh-email'); if (e) { e.value = val; if (focus) e.focus(); e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addP(); }); e.addEventListener('input', () => { host.querySelector('#sh-err').textContent = ''; e.classList.remove('bad'); }); } };
@@ -1459,16 +1514,18 @@ function shareDialog(id) {
           toast(`${ex ? 'Updated' : 'Shared with'} ${v} · ${permLbl(newPerm).toLowerCase()}`);
         }, 'Couldn’t share');
       };
+      const removeP = (s) => run(async () => { await q(sb.from('shares').delete().eq('id', s.id)); x.shares.splice(x.shares.indexOf(s), 1); toast(`Removed ${s.name || s.email}. Their access ended now.`); }, 'Couldn’t remove access');
       const setPerm = (s, p) => run(async () => { await q(sb.from('shares').update({ permission: p }).eq('id', s.id)); s.perm = p; toast(`${s.name || s.email} can now ${p}`); }, 'Couldn’t change access');
       host.addEventListener('click', (ev) => {
         const t = ev.target.closest('button'); if (!t) return;
         if (t.hasAttribute('data-add')) addP();
         else if (t.hasAttribute('data-copy')) copy(shareUrl(x), 'Link copied');
         else if (t.hasAttribute('data-newperm')) openMenu(t, [{ label: 'Viewer', hint: 'Can view', check: newPerm === 'view', run: () => { newPerm = 'view'; draw(); } }, { label: 'Editor', hint: 'Can edit', check: newPerm === 'edit', run: () => { newPerm = 'edit'; draw(); } }]);
+        else if (t.dataset.unshare != null) { const s = x.shares[+t.dataset.unshare]; if (s) removeP(s); }
         else if (t.dataset.perm != null) { const s = x.shares[+t.dataset.perm]; openMenu(t, [
           { label: 'Viewer', check: s.perm === 'view', run: () => setPerm(s, 'view') },
           { label: 'Editor', check: s.perm === 'edit', run: () => setPerm(s, 'edit') },
-          { sep: true }, { label: 'Remove access', icon: 'x', danger: true, run: () => run(async () => { await q(sb.from('shares').delete().eq('id', s.id)); x.shares.splice(x.shares.indexOf(s), 1); toast(`Removed ${s.name || s.email}. Their access ended now.`); }, 'Couldn’t remove access') }]); }
+          { sep: true }, { label: 'Remove access', icon: 'x', danger: true, run: () => removeP(s) }]); }
         else if (t.hasAttribute('data-link')) openMenu(t, [
           { label: 'Restricted', icon: 'lock', check: x.link !== 'anyone', run: () => { if (!x.linkShare) return; run(async () => { await q(sb.from('shares').delete().eq('id', x.linkShare.id)); x.link = 'restricted'; x.linkShare = null; toast('Link turned off. Anyone who opened it has lost access.'); }, 'Couldn’t turn off the link'); } },
           { label: 'Anyone with the link', icon: 'globe', check: x.link === 'anyone', run: () => { if (x.linkShare) return; run(async () => { const r = await q(sb.from('shares').insert({ kind: 'link', [key]: x.id, permission: x.linkPerm || 'view' }).select().single()); x.link = 'anyone'; x.linkPerm = r.permission; x.linkShare = r; toast('Anyone with the link can now ' + (r.permission === 'edit' ? 'edit' : 'view')); }, 'Couldn’t make a link'); } }]);
@@ -2092,22 +2149,25 @@ const ACT = {
   'sel-clear': () => { UI.sel.clear(); renderContent(); },
   'sel-album': (b) => albumMenu(b, [...UI.sel]),
   'sel-fav': async () => {
-    const xs = [...UI.sel].map(it).filter(Boolean); const allFav = xs.every((x) => x.starred); UI.sel.clear();
+    const xs = [...UI.sel].map(it).filter(mine); const allFav = xs.every((x) => x.starred); UI.sel.clear();
     xs.forEach((x) => { x.starred = !allFav; }); render();
     try { await q(sb.from('files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(allFav ? `Removed ${xs.length} from favorites` : `Added ${xs.length} to favorites`); }
     catch (e) { xs.forEach((x) => { x.starred = allFav; }); render(); fail(e, 'Couldn’t save'); }
   },
   'sel-del': async () => {
-    const xs = [...UI.sel].map(it).filter(Boolean); UI.sel.clear(); const at = new Date().toISOString();
+    const xs = [...UI.sel].map(it).filter(mine); UI.sel.clear(); const at = new Date().toISOString();
     xs.forEach((x) => { x.trashed = true; x.trashedAt = Date.now(); }); render();
     const undo = async () => { xs.forEach((x) => { x.trashed = false; }); render(); try { await q(sb.from('files').update({ trashed_at: null }).in('id', xs.map((x) => x.id))); } catch (e) { fail(e, 'Couldn’t restore'); sync(); } };
     try { await q(sb.from('files').update({ trashed_at: at }).in('id', xs.map((x) => x.id))); toast(`Moved ${xs.length} ${xs.length === 1 ? 'photo' : 'photos'} to Trash`, undo); }
     catch (e) { xs.forEach((x) => { x.trashed = false; }); render(); fail(e, 'Couldn’t move to Trash'); }
   },
-  'sel-unalbum': () => { const a = S.albums.find((x) => x.id === UI.route.album); const ids = [...UI.sel]; UI.sel.clear(); removeFromAlbum(a, ids); },
+  'sel-unalbum': () => { const a = albumOf(UI.route.album); const ids = [...UI.sel]; UI.sel.clear(); removeFromAlbum(a, ids); },
   'new-album': () => newAlbum(),
   reload: () => location.reload(),
   'album-add': (b) => addPhotosDialog(b.dataset.id),
+  star: (b) => star(b.dataset.id),
+  'album-star': (b) => starAlbum(b.dataset.id),
+  'album-share': (b) => { const a = albumOf(b.dataset.id); if (a) shareDialog(a); },
   'album-menu': (b) => albumActions(b.dataset.id, b),
 };
 document.addEventListener('click', (e) => {
