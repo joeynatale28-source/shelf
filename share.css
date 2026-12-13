@@ -1,10 +1,15 @@
 /* Shelf public link page (share.html). Uses the app's tokens and components from styles.css; this file only adds the
    page frame (no sidebar, no toolbar), the password card and the viewer. */
 body.pub { overflow: auto; }
+/* Public pages are seen by people outside Shelf: neutral ink instead of the owner's accent color */
+body.pub { --accent: var(--ink); --on-accent: var(--bg); --accent-soft: var(--fill); --accent-ink: var(--ink); --accent-edge: var(--line2); }
 .pub-main { min-height: 100dvh; }
-.pub-wrap { max-width: 1180px; margin: 0 auto; padding: calc(28px + var(--sat)) 28px calc(28px + var(--sab)); }
-.pub-wrap > .page-head { margin-top: 0; }
-.pub-wrap > .page-head .brand-tile { margin: 0; }
+.pub-wrap { max-width: 1180px; min-height: 100dvh; margin: 0 auto; padding: calc(28px + var(--sat)) 28px calc(20px + var(--sab)); display: flex; flex-direction: column; }
+.pub-wrap > .page-head { margin-top: 0; flex-wrap: nowrap; }
+.pub-kind { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink2); }
+.pub-kind .fi { width: 22px; height: 22px; }
+/* A single file fills the space between header and footer, its preview centered in it */
+.pub-wrap.is-file { max-width: 1000px; }
 .pub-wrap .page-head h1 { line-height: 1.25; }
 .pub-crumbs { font-size: 22px; }
 .pub-crumbs > :first-child { margin-left: -8px; }
@@ -19,8 +24,9 @@ body.pub { overflow: auto; }
 .pub-ph > .svg, .pub-ph > span:not(.pub-play) { position: absolute; inset: 0; margin: auto; color: var(--ink3); }
 .pub-play { position: absolute; right: 8px; bottom: 8px; width: 26px; height: 26px; border-radius: 50%; background: var(--badge); color: #fff; display: grid; place-items: center; }
 .pub-play .svg { width: 12px; height: 12px; }
-.pub-foot { margin-top: 40px; text-align: center; font-size: 12px; color: var(--ink3); }
-.pub-single { min-height: 50vh; display: grid; place-items: center; border-radius: var(--r); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); padding: 16px; overflow: hidden; }
+.pub-foot { margin-top: auto; padding-top: 32px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; color: var(--ink3); }
+.pub-foot .brand-tile { width: 20px; height: 20px; border-radius: 6px; margin: 0; }
+.pub-single { flex: 1; min-height: 320px; display: grid; place-items: center; border-radius: var(--r); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); padding: 16px; overflow: hidden; }
 .pub-single .pub-img { max-width: 100%; max-height: 75vh; border-radius: 8px; display: block; }
 .pub-single .pub-vid { max-width: 100%; max-height: 75vh; border-radius: 8px; background: #000; }
 
@@ -84,12 +90,12 @@ body.no-save .pub-main img, body.no-save .pub-viewer img { -webkit-touch-callout
 .up-drop { display: grid; justify-items: center; gap: 6px; padding: 34px 20px; border-radius: var(--r); background: var(--panel); border: 1.5px dashed var(--line2); text-align: center; cursor: pointer; transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }
 .up-drop:hover { background: var(--card-hover); }
 .up-drop.over { border-color: var(--accent); background: var(--accent-soft); }
-.up-drop .ring { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); margin-bottom: 6px; }
+.up-drop .ring { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; background: var(--fill); box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); margin-bottom: 6px; }
 .up-drop b { font-size: 16px; font-weight: 600; }
 .up-hint { font-size: 12.5px; color: var(--ink3); }
 @media (hover: none) { .up-desk { display: none; } }
-.up-done { display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 14px 16px; border-radius: var(--r); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); animation: pubIn var(--mid) var(--ease); }
-.up-done .ring { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); flex: none; }
+.up-done { display: flex; align-items: center; gap: 14px; margin-top: 14px; padding: 14px 16px; border-radius: var(--r); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); animation: pubIn var(--mid) var(--ease); }
+.up-done .ring { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: #fff; flex: none; }
 .up-done .ring .svg { width: 20px; height: 20px; stroke-width: 2.4; }
 .up-done .k b { display: block; font-weight: 600; }
 .up-done .k span { display: block; font-size: 12.5px; color: var(--ink2); }
@@ -107,3 +113,10 @@ body.no-save .pub-main img, body.no-save .pub-viewer img { -webkit-touch-callout
 .up-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-weight: 550; }
 .up-err { color: var(--danger); max-width: 180px; }
 @media (max-width: 480px) { .up-row { flex-wrap: wrap; } .up-right { width: 100%; justify-content: flex-end; } .up-err { max-width: none; } .up-head h1 { font-size: 20px; } .up-cover { width: 64px; height: 64px; } }
+
+/* Loading states: shapes of what's coming, like the app's skeletons */
+.pub-loading { display: grid; justify-items: center; gap: 14px; }
+.pub-loading .ring { width: 64px; height: 64px; border-radius: 50%; }
+.pub-skel .page-head .pub-kind { box-shadow: none; }
+.pub-skel .pub-single { box-shadow: inset 0 0 0 1px var(--line); }
+body.pub a.btn { text-decoration: none; }

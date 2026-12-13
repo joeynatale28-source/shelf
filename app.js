@@ -260,6 +260,8 @@ async function loadAll() {
   const me = people[S.me.id]; if (me) S.me.name = me.name || S.me.email.split('@')[0];
   UI.loaded = true;
   saveBoot();
+  // Public links load alongside, without holding up the page; badges and Settings fill in when they arrive.
+  loadPub().then((ch) => { if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } });
   return true;
 }
 async function refreshUsage() { try { const u = await q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
@@ -849,7 +851,7 @@ function starBtn(id, on, label, act = 'star', cls = '') {
 // Share from the tile, without opening the folder or album; opens the same share dialog as everywhere else
 const shareBtn = (id, label, act = 'share-item', cls = '') => `<button class="star-btn share-btn tip ${cls}" data-act="${act}" data-id="${id}" aria-label="Share ${esc(label)}" data-tip="Share">${ic('share')}</button>`;
 function marks(x, noStar) {
-  return `${x.starred && mine(x) && !noStar ? ic('star', 'star-ic filled') : ''}${mine(x) && (x.shares.length || x.link === 'anyone') ? `<span title="Shared">${ic('shared', 'share-ic')}</span>` : ''}`;
+  return `${x.starred && mine(x) && !noStar ? ic('star', 'star-ic filled') : ''}${mine(x) ? shareBadge(x) : ''}`;
 }
 function folderCard(f) {
   return `<div class="fcard ${mine(f) && f.starred ? 'starred' : ''}" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} tabindex="0" role="button" aria-label="Folder ${esc(f.name)}">
@@ -999,7 +1001,7 @@ function photoTile(x, i = 99, noPick) {
 // Album cover tile: auto collage; the star sits on the cover (owner only); shared albums say who shared them.
 function albumTile(a) {
   const ps = a.photos.map(it).filter((x) => x && live(x)); const own = ownAlbum(a);
-  const sub = own ? `${countLabel(ps)}${a.shares.length ? ' · Shared' : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
+  const sub = own ? `${countLabel(ps)}${sharedOut(a) ? ` · ${shareBadge(a, true)}` : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
   const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
   const acts = own ? `<div class="tile-acts">${shareBtn(a.id, a.name, 'album-share', 'below')}${starBtn(a.id, a.starred, a.name, 'album-star', 'below')}</div>` : '';
   return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}">${cover}${acts}
@@ -1175,7 +1177,7 @@ function itemMenu(id, at) {
     { sep: true },
     { label: 'Rename', icon: 'pencil', disabled: !canEdit(x), run: () => rename(id) },
     own && { label: 'Move to…', icon: 'move', run: () => moveDialog(id) },
-    { label: 'Share', icon: 'share', run: () => shareDialog(id) },
+    { label: 'Share', icon: 'share', hint: own ? shareHint(x) : '', run: () => shareDialog(id) },
     own && { label: x.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => star(id) },
     folder && own && { head: 'Folder color' }, folder && own && { swatches: true, value: x.color, pick: (c, i) => setColor(x, c, i) },
     { sep: true },
@@ -1316,13 +1318,7 @@ async function createFolder(name, parent, color = null) {
   const row = await q(sb.from('folders').insert({ name, parent_id: dbParent(parent), color }).select().single());
   const f = fromFolder(row); f.parent = parent; S.items[f.id] = f;
   if (parent !== 'root' && !mine(f)) f.sharedWithMe = false;
-  await applyDefaultLink(f);
   return f;
-}
-// Settings → Sharing → "Link access for new items"
-async function applyDefaultLink(x) {
-  if (CFG.defaultLink !== 'anyone' || !mine(x)) return;
-  try { const s = await q(sb.from('shares').insert({ kind: 'link', [x.type === 'folder' ? 'folder_id' : 'file_id']: x.id, permission: CFG.defaultPerm }).select().single()); x.link = 'anyone'; x.linkPerm = s.permission; x.linkShare = s; } catch (e) { console.warn('default link', e); }
 }
 function flash(id) { requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px ' + accentHex() }, { boxShadow: 'inset 0 0 0 1px transparent' }], { duration: 1400 }); } }); }
 
@@ -1828,7 +1824,7 @@ function drawViewer() {
       <dt>Type</dt><dd>${isClip(x) ? 'Photo (short clip)' : esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', zip: 'Archive' }[x.kind] || 'File')}</dd>
       <dt>Location</dt><dd>${esc(loc)}</dd>
       <dt>Owner</dt><dd>${esc(mine(x) ? S.me.name + ' (you)' : personName(x.owner))}</dd>
-      <dt>Access</dt><dd>${mine(x) ? (x.shares.length ? x.shares.length + (x.shares.length === 1 ? ' person' : ' people') : 'Only you') + (x.link === 'anyone' ? ' · Anyone with the link' : '') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view')}</dd>
+      <dt>Access</dt><dd>${mine(x) ? ([x.shares.length && `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}`, pubOf(x) && 'Public link'].filter(Boolean).join(' · ') || 'Only you') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view')}</dd>
       ${isPhoto ? `<dt>Albums</dt><dd>${esc(S.albums.filter((a) => a.photos.includes(x.id)).map((a) => a.name).join(', ') || 'None')}</dd>` : ''}
     </dl></aside>` : ''}`;
   V.el.onclick = (e) => {
@@ -1848,7 +1844,7 @@ function drawViewer() {
       { label: 'Rename', icon: 'pencil', disabled: !canEdit(x), run: () => rename(x.id) },
       own && !isPhoto && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
       { label: 'Download', icon: 'download', run: () => download(x.id) },
-      { label: 'Copy link', icon: 'link', run: () => copy(shareUrl(x), 'Link copied') },
+      own ? (pubOf(x) ? { label: 'Copy public link', icon: 'link', run: () => copy(pubUrl(pubOf(x)), 'Link copied') } : { label: 'Get a public link…', icon: 'link', run: () => shareDialog(x.id) }) : { label: 'Copy link', icon: 'link', hint: 'For people with access', run: () => copy(shareUrl(x), 'Link copied') },
       album && canEditAlbum(album) && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
       !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
@@ -1915,7 +1911,7 @@ function albumActions(aid, at) {
   ]);
   openMenu(at, [
     !onPage && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
-    !onPage && { label: 'Share', icon: 'share', run: () => shareDialog(a) },
+    !onPage && { label: 'Share', icon: 'share', hint: shareHint(a), run: () => shareDialog(a) },
     !onPage && { label: a.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => starAlbum(aid) },
     { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
     { sep: true },
@@ -1948,7 +1944,8 @@ function addPhotosDialog(aid) {
 // Links always use the Shelf address. "Anyone with the link" means anyone signed in to Shelf who has the link.
 function primaryDomain() { return null; }
 const appUrl = () => `${location.origin}${location.pathname}`;
-function shareUrl(x) { return x.linkShare ? `${appUrl()}#/s/${x.linkShare.token}` : `${appUrl()}#/i/${x.id}`; }
+// In-app address of an item, for people who already have access to it
+function shareUrl(x) { return `${appUrl()}#/i/${x.id}`; }
 async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg); }
   catch (e) { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (er) {} t.remove(); toast(ok ? msg : 'Couldn’t copy. Select the text and copy it.'); }
@@ -1956,35 +1953,33 @@ async function copy(text, msg) {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let peopleCache = null;
 async function sharePeople() { if (!peopleCache) { try { peopleCache = await q(sb.rpc('share_people')); } catch (e) { peopleCache = []; } } return peopleCache; }
-// Folders and albums share everything inside them, including things added later. Albums are shared with people only (no link).
+// One sharing model: people you add by email, plus one public link (and, for albums, a separate add-photos link).
+// Folders and albums share everything inside them, including things added later.
 function shareDialog(id) {
   const x = typeof id === 'object' ? id : it(id); if (!x) return;
   const isAlbum = x.type === 'album'; const own = isAlbum ? ownAlbum(x) : mine(x); let newPerm = CFG.defaultPerm; let busy = false;
-  const pub = { busy: false }; // public links: a change is on its way
+  const pub = { open: false, draft: { dl: false, copy: false, print: false, exp: '' }, creating: {} };
   const permLbl = (p) => p === 'edit' ? 'Editor' : 'Viewer';
   const key = isAlbum ? 'album_id' : x.type === 'folder' ? 'folder_id' : 'file_id';
   const myLevel = () => isAlbum ? (canEditAlbum(x) ? 'Editor' : 'Viewer') : (canEdit(x) ? 'Editor' : 'Viewer');
-  const scope = isAlbum ? `<div class="share-scope">${ic('album', 'sm')}<span>Everyone here sees every photo in this album, including ones added later. <b>Editors</b> can also add and remove photos and rename it.</span></div>`
-    : x.type === 'folder' ? `<div class="share-scope">${ic('drive', 'sm')}<span>Everything in this folder is shared too, including subfolders and anything added later. <b>Editors</b> can also upload, rename and organize what’s inside.</span></div>` : '';
+  const scope = isAlbum ? 'They see every photo in this album, including ones added later. Editors can also add and remove photos.'
+    : x.type === 'folder' ? 'They get everything in this folder, including subfolders and anything added later. Editors can also upload and organize.' : '';
   const people = () => own
     ? `<div class="person">${meAv('s32')}<div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">Owner</span></div>` +
       x.shares.map((s, i) => `<div class="person"><span class="av s32">${esc(initials(s.name || s.email))}</span><div class="k"><b>${esc(s.name || s.email)}</b><span>${esc(s.email)}${s.uid ? '' : ' · no Shelf account with this email yet'}</span></div><button class="perm-dd" data-perm="${i}">${permLbl(s.perm)}${ic('chevD')}</button><button class="icon-btn sm" data-unshare="${i}" aria-label="Remove access for ${esc(s.name || s.email)}" title="Remove access">${ic('x')}</button></div>`).join('')
     : `<div class="person"><span class="av s32">${esc(initials(personName(x.owner)))}</span><div class="k"><b>${esc(personName(x.owner))}</b><span>${esc(person(x.owner).email)}</span></div><span class="perm-dd static">Owner</span></div>
        <div class="person">${meAv('s32')}<div class="k"><b>${esc(S.me.name)} (you)</b><span>${esc(S.me.email)}</span></div><span class="perm-dd static">${myLevel()}</span></div>`;
-  const general = () => `<div class="linkbox"><span class="ring ${x.link === 'anyone' ? 'on' : ''}">${ic(x.link === 'anyone' ? 'globe' : 'lock')}</span><div class="k">
-      ${own ? `<button class="perm-dd" data-link style="margin-left:-12px;background:none">${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}${ic('chevD')}</button>` : `<b>${x.link === 'anyone' ? 'Anyone with the link' : 'Restricted'}</b>`}
-      <span>${x.link === 'anyone' ? `Anyone signed in to Shelf with the link can ${x.linkPerm === 'edit' ? 'edit' : 'view'}` : 'Only people with access can open with the link'}</span></div>
-      ${x.link === 'anyone' && own ? `<button class="perm-dd" data-linkperm>${permLbl(x.linkPerm)}${ic('chevD')}</button>` : ''}</div>`;
-  const body = () => `${scope}${own ? `<div class="add-line"><input class="inp" id="sh-email" type="email" list="sh-people" placeholder="Add people by email" autocomplete="off"><button class="perm-dd" data-newperm>${permLbl(newPerm)}${ic('chevD')}</button><button class="btn primary" data-add>Add</button></div>
-      <datalist id="sh-people">${(peopleCache || []).map((p) => `<option value="${esc(p.email)}">${esc(p.display_name)}</option>`).join('')}</datalist><div class="err" id="sh-err"></div>` : `<p>Only the owner can change who has access.</p>`}
-    <div class="group-t">People with access${own && x.shares.length ? ` · ${x.shares.length}` : ''}</div><div class="people">${people()}</div>
-    ${isAlbum ? '' : `<div class="group-t" style="margin-bottom:8px">General access</div>${general()}
-    <div class="copy-line"><code title="${esc(shareUrl(x))}">${esc(shareUrl(x))}</code><button class="btn" data-copy>${ic('copy')}Copy link</button></div>`}
-    ${own ? pubBlock(x, pub) : ''}`;
-  openDialog({ title: `Share “${x.name}”`, cls: 'wide', body: '<div id="sh-body"></div>', foot: `<span class="note">${own ? `No email is sent. They’ll find it in ${isAlbum ? 'Photos › Albums' : 'Shared with me'} when they sign in with that email.` : ''}</span><button class="btn primary" data-cancel>Done</button>`,
+  // Links made with the old "Anyone signed in to Shelf with the link" setting keep working until turned off here.
+  const legacy = () => own && x.linkShare ? `<div class="sh-legacy">${ic('info', 'sm')}<span>An older sign-in link is still on for this ${isAlbum ? 'album' : x.type}. Turn it off to keep just the public link.</span><button class="btn sm ghost" data-legacy-off>Turn off</button></div>` : '';
+  const body = () => `<section class="sh-sec"><div class="sh-h"><b>People</b>${own && x.shares.length ? `<span class="sh-state">${x.shares.length}</span>` : ''}</div>
+      ${own ? `${scope ? `<p class="sh-note">${scope}</p>` : ''}<div class="add-line"><input class="inp" id="sh-email" type="email" list="sh-people" placeholder="Add people by email" autocomplete="off"><button class="perm-dd" data-newperm>${permLbl(newPerm)}${ic('chevD')}</button><button class="btn primary" data-add>Add</button></div>
+      <datalist id="sh-people">${(peopleCache || []).map((p) => `<option value="${esc(p.email)}">${esc(p.display_name)}</option>`).join('')}</datalist><div class="err" id="sh-err"></div>` : `<p class="sh-note">Only the owner can change who has access.</p>`}
+      <div class="people sh-people">${people()}</div></section>
+    ${own ? pubBlock(x, pub) : ''}${legacy()}`;
+  openDialog({ title: `Share “${x.name}”`, cls: 'wide share', body: '<div id="sh-body"></div>', foot: `<span class="note">${own ? `No email is sent. People you add find it in ${isAlbum ? 'Photos › Albums' : 'Shared with me'}.` : ''}</span><button class="btn primary" data-cancel>Done</button>`,
     onMount: (d) => {
       const host = d.querySelector('#sh-body');
-      const draw = (focus) => { if (!host.isConnected) return; const v = host.querySelector('#sh-email'); const val = v ? v.value : ''; host.innerHTML = body(); const e = host.querySelector('#sh-email'); if (e) { e.value = val; if (focus) e.focus(); e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addP(); }); e.addEventListener('input', () => { host.querySelector('#sh-err').textContent = ''; e.classList.remove('bad'); }); } };
+      const draw = (focus) => { if (!host.isConnected) return; const v = host.querySelector('#sh-email'); const val = v ? v.value : ''; const sc = host.parentNode.scrollTop; host.innerHTML = body(); host.parentNode.scrollTop = sc; const e = host.querySelector('#sh-email'); if (e) { e.value = val; if (focus) e.focus(); e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') addP(); }); e.addEventListener('input', () => { host.querySelector('#sh-err').textContent = ''; e.classList.remove('bad'); }); } };
       const run = async (fn, what) => { if (busy) return; busy = true; try { await fn(); } catch (e) { fail(e, what); } finally { busy = false; render(); draw(); } };
       const addP = () => {
         const e = host.querySelector('#sh-email'); const v = e.value.trim().toLowerCase(); const err = host.querySelector('#sh-err');
@@ -2000,22 +1995,18 @@ function shareDialog(id) {
       };
       const removeP = (s) => run(async () => { await q(sb.from('shares').delete().eq('id', s.id)); x.shares.splice(x.shares.indexOf(s), 1); toast(`Removed ${s.name || s.email}. Their access ended now.`); }, 'Couldn’t remove access');
       const setPerm = (s, p) => run(async () => { await q(sb.from('shares').update({ permission: p }).eq('id', s.id)); s.perm = p; toast(`${s.name || s.email} can now ${p}`); }, 'Couldn’t change access');
-      host.addEventListener('change', (ev) => { if (ev.target.closest('[data-pl]')) pubAction(x, pub, ev.target.closest('[data-pl]'), () => draw()); });
+      host.addEventListener('change', (ev) => { const t = ev.target.closest('[data-pl]'); if (t) pubAction(x, pub, t, () => draw()); });
       host.addEventListener('click', (ev) => {
         const t = ev.target.closest('button'); if (!t) return;
         if (t.dataset.pl) { pubAction(x, pub, t, () => draw()); return; }
         if (t.hasAttribute('data-add')) addP();
-        else if (t.hasAttribute('data-copy')) copy(shareUrl(x), 'Link copied');
+        else if (t.hasAttribute('data-legacy-off')) run(async () => { await q(sb.from('shares').delete().eq('id', x.linkShare.id)); x.link = 'restricted'; x.linkShare = null; toast('Older sign-in link turned off'); }, 'Couldn’t turn off the link');
         else if (t.hasAttribute('data-newperm')) openMenu(t, [{ label: 'Viewer', hint: 'Can view', check: newPerm === 'view', run: () => { newPerm = 'view'; draw(); } }, { label: 'Editor', hint: 'Can edit', check: newPerm === 'edit', run: () => { newPerm = 'edit'; draw(); } }]);
         else if (t.dataset.unshare != null) { const s = x.shares[+t.dataset.unshare]; if (s) removeP(s); }
         else if (t.dataset.perm != null) { const s = x.shares[+t.dataset.perm]; openMenu(t, [
           { label: 'Viewer', check: s.perm === 'view', run: () => setPerm(s, 'view') },
           { label: 'Editor', check: s.perm === 'edit', run: () => setPerm(s, 'edit') },
           { sep: true }, { label: 'Remove access', icon: 'x', danger: true, run: () => removeP(s) }]); }
-        else if (t.hasAttribute('data-link')) openMenu(t, [
-          { label: 'Restricted', icon: 'lock', check: x.link !== 'anyone', run: () => { if (!x.linkShare) return; run(async () => { await q(sb.from('shares').delete().eq('id', x.linkShare.id)); x.link = 'restricted'; x.linkShare = null; toast('Link turned off. Anyone who opened it has lost access.'); }, 'Couldn’t turn off the link'); } },
-          { label: 'Anyone with the link', icon: 'globe', check: x.link === 'anyone', run: () => { if (x.linkShare) return; run(async () => { const r = await q(sb.from('shares').insert({ kind: 'link', [key]: x.id, permission: x.linkPerm || 'view' }).select().single()); x.link = 'anyone'; x.linkPerm = r.permission; x.linkShare = r; toast('Anyone with the link can now ' + (r.permission === 'edit' ? 'edit' : 'view')); }, 'Couldn’t make a link'); } }]);
-        else if (t.hasAttribute('data-linkperm')) openMenu(t, ['view', 'edit'].map((p) => ({ label: permLbl(p), check: x.linkPerm === p, run: () => run(async () => { await q(sb.from('shares').update({ permission: p }).eq('id', x.linkShare.id)); x.linkPerm = p; x.linkShare.permission = p; }, 'Couldn’t change the link') })));
       });
       draw(); setTimeout(() => { const e = host.querySelector('#sh-email'); if (e) e.focus(); }, 40);
       if (own && !peopleCache) sharePeople().then(() => draw());
@@ -2024,90 +2015,137 @@ function shareDialog(id) {
 }
 
 // ---------- Public links (no account needed) ----------
-// A file, folder or album can have a view link: anyone with it can open it (and, by default, download). The owner can
-// block downloads, copying and printing per link. Albums can also have a separate add-photos link: anyone with it can
-// upload photos and videos into the album. Links are <link domain>/s/<code>; the code is all the server stores, so the
-// domain (data.js SHELF_LINK_DOMAIN) can change without breaking links. Everything is checked by the server:
-// public_link_* RPCs for the owner, and the Edge Function `share` for people opening a link.
-const PUB = { list: null, loading: null };
+// A file, folder or album can have one public (view) link: anyone with it can open it and, unless the owner blocks
+// it, download. Downloads, copying and printing can each be blocked per link, chosen when the link is made and
+// changeable any time. Albums can also have a separate add-photos link: anyone with it can upload photos and videos.
+// Links are <link domain>/s/<code>; the code is all the server stores, so the domain (data.js SHELF_LINK_DOMAIN) can
+// change without breaking links. Everything is checked by the server: public_link_* RPCs for the owner, and the Edge
+// Function `share` for people opening a link. The list is loaded with the rest of the app, so badges and the
+// Settings list are ready straight away; changes made here show at once and are confirmed by the server after.
+const PUB = { list: null, loading: null, gen: 0 };
+// gen counts changes made here; a list read that started before one of them is stale and read again.
 function loadPub() {
-  if (!PUB.loading) PUB.loading = q(sb.rpc('public_link_list')).then((r) => { PUB.list = r || []; }, (e) => { console.warn('public links', e); PUB.list = PUB.list || []; }).finally(() => { PUB.loading = null; });
+  if (!PUB.loading) {
+    const g = PUB.gen;
+    PUB.loading = q(sb.rpc('public_link_list')).then((r) => {
+      if (g !== PUB.gen) return 'again';
+      const before = JSON.stringify(PUB.list); PUB.list = r || []; return before !== JSON.stringify(PUB.list);
+    }, (e) => { console.warn('public links', e); PUB.list = PUB.list || []; return false; }).finally(() => { PUB.loading = null; });
+    PUB.loading = PUB.loading.then((v) => v === 'again' ? loadPub() : v);
+  }
   return PUB.loading;
 }
 const pubOf = (x, kind = 'view') => (PUB.list || []).find((l) => l.item_id === x.id && l.kind === kind) || null;
 const linkBase = () => String(window.SHELF_LINK_DOMAIN || appUrl().replace(/index\.html$/, '')).replace(/\/+$/, '');
 const pubUrl = (l) => `${linkBase()}/s/${l.token}`;
 const pubType = (x) => x.type === 'album' ? 'album' : x.type === 'folder' ? 'folder' : 'file';
+const sharedOut = (x) => !!(x.shares.length || x.linkShare || pubOf(x) || pubOf(x, 'upload'));
+// Badge on tiles and rows: a link icon when a public link is on, otherwise the people icon when shared with people.
+function shareBadge(x, text) {
+  if (!sharedOut(x)) return '';
+  const link = !!(pubOf(x) || pubOf(x, 'upload')), lbl = link ? 'Public link on' : 'Shared';
+  return text ? `<span class="share-tag">${ic(link ? 'link' : 'shared', 'sm')}${link ? 'Link on' : 'Shared'}</span>` : `<span class="share-badge" title="${lbl}" aria-label="${lbl}">${ic(link ? 'link' : 'shared', 'share-ic')}</span>`;
+}
 const dayVal = (iso) => { if (!iso) return ''; const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const todayVal = () => dayVal(new Date(Date.now() + 864e5).toISOString());
 // A date picked in the owner's time zone: the link works through the end of that day.
 const dayEnd = (v) => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 23, 59, 59, 999).toISOString(); };
 const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 function pubSummary(l) {
-  if (l.kind === 'upload') return 'Anyone with the link can add photos' + (l.expires_at ? ` · Expires ${fmtDay(l.expires_at)}` : '');
-  const lims = [!l.allow_download && 'Downloads off', !l.allow_copy && 'Copying off', !l.allow_print && 'Printing off'].filter(Boolean);
+  if (l.kind === 'upload') return 'Anyone with it can add photos' + (l.expires_at ? ` · Expires ${fmtDay(l.expires_at)}` : '');
+  const lims = [!l.allow_download && 'Downloads blocked', !l.allow_copy && 'Copying blocked', !l.allow_print && 'Printing blocked'].filter(Boolean);
   return (lims.length ? lims.join(' · ') : 'View and download') + (l.expires_at ? ` · Expires ${fmtDay(l.expires_at)}` : '');
 }
+// Short label for menus and badges
+const shareHint = (x) => pubOf(x) ? 'Link on' : x.shares.length ? `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}` : '';
 function pubBlock(x, pub) {
-  const what = x.type === 'album' ? 'this album and every photo in it, including ones added later' : x.type === 'folder' ? 'this folder and everything inside it, including things added later' : 'this file';
-  const head = (t) => `<div class="group-t" style="margin-bottom:8px">${t}</div>`;
-  if (!PUB.list) return head('Public link') + `<div class="linkbox"><span class="ring">${ic('globe')}</span><div class="k"><b>Public link</b><span>Loading…</span></div></div>`;
-  const dis = pub.busy ? 'disabled' : '';
-  const row = (b, sp, ctrl) => `<div class="pl-row"><div class="k"><b>${b}</b><span>${sp}</span></div>${ctrl}</div>`;
-  const sw = (k, on, label) => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-pl="${k}" ${dis}></button>`;
+  const what = x.type === 'album' ? 'this album and every photo in it' : x.type === 'folder' ? 'this folder and everything in it' : 'this file';
+  const sec = (title, state, inner) => `<section class="sh-sec"><div class="sh-h"><b>${title}</b>${state != null ? `<span class="sh-state ${state ? 'on' : ''}">${state ? 'On' : 'Off'}</span>` : ''}</div>${inner}</section>`;
+  if (!PUB.list) return sec('Public link', null, `<div class="sh-row"><span class="spin sm" role="progressbar" aria-label="Loading"></span><div class="k"><span>Loading link…</span></div></div>`);
+  const sw = (k, on, label, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-pl="${k}" ${extra}></button>`;
+  const opts = (v, pre) => `<div class="pl-opts">
+      <div class="pl-opt"><span>Block downloads</span>${sw(pre + 'dl', v.dl, 'Block downloads')}</div>
+      <div class="pl-opt"><span>Block copying</span>${sw(pre + 'copy', v.copy, 'Block copying')}</div>
+      <div class="pl-opt"><span>Block printing</span>${sw(pre + 'print', v.print, 'Block printing')}</div>
+      <div class="pl-opt"><span>Expires</span><span class="pl-exp">${v.exp ? `<button class="btn sm ghost" data-pl="${pre}noexp">Never</button>` : ''}<input type="date" class="inp pl-date" data-pl="${pre}exp" min="${todayVal()}" value="${esc(v.exp || '')}" aria-label="Expiry date"></span></div></div>`;
   const l = pubOf(x);
-  let html = head('Public link');
-  if (!l) html += `<div class="linkbox"><span class="ring">${ic('globe')}</span><div class="k"><b>Off</b><span>Anyone with a public link can view and download ${what}, without a Shelf account. Nothing else in your Shelf is visible.</span></div><button class="btn sm" data-pl="new-view" ${dis}>Create link</button></div>`;
-  else {
-    const dead = l.item_trashed ? '<div class="pl-warn">This is in Trash, so the link shows “not available” until you restore it.</div>' : '';
-    html += `<div class="linkbox"><span class="ring on">${ic('globe')}</span><div class="k"><b>Anyone with the link</b><span>No account needed · ${esc(pubSummary(l))}</span></div></div>
-      <div class="copy-line"><code title="${esc(pubUrl(l))}">${esc(pubUrl(l))}</code><button class="btn" data-pl="copy-view">${ic('copy')}Copy link</button></div>${dead}
-      <div class="pl-box"><div class="pl-cap">Limits · off unless you turn them on</div>
-        ${row('Block downloads', 'No download button, and Shelf refuses download requests for this link.', sw('lim-dl', !l.allow_download, 'Block downloads'))}
-        ${row('Block copying', 'Text and pictures can’t be selected or copied on the page.', sw('lim-copy', !l.allow_copy, 'Block copying'))}
-        ${row('Block printing', 'The page can’t be printed.', sw('lim-print', !l.allow_print, 'Block printing'))}
-        ${row('Expires', l.expires_at ? `Stops working after ${fmtDay(l.expires_at)}` : 'Works until you turn it off', `${l.expires_at ? `<button class="btn sm ghost" data-pl="noexp" ${dis}>Clear</button>` : ''}<input type="date" class="inp pl-date" data-pl="exp" data-kind="view" min="${todayVal()}" value="${esc(dayVal(l.expires_at))}" aria-label="Expiry date">`)}
-        <div class="pl-acts"><button class="btn sm danger" data-pl="revoke-view">${ic('x')}Turn off link</button></div></div>`;
+  let html;
+  if (l) {
+    const v = { dl: !l.allow_download, copy: !l.allow_copy, print: !l.allow_print, exp: dayVal(l.expires_at) };
+    html = sec('Public link', true, `<p class="sh-note">Anyone with the link can open ${what}, no account needed.${l.item_trashed ? ' <b class="pl-warn">It’s in Trash, so the link shows “not available” until you restore it.</b>' : ''}</p>
+      <div class="copy-line"><code title="${esc(pubUrl(l))}">${esc(pubUrl(l))}</code><button class="btn" data-pl="copy-view">${ic('copy')}Copy</button><button class="btn ghost danger" data-pl="revoke-view">Turn off</button></div>
+      ${opts(v, 'lim-')}`);
+  } else if (pub.open) {
+    const c = pub.creating.view;
+    html = sec('Public link', false, `<p class="sh-note">Anyone with the link will be able to open ${what} and download it, no account needed. Choose any limits now; you can change them later.</p>
+      ${opts(pub.draft, 'd-')}
+      <div class="pl-acts"><button class="btn sm ghost" data-pl="cancel-view" ${c ? 'disabled' : ''}>Cancel</button><button class="btn sm primary" data-pl="create-view" ${c ? 'disabled' : ''}>${c ? 'Creating…' : 'Create view link'}</button></div>`);
+  } else {
+    html = sec('Public link', false, `<div class="sh-row"><span class="ring">${ic('globe')}</span><div class="k"><span>Make a link anyone can open, without a Shelf account. Nothing else in your Shelf is visible.</span></div><button class="btn sm" data-pl="open-view">Create view link</button></div>`);
   }
   if (x.type !== 'album') return html;
-  const u = pubOf(x, 'upload');
-  html += head('Add photos link');
-  if (!u) html += `<div class="linkbox"><span class="ring">${ic('upload')}</span><div class="k"><b>Off</b><span>A separate link anyone can use to add photos and videos to this album, without an account. They only see the album’s name and cover.</span></div><button class="btn sm" data-pl="new-upload" ${dis}>Create link</button></div>`;
-  else html += `<div class="linkbox"><span class="ring on">${ic('upload')}</span><div class="k"><b>Anyone with the link can add photos</b><span>New photos show up here right away. Who added them isn’t shown.</span></div></div>
-      <div class="copy-line"><code title="${esc(pubUrl(u))}">${esc(pubUrl(u))}</code><button class="btn" data-pl="copy-upload">${ic('copy')}Copy link</button></div>
-      <div class="pl-box"><div class="pl-acts"><button class="btn sm danger" data-pl="revoke-upload">${ic('x')}Turn off link</button></div></div>`;
-  return html;
+  const u = pubOf(x, 'upload'), cu = pub.creating.upload;
+  return html + (u
+    ? sec('Add-photos link', true, `<p class="sh-note">Anyone with this link can add photos and videos. They only see the album’s name and cover, and who added what isn’t shown.</p>
+      <div class="copy-line"><code title="${esc(pubUrl(u))}">${esc(pubUrl(u))}</code><button class="btn" data-pl="copy-upload">${ic('copy')}Copy</button><button class="btn ghost danger" data-pl="revoke-upload">Turn off</button></div>`)
+    : sec('Add-photos link', false, `<div class="sh-row"><span class="ring">${ic('upload')}</span><div class="k"><span>A separate link anyone can use to add photos and videos to this album, without an account.</span></div><button class="btn sm" data-pl="create-upload" ${cu ? 'disabled' : ''}>${cu ? 'Creating…' : 'Create add-photos link'}</button></div>`));
 }
+// After a change: show it now, then let the server's list confirm it (badges, Settings) in the background.
+function pubSettle(redraw) { redraw(); render(); if (SET) drawSettings(); loadPub().then((changed) => { if (changed) { redraw(); render(); if (SET) drawSettings(); } }); }
 async function pubAction(x, pub, t, redraw) {
   const k = t.dataset.pl, l = pubOf(x), u = pubOf(x, 'upload');
-  const step = async (fn, what) => {
-    if (pub.busy) return; pub.busy = true; redraw();
-    try { await fn(); } catch (e) { fail(e, what); }
-    pub.busy = false; await loadPub(); redraw(); if (SET) drawSettings(); render();
-  };
-  if (k === 'new-view' || k === 'new-upload') {
-    const kind = k.slice(4);
-    return step(async () => {
-      const r = await q(sb.rpc('public_link_create', { p_type: pubType(x), p_id: x.id, p_kind: kind }));
-      copy(pubUrl({ token: r.token }), kind === 'upload' ? 'Add-photos link created and copied' : 'Public link created and copied');
-    }, 'Couldn’t create the link');
+  const LIM = { dl: 'allow_download', copy: 'allow_copy', print: 'allow_print' };
+  if (k === 'open-view') { pub.open = true; pub.draft = { dl: false, copy: false, print: false, exp: '' }; return redraw(); }
+  if (k === 'cancel-view') { pub.open = false; return redraw(); }
+  if (k.startsWith('d-')) {
+    const f = k.slice(2);
+    if (f === 'exp') { if (t.tagName === 'INPUT' && t.value !== pub.draft.exp) { pub.draft.exp = t.value; redraw(); } return; }
+    if (f === 'noexp') { pub.draft.exp = ''; return redraw(); }
+    pub.draft[f] = !pub.draft[f]; return redraw();
   }
-  if (k === 'copy-view' && l) return copy(pubUrl(l), 'Public link copied');
+  if (k === 'create-view' || k === 'create-upload') {
+    const kind = k.slice(7); if (pub.creating[kind] || pubOf(x, kind)) return;
+    pub.creating[kind] = true; redraw();
+    try {
+      const d = kind === 'view' ? pub.draft : { dl: false, copy: false, print: false, exp: '' };
+      const exp = dayEnd(d.exp);
+      const r = await q(sb.rpc('public_link_create', { p_type: pubType(x), p_id: x.id, p_kind: kind, p_expires_at: exp }));
+      const lim = { allow_download: !d.dl, allow_copy: !d.copy, allow_print: !d.print };
+      if (d.dl || d.copy || d.print) await q(sb.rpc('public_link_update', { p_id: r.id, p_patch: lim }));
+      PUB.gen++; (PUB.list = PUB.list || []).unshift({ id: r.id, kind, item_type: pubType(x), item_id: x.id, item_name: x.name, item_kind: x.mime || '', item_trashed: false, token: r.token, ...lim, expires_at: exp, created_at: new Date().toISOString() });
+      pub.open = false;
+      copy(pubUrl({ token: r.token }), kind === 'upload' ? 'Add-photos link created and copied' : 'View link created and copied');
+    } catch (e) { fail(e, 'Couldn’t create the link'); }
+    pub.creating[kind] = false; return pubSettle(redraw);
+  }
+  if (k === 'copy-view' && l) return copy(pubUrl(l), 'Link copied');
   if (k === 'copy-upload' && u) return copy(pubUrl(u), 'Add-photos link copied');
   if (k === 'revoke-view' && l) return pubRevoke(l, redraw);
   if (k === 'revoke-upload' && u) return pubRevoke(u, redraw);
-  if (!l) return;
-  const lim = { 'lim-dl': ['allow_download', 'Downloads'], 'lim-copy': ['allow_copy', 'Copying'], 'lim-print': ['allow_print', 'Printing'] }[k];
-  if (lim) return step(async () => { const on = !l[lim[0]]; await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: { [lim[0]]: on } })); toast(`${lim[1]} ${on ? 'allowed' : 'blocked'} for this link`); }, 'Couldn’t change the link');
-  if (k === 'exp') { if (t.tagName !== 'INPUT' || !t.value || t.value === dayVal(l.expires_at)) return; return step(async () => { await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: { expires_at: dayEnd(t.value) } })); toast(`Link expires after ${fmtDay(dayEnd(t.value))}`); }, 'Couldn’t set the expiry date'); }
-  if (k === 'noexp') return step(async () => { await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: { expires_at: null } })); toast('The link no longer expires'); }, 'Couldn’t clear the expiry date');
+  if (!l || !k.startsWith('lim-')) return;
+  const f = k.slice(4);
+  let patch;
+  if (LIM[f]) patch = { [LIM[f]]: !l[LIM[f]] };
+  else if (f === 'exp') { if (t.tagName !== 'INPUT' || !t.value || t.value === dayVal(l.expires_at)) return; patch = { expires_at: dayEnd(t.value) }; }
+  else if (f === 'noexp') patch = { expires_at: null };
+  else return;
+  const old = { ...l }; PUB.gen++; Object.assign(l, patch); redraw(); // show it now
+  try {
+    await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: patch }));
+    if (LIM[f]) toast(`${{ dl: 'Downloads', copy: 'Copying', print: 'Printing' }[f]} ${l[LIM[f]] ? 'allowed' : 'blocked'} for this link`);
+    else toast(l.expires_at ? `Link works through ${fmtDay(l.expires_at)}` : 'The link no longer expires');
+  } catch (e) { Object.assign(l, old); fail(e, 'Couldn’t change the link'); }
+  pubSettle(redraw);
 }
 function pubRevoke(l, after) {
   const kind = l.kind === 'upload' ? 'add-photos link' : 'public link';
   confirmDialog({ title: `Turn off this ${kind}?`, text: l.kind === 'upload' ? `Nobody can add photos to “${l.item_name}” with it any more, starting now. Photos already added stay in the album.` : `Anyone with the link to “${l.item_name}” loses access right away, even if they have it open. A new link would have a new address.`, ok: 'Turn off link',
     run: async () => {
-      try { await q(sb.rpc('public_link_revoke', { p_id: l.id })); toast(l.kind === 'upload' ? 'Add-photos link turned off' : 'Public link turned off'); } catch (e) { fail(e, 'Couldn’t turn off the link'); }
-      await loadPub(); if (after) after(); if (SET) drawSettings(); render();
+      PUB.gen++; const i = (PUB.list || []).indexOf(l); if (i > -1) PUB.list.splice(i, 1);
+      if (after) after(); render(); if (SET) drawSettings();
+      try { await q(sb.rpc('public_link_revoke', { p_id: l.id })); toast(l.kind === 'upload' ? 'Add-photos link turned off' : 'Public link turned off'); }
+      catch (e) { fail(e, 'Couldn’t turn off the link'); }
+      pubSettle(after || (() => {}));
     } });
 }
 
@@ -2196,7 +2234,6 @@ async function uploadOne(u) {
     if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else BLOBS.set(x.id, URL.createObjectURL(u.file)); }
     if (kind === 'video') readDur(u.file).then((d) => noteDur(x.id, d), () => {}); // knows right away whether it's a short clip
     if (window.ShelfSmart) ShelfSmart.enqueue(x, u.file);
-    if (x.lib !== 'photos') await applyDefaultLink(x);
     // Uploaded from inside an album: it lands in Photos and in that album, in one step
     if (u.album && x.lib === 'photos') {
       const a = S.albums.find((y) => y.id === u.album);
@@ -2422,23 +2459,30 @@ function setStorage() {
 }
 function setSharing() {
   const c = DRAFT.cfg;
-  const sharedByMe = all().filter((x) => mine(x) && live(x) && (x.shares.length || x.link === 'anyone'));
-  return `<h2>Sharing</h2><p class="lede">Defaults for new shares, and everything you’ve shared. Shelf doesn’t send invite emails yet: people find what you share in Shared with me when they sign in with that email.</p>
+  return `<h2>Sharing</h2><p class="lede">Everything you’ve shared, in one place. Shelf doesn’t send invite emails yet: people find what you share in Shared with me when they sign in with that email.</p>
   <div class="set-group">
-    <div class="set-row"><div class="k"><b>Default permission</b><span>Used when you add people to a file or folder</span></div>${seg('defaultPerm', c.defaultPerm, [['view', 'Viewer'], ['edit', 'Editor']])}</div>
-    <div class="set-row"><div class="k"><b>Link access for new items</b><span>Applies to folders you create and files you upload</span></div>${seg('defaultLink', c.defaultLink, [['restricted', 'Restricted'], ['anyone', 'Anyone with link']])}</div></div>
-  <div class="set-group"><div class="set-group-title">Shared by you · ${sharedByMe.length}</div>
-    ${sharedByMe.length ? sharedByMe.map((x) => `<div class="set-row">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${[x.shares.length ? `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}` : '', x.link === 'anyone' ? 'Anyone with the link' : ''].filter(Boolean).join(' · ')}</span></div><button class="btn sm" data-s="share" data-id="${x.id}">Manage</button></div>`).join('') : '<div class="set-row"><div class="k"><span>You haven’t shared anything yet.</span></div></div>'}</div>
-  ${setPublicLinks()}`;
+    <div class="set-row"><div class="k"><b>Default permission</b><span>Used when you add people to a file, folder or album</span></div>${seg('defaultPerm', c.defaultPerm, [['view', 'Viewer'], ['edit', 'Editor']])}</div></div>
+  ${setSharedList()}`;
 }
-function setPublicLinks() {
-  if (!PUB.list) { loadPub().then(() => { if (SET && SET.sec === 'sharing') drawSettings(); }); return `<div class="set-group"><div class="set-group-title">Public links</div><div class="set-row"><div class="k"><span>Loading…</span></div></div></div>`; }
-  const icon = (l) => l.kind === 'upload' ? ic('upload', 'fi') : l.item_type === 'folder' ? folderIc((it(l.item_id) || {}).color) : l.item_type === 'album' ? ic('album', 'fi') : ic(kindOf(l.item_name, l.item_kind), 'fi');
-  const what = (l) => l.kind === 'upload' ? 'Add-photos link for an album' : l.item_type === 'album' ? 'Album' : l.item_type === 'folder' ? 'Folder and everything in it' : 'File';
-  return `<div class="set-group"><div class="set-group-title">Public links · ${PUB.list.length}</div>
-    ${PUB.list.length ? PUB.list.map((l) => `<div class="set-row">${icon(l)}<div class="k"><b class="ell">${esc(l.item_name)}</b><span>${what(l)} · ${esc(pubSummary(l))}${l.item_trashed ? ' · In Trash, not reachable' : ''}</span></div>
-      <button class="btn sm ghost" data-s="copy" data-v="${esc(pubUrl(l))}">${ic('copy')}Copy</button><button class="btn sm" data-s="pl-manage" data-lid="${l.id}">Manage</button><button class="btn sm danger" data-s="pl-revoke" data-lid="${l.id}">Turn off</button></div>`).join('')
-      : '<div class="set-row"><div class="k"><span>No public links. Make one from Share on any file, folder or album.</span></div></div>'}</div>`;
+// One list: items shared with people and items with a public link. "Edit sharing" opens the item's share dialog,
+// where people and links are changed. Links on items in Trash can only be copied or turned off from here.
+function setSharedList() {
+  const rows = [], seen = new Set();
+  const add = (x) => { if (seen.has(x.id)) return; seen.add(x.id); rows.push({ x, l: pubOf(x), u: pubOf(x, 'upload') }); };
+  all().filter((x) => mine(x) && live(x) && sharedOut(x)).forEach(add);
+  S.albums.filter((a) => ownAlbum(a) && sharedOut(a)).forEach(add);
+  (PUB.list || []).forEach((l) => { if (seen.has(l.item_id)) return; const r = rows.find((y) => y.gone === l.item_id); if (r) { r[l.kind === 'upload' ? 'u' : 'l'] = l; return; } rows.push({ gone: l.item_id, l: l.kind === 'view' ? l : null, u: l.kind === 'upload' ? l : null, name: l.item_name, type: l.item_type, kind: kindOf(l.item_name, l.item_kind) }); });
+  const loading = !PUB.list;
+  if (loading) loadPub().then(() => { if (SET && SET.sec === 'sharing') drawSettings(); });
+  const icon = (r) => r.x ? (r.x.type === 'album' ? ic('album', 'fi') : r.x.type === 'folder' ? folderIc(r.x.color) : ic(r.x.kind, 'fi')) : r.type === 'album' ? ic('album', 'fi') : r.type === 'folder' ? folderIc() : ic(r.kind, 'fi');
+  const sub = (r) => [r.x && r.x.shares.length && `${r.x.shares.length} ${r.x.shares.length === 1 ? 'person' : 'people'}`, r.x && r.x.linkShare && 'Older sign-in link', r.l && `Public link · ${pubSummary(r.l)}`, r.u && 'Add-photos link', r.gone && 'In Trash, so its links show “not available”'].filter(Boolean).join(' · ');
+  const btns = (r) => `${r.l ? `<button class="btn sm ghost" data-s="copy" data-v="${esc(pubUrl(r.l))}">${ic('copy')}Copy link</button>` : r.u ? `<button class="btn sm ghost" data-s="copy" data-v="${esc(pubUrl(r.u))}">${ic('copy')}Copy link</button>` : ''}${r.x
+    ? `<button class="btn sm" data-s="share-edit" data-id="${r.x.id}" data-album="${r.x.type === 'album' ? 1 : ''}">Edit sharing</button>`
+    : [r.l, r.u].filter(Boolean).map((l) => `<button class="btn sm danger" data-s="pl-revoke" data-lid="${l.id}">${l.kind === 'upload' ? 'Turn off add-photos link' : 'Turn off link'}</button>`).join('')}`;
+  const list = rows.map((r) => `<div class="set-row">${icon(r)}<div class="k"><b class="ell">${esc(r.x ? r.x.name : r.name)}</b><span>${esc(sub(r))}</span></div>${btns(r)}</div>`).join('');
+  return `<div class="set-group"><div class="set-group-title">Shared by you${loading ? '' : ` · ${rows.length}`}</div>
+    ${list}${loading ? `<div class="set-row"><span class="spin sm" role="progressbar" aria-label="Loading"></span><div class="k"><span>Loading public links…</span></div></div>`
+      : rows.length ? '' : '<div class="set-row"><div class="k"><span>Nothing shared yet. Use Share on any file, folder or album to add people or make a public link.</span></div></div>'}</div>`;
 }
 
 // Connections (MCP) = Daylight's "AI access" pane: one row per AI with its logo and live status, how to connect,
@@ -2642,12 +2686,8 @@ function settingsClick(e) {
   else if (a === 'trash') { trash(x.id); drawSettings(); }
   else if (a === 'empty') emptyTrash(() => SET && drawSettings());
   else if (a === 'share') shareDialog(x.id);
-  else if (a === 'pl-manage' || a === 'pl-revoke') {
-    const l = (PUB.list || []).find((y) => y.id === t.dataset.lid); if (!l) return;
-    if (a === 'pl-revoke') return pubRevoke(l);
-    const target = l.item_type === 'album' ? albumOf(l.item_id) : it(l.item_id);
-    if (target) shareDialog(target); else toast('Open it in your Drive or Photos to manage this link');
-  }
+  else if (a === 'share-edit') { const target = t.dataset.album ? albumOf(t.dataset.id) : it(t.dataset.id); if (target) shareDialog(target); }
+  else if (a === 'pl-revoke') { const l = (PUB.list || []).find((y) => y.id === t.dataset.lid); if (!l) return; pubRevoke(l); }
   else if (a === 'copy') copy(t.dataset.v, 'Copied');
   else if (a === 'conn-reload') { CONN.loaded = false; loadConnections(); drawSettings(); }
   else if (a === 'ai-connect') { const ai = AIS.find((y) => y.id === t.dataset.ai); if (ai) openConnect(ai); }
@@ -2832,7 +2872,7 @@ document.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (t.dataset.photo) { const x = it(t.dataset.ctx); return openMenu({ x: e.clientX, y: e.clientY }, [
     { label: 'Open', icon: 'eye', run: () => t.click() }, { label: x.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => star(x.id) },
-    { label: 'Add to album', icon: 'album', run: () => albumMenu({ x: e.clientX, y: e.clientY }, [x.id]) }, { label: 'Share', icon: 'share', run: () => shareDialog(x.id) },
+    { label: 'Add to album', icon: 'album', run: () => albumMenu({ x: e.clientX, y: e.clientY }, [x.id]) }, { label: 'Share', icon: 'share', hint: shareHint(x), run: () => shareDialog(x.id) },
     { label: 'Download', icon: 'download', run: () => download(x.id) }, { sep: true }, { label: 'Move to Trash', icon: 'trash', danger: true, run: () => trash(x.id) }]); }
   itemMenu(t.dataset.ctx, { x: e.clientX, y: e.clientY });
 });
