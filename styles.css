@@ -1186,17 +1186,6 @@ body.calm .spin { animation-duration: 1.6s !important; }
 .vbadge[hidden] { display: none; }
 
 /* ---------- Public links (share dialog) ---------- */
-.pl-box { margin-top: 10px; padding: 4px 14px; border-radius: var(--r); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
-.pl-row { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.pl-row .k { flex: 1; min-width: 0; line-height: 1.35; }
-.pl-row .k b { display: block; font-weight: 500; }
-.pl-row .k span { display: block; font-size: 12.5px; color: var(--ink3); }
-.pl-date { width: 156px; height: 34px; flex: none; padding: 0 10px; font-size: 13px; color-scheme: inherit; }
-.pl-acts { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 0 8px; }
-.pl-cap { font-size: 12px; font-weight: 600; color: var(--ink3); padding: 10px 0 2px; }
-.pl-warn { margin-top: 8px; font-size: 12.5px; color: var(--danger); }
-@media (max-width: 640px) { .pl-row { flex-wrap: wrap; } .pl-row .k { flex: 1 1 100%; } .pl-row > :not(.k) { margin-left: auto; } }
-
 /* ---------- Tile hover actions: star + share on album covers and Drive folder tiles, with a soft lift ---------- */
 .tip.below::after { bottom: auto; top: calc(100% + 6px); }
 .tip::after { z-index: 6; }
@@ -1242,3 +1231,45 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 .me { gap: 10px; padding: 12px 12px calc(12px + var(--sab)) 12px; }
 .me-btn { margin: 0; padding: 8px; gap: 12px; }
 .me .who { line-height: 1.35; }
+
+/* ---------- Share dialog: People, Public link, Add-photos link ---------- */
+.dialog.share .dlg-h { border-bottom: 1px solid var(--line); }
+.dialog.share .dlg-b { padding: 4px var(--pop-pad) 6px; overscroll-behavior: contain; }
+.dialog.share .dlg-f { border-top: 1px solid var(--line); padding-top: 12px; padding-bottom: 14px; }
+.sh-sec { padding: 16px 0 14px; }
+.sh-sec + .sh-sec { border-top: 1px solid var(--line); }
+.sh-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.sh-h b { font-size: 13.5px; font-weight: 600; }
+.sh-state { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--pill); background: var(--fill); font-size: 11.5px; font-weight: 600; color: var(--ink3); }
+.sh-state.on { background: var(--accent-soft); color: var(--accent-ink); }
+.dlg-b .sh-note { margin: 0 0 10px; font-size: 12.5px; line-height: 1.45; color: var(--ink3); }
+.sh-row { display: flex; align-items: center; gap: 12px; }
+.sh-row .k { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; color: var(--ink2); }
+.sh-row .ring { width: 34px; height: 34px; border-radius: 50%; background: var(--fill); display: grid; place-items: center; color: var(--ink2); flex: none; }
+.sh-row .ring .svg { width: 16px; height: 16px; }
+.sh-people { margin-top: 4px; }
+.sh-people .person { min-height: 52px; }
+.sh-legacy { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 12px; border-radius: var(--pop-r-sm); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; color: var(--ink2); }
+.sh-legacy span { flex: 1; }
+.sh-legacy .svg { flex: none; color: var(--ink3); }
+.pl-opts { margin-top: 10px; padding: 2px 12px; border-radius: var(--pop-r-sm); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.pl-opt { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 13px; }
+.pl-opt + .pl-opt { border-top: 1px solid var(--line); }
+.pl-opt > span:first-child { flex: 1; }
+.pl-exp { display: flex; align-items: center; gap: 6px; }
+.pl-date { width: 150px; height: 32px; flex: none; padding: 0 10px; font-size: 13px; color-scheme: inherit; }
+.pl-acts { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; }
+.pl-warn { color: var(--danger); font-weight: 500; }
+.spin.sm { width: 16px; height: 16px; border-width: 2px; flex: none; }
+.dialog.share .copy-line { margin-top: 0; }
+.dialog.share .copy-line .btn { flex: none; }
+/* Shared badges: icon on rows and cards, short label under album covers */
+.share-badge { display: inline-flex; }
+.share-tag { display: inline-flex; align-items: center; gap: 3px; vertical-align: -2px; }
+.share-tag .svg { width: 13px; height: 13px; }
+@media (max-width: 640px) {
+  .dialog.share .copy-line { flex-wrap: wrap; }
+  .dialog.share .copy-line code { flex-basis: 100%; }
+  .dialog.share .copy-line .btn:first-of-type { margin-left: auto; }
+  .pl-date { width: 136px; }
+}
