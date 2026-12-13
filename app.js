@@ -946,7 +946,10 @@ function searchView() {
   const rows = ent.off ? [] : ent.semDone || ent.lexDone;
   const loading = !ent.off && rows === undefined;
   const hits = [];
-  (rows || []).forEach((r) => { const x = it(r.file_id); if (!x || seen.has(x.id) || !live(x) || (x.lib === 'photos' && !mine(x))) return; seen.add(x.id); hits.push({ x, r }); });
+  // "Looks like" matches are a fallback: when tags or text already match the words, they only add near misses
+  // (a dog photo for "guinea pig"), so they show only when nothing else does
+  const exact = (rows || []).some((r) => r.matched !== 'looks');
+  (rows || []).filter((r) => !exact || r.matched !== 'looks').forEach((r) => { const x = it(r.file_id); if (!x || seen.has(x.id) || !live(x) || (x.lib === 'photos' && !mine(x))) return; seen.add(x.id); hits.push({ x, r }); });
   const files = byName.filter((x) => x.type === 'file').concat(hits.map((h) => h.x));
   SEARCH_IDS = files.map((x) => x.id);
   const n = byName.length + hits.length;
