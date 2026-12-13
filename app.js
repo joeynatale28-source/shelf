@@ -694,8 +694,8 @@ function updateToolbar() {
   const v = UI.route.view;
   const hideLayout = !UI.q && (v === 'photos' || v === 'trash');
   $('#layout-seg').hidden = hideLayout;
-  const photosV = !UI.q && v === 'photos', trashV = !UI.q && v === 'trash';
-  $('#tb-new').hidden = photosV || trashV; $('#tb-up').hidden = photosV || trashV; $('#tb-upp').hidden = !photosV;
+  const photosV = !UI.q && v === 'photos', trashV = !UI.q && v === 'trash', sharedV = !UI.q && v === 'shared';
+  $('#tb-new').hidden = photosV || trashV || sharedV; $('#tb-up').hidden = photosV || trashV || sharedV; $('#tb-upp').hidden = !photosV;
   $$('#layout-seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === UI.layout));
 }
 
@@ -710,6 +710,7 @@ function renderContent() {
   const vk = (UI.q ? 'q' : viewKey()) + '|' + UI.layout;
   if (vk !== lastView && lastView) { c.classList.remove('view-anim'); void c.offsetWidth; c.classList.add('view-anim'); }
   lastView = vk;
+  c.dataset.view = UI.q ? 'search' : r.view;
   if (!UI.loaded) return c.innerHTML = skeletonView();
   if (UI.q) return c.innerHTML = searchView();
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
