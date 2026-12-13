@@ -1,8 +1,10 @@
 /* Shelf smart search: the words the in-browser image model can tag a picture with.
    Each entry is "label" or "label: extra search words". The label goes into the prompt ("a photo of a dog");
    the extra words are stored with it, so "puppy", "pet" or "animal" also find a dog photo.
-   Change this list freely: bump VOCAB_VERSION and files are re-tagged in the background. */
-export const VOCAB_VERSION = 1;
+   "~label" is a catch-all the picture is compared against but never tagged with, so a logo or a close-up doesn't
+   get forced into the nearest real word. Change this list freely: bump VOCAB_VERSION (and VERSION in smart.js
+   to re-tag files already indexed). */
+export const VOCAB_VERSION = 2;
 
 export const OBJECTS = `
 dog: puppy pet animal; cat: kitten pet animal; bird: animal; parrot: bird animal; duck: bird animal; chicken: bird hen animal; owl: bird animal; eagle: bird animal; pigeon: bird animal; swan: bird animal; penguin: bird animal
@@ -25,6 +27,7 @@ coffee: cup drink cafe; tea: cup drink; wine: drink alcohol; beer: drink alcohol
 toy: toys; teddy bear: toy stuffed animal; doll: toy; lego: toy bricks; balloon: balloons party; gift: present wrapped gift birthday christmas; candle: candles; fireworks: celebration new year; flag
 money: cash bills; credit card: card payment; receipt: paper purchase; ticket: tickets; passport: travel document id; id card: identification card license; key: keys; tool: tools; scissors
 car interior: car dashboard; steering wheel: car
+~logo; ~icon; ~abstract pattern; ~plain background; ~text on a page; ~blurry photo; ~object
 `;
 
 export const SCENES = `
@@ -33,11 +36,12 @@ mountain: mountains hills hiking nature; forest: woods trees nature; field: gras
 sunset: sun evening dusk sky; sunrise: sun morning dawn sky; night sky: stars night; sky: clouds; rainbow: sky; storm: rain clouds weather; fog: mist weather; city: urban street buildings downtown; city at night: night lights urban; street: road city; highway: road cars; parking lot: cars
 kitchen: cooking home indoors; living room: home indoors couch; bedroom: home indoors bed; bathroom: home indoors; office: work desk indoors; classroom: school; school: classroom; library: books; gym: workout fitness exercise; stadium: sports arena; restaurant: dining food; cafe: coffee shop; bar: pub drinks; store: shop shopping; supermarket: grocery store shopping; mall: shopping; museum: art; church interior: church; hospital: medical; airport: travel flight; train station: travel; concert: music stage live show; party: celebration friends; wedding: bride groom celebration; graduation: school ceremony celebration; birthday party: birthday celebration party; christmas: holiday decorations; halloween: holiday costume pumpkin; picnic: outdoors food; camping: tent outdoors; road trip: car travel; amusement park: rides fun
 swim meet: swimming swimmer pool race sports; sports game: sports match team; playground: kids park; zoo: animals; aquarium: fish
+~close-up photo; ~photo of an animal; ~portrait photo; ~photo of an object; ~graphic design; ~plain background; ~indoor room; ~outdoor scene
 `;
 
 // What kind of picture it is. Screens and paper are what OCR reads best.
 export const KINDS = `
-photo: picture; screenshot: screen capture; document: paper page text; handwritten note: handwriting notes text; whiteboard: notes text; sign with text: sign text; poster: text; drawing: sketch art; painting: art artwork; cartoon: illustration animation; map; chart: graph; meme: funny text; text message conversation: chat messages screenshot text
+~photo; ~photo of an animal; ~photo of a person; ~photo of food; ~photo of a place; ~photo of an object; logo: brand icon; screenshot: screen capture; document: paper page text; handwritten note: handwriting notes text; whiteboard: notes text; sign with text: sign text; poster: text; drawing: sketch art; painting: art artwork; cartoon: illustration animation; map; chart: graph; meme: funny text; text message conversation: chat messages screenshot text
 `;
 
 // Kinds that likely hold text worth reading with OCR
@@ -47,6 +51,6 @@ export function parseVocab(src) {
   return src.split(/[;\n]/).map((s) => s.trim()).filter(Boolean).map((s) => {
     const i = s.indexOf(':');
     const label = (i < 0 ? s : s.slice(0, i)).trim();
-    return { label, extra: i < 0 ? '' : s.slice(i + 1).trim() };
+    return label.startsWith('~') ? { label: label.slice(1), extra: '', skip: true } : { label, extra: i < 0 ? '' : s.slice(i + 1).trim() };
   });
 }

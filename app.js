@@ -871,7 +871,7 @@ function smartWhy(r) {
 function searchStatus() {
   const SM = window.ShelfSmart; if (!SM) return '';
   const s = SM.status(); if (s.off || !s.left) return '';
-  return s.model && s.model.pct < 100 ? ` · Getting smart search ready (${s.model.pct}%)` : ` · Still reading ${s.left} ${s.left === 1 ? 'file' : 'files'}, more results may appear`;
+  return s.model && s.model.pct < 100 ? ` · Getting smart search ready (${s.model.pct}%)` : ` · Indexing ${s.left} more`;
 }
 const smartSkeleton = () => skelBlock(UI.layout === 'list' ? ['list', 3] : ['cgrid', 4]);
 function searchView() {
@@ -897,7 +897,7 @@ function searchView() {
     : hits.length ? `<div class="sec-h">Inside files and photos</div>${itemsBlock(hits.map((h) => h.x), { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
   return head + `<div id="smart-res">${named}${inside}</div>`;
 }
-function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Still reading).*$/, '') + searchStatus(); }
+function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Indexing \d+ more).*$/, '') + searchStatus(); }
 
 // ---------- Photos ----------
 function photoList(r) {
