@@ -61,6 +61,12 @@ const P = {
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7.4 4.5 4.5 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+  pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
+  vol: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  mute: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
+  full: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
+  unfull: '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
   check2: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
   fitW: '<path d="M4 5v14M20 5v14M7.5 12h9M10 9.5 7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>',
@@ -138,6 +144,23 @@ try { const raw = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); if (raw 
 function save() {} // data lives on the server; kept so callers read the same
 function saveCfg() { try { localStorage.setItem(SET_KEY, JSON.stringify(CFG)); localStorage.setItem(SYNC_KEY, JSON.stringify(SYNC)); } catch (e) {} }
 CFG = loadSettings(); saveCfg();
+
+// Last-known profile, storage and counts for this device, so a reload paints real values at once
+// (never placeholder text) and swaps in fresh numbers quietly. Cleared on sign-out.
+const BOOT_KEY = 'shelf.boot.v1';
+let BOOT = null;
+try { BOOT = JSON.parse(localStorage.getItem(BOOT_KEY) || 'null'); if (!BOOT || typeof BOOT !== 'object' || typeof BOOT.uid !== 'string') BOOT = null; } catch (e) { BOOT = null; }
+let bootT = null;
+function saveBoot(now) {
+  clearTimeout(bootT);
+  const write = () => { if (!S.me.id || !UI.loaded) return; try { localStorage.setItem(BOOT_KEY, JSON.stringify(BOOT)); } catch (e) { /* full storage: drop the cached shapes and try once more */ try { BOOT.shapes = {}; localStorage.setItem(BOOT_KEY, JSON.stringify(BOOT)); } catch (er) {} } };
+  if (!S.me.id || !UI.loaded) return;
+  const prev = BOOT && BOOT.uid === S.me.id ? BOOT : { shapes: {} };
+  BOOT = { ...prev, uid: S.me.id, name: S.me.name, email: S.me.email, bytes: S.usage.bytes, quota: S.usage.quota, trash: trashCountNow(), shapes: prev.shapes || {} };
+  if (now) write(); else bootT = setTimeout(write, 400);
+}
+// The session supabase-js keeps on this device (read synchronously, only to decide what to paint first)
+function storedUid() { try { const s = JSON.parse(localStorage.getItem('sb-kludemjewcxntajkyvly-auth-token') || 'null'); return (s && s.user && s.user.id) || (s && s.currentSession && s.currentSession.user && s.currentSession.user.id) || null; } catch (e) { return null; } }
 
 const UI = {
   route: { view: 'drive', id: 'root' }, q: '', layout: CFG.defaultLayout || 'grid',
@@ -227,9 +250,10 @@ async function loadAll() {
   shares.forEach((s) => { const a = s.album_id && albumBy[s.album_id]; if (a && s.kind === 'person') a.shares.push({ id: s.id, email: s.grantee_email, uid: s.grantee_id, perm: s.permission, name: (people[s.grantee_id] || {}).name || '' }); });
   const me = people[S.me.id]; if (me) S.me.name = me.name || S.me.email.split('@')[0];
   UI.loaded = true;
+  saveBoot();
   return true;
 }
-async function refreshUsage() { try { const u = await q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
+async function refreshUsage() { try { const u = await q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
 // Pick up changes made by other people (shares, revokes, edits) without a reload
 let syncing = false;
 async function sync() {
@@ -251,14 +275,20 @@ async function refreshAvatar() {
   const key = me.avatar || null;
   if (key === avatarKey) return;
   avatarKey = key;
-  const old = S.me.avatarUrl; let url = null;
+  const old = S.me.avatarUrl; let url = null, data = null;
   if (key) {
-    try { const { data, error } = await sb.storage.from('avatars').download(key.split('?')[0]); if (error) throw error; url = URL.createObjectURL(data); }
+    try { const r = await sb.storage.from('avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; url = URL.createObjectURL(data); }
     catch (e) { console.warn('avatar', e); avatarKey = null; }
   }
   if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
-  S.me.avatarUrl = url; if (old) URL.revokeObjectURL(old);
+  S.me.avatarUrl = url; if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
   renderSide(); if (SET && SET.sec === 'general') drawSettings();
+  // Keep a small copy for the next reload (the avatar is a 256 px WebP, a few KB)
+  if (BOOT && BOOT.uid === S.me.id) {
+    BOOT.avatarKey = key; BOOT.avatarData = null;
+    if (data && data.size < 120 * KB) { try { BOOT.avatarData = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(data); }); } catch (e) {} }
+    saveBoot(true);
+  }
 }
 function pickAvatar() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
@@ -384,15 +414,88 @@ function blobUrl(x) {
 }
 // Short-lived signed link for streaming (video, audio, PDF) and for downloads
 async function signedUrl(x, opts) { const d = await q(sb.storage.from(BUCKET).createSignedUrl(x.path, 600, opts)); return d.signedUrl; }
-const isrc = (x) => `data-fid="${x.id}"${BLOBS.has(x.id) ? ` src="${BLOBS.get(x.id)}"` : ''}`;
+// Thumbnails: an image already shown once is marked loaded in the markup, so redraws (view switch, sync) never blink.
+// FIT remembers how each picture is framed: logos and flat-background graphics are shown whole on their own
+// background color, photos are cropped around their busiest area (the subject).
+const SEEN = new Set(), FIT = new Map();
+function isrc(x, cls = '') {
+  const f = FIT.get(x.id);
+  const c = [cls, SEEN.has(x.id) && BLOBS.has(x.id) ? 'loaded' : '', f && f.fit ? 'fit' : ''].filter(Boolean).join(' ');
+  const st = f ? (f.fit ? `background:${f.bg}` : f.pos ? `object-position:${f.pos}` : '') : '';
+  return `data-fid="${x.id}"${BLOBS.has(x.id) ? ` src="${BLOBS.get(x.id)}"` : ''}${c ? ` class="${c}"` : ''}${st ? ` style="${st}"` : ''}`;
+}
+function analyze(im) {
+  const id = im.dataset.fid; if (!id) return;
+  if (FIT.has(id)) return applyFit(im, FIT.get(id));
+  let res = { fit: false, pos: '' };
+  try {
+    const w = im.naturalWidth, h = im.naturalHeight; if (!w || !h) return;
+    const N = 32, cv = document.createElement('canvas'); cv.width = cv.height = N;
+    const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0, N, N);
+    const d = g.getImageData(0, 0, N, N).data, px = (x, y) => { const k = (y * N + x) * 4; return [d[k], d[k + 1], d[k + 2], d[k + 3]]; };
+    const edge = []; for (let i = 0; i < N; i++) edge.push(px(i, 0), px(i, N - 1), px(0, i), px(N - 1, i));
+    const clear = edge.filter((p) => p[3] < 200).length / edge.length, solid = edge.filter((p) => p[3] >= 200);
+    const avg = [0, 1, 2].map((j) => solid.length ? solid.reduce((a, p) => a + p[j], 0) / solid.length : 0);
+    const flat = solid.filter((p) => Math.abs(p[0] - avg[0]) + Math.abs(p[1] - avg[1]) + Math.abs(p[2] - avg[2]) < 36).length / edge.length;
+    const r = w / h;
+    if (clear > 0.3) { // a cut-out logo: pick a backdrop its ink reads on
+      let L = 0, n = 0; for (let k = 0; k < d.length; k += 4) if (d[k + 3] > 128) { L += 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2]; n++; }
+      L = n ? L / n / 255 : 0.5;
+      res = { fit: true, bg: L < 0.5 ? '#F4F3EF' : L > 0.72 ? '#1C1C1C' : 'var(--wash)' };
+    } else if (flat > 0.82) res = { fit: true, bg: `rgb(${avg.map(Math.round).join(',')})` }; // logo / wordmark / screenshot on a plain background
+    else if (r > 3 || r < 1 / 3) res = { fit: true, bg: 'var(--wash)' }; // banners and very tall strips read better whole
+    else {
+      let sx = 0, sy = 0, sw = 0;
+      for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) { const a = px(x + 1, y), b = px(x - 1, y), u = px(x, y + 1), v = px(x, y - 1); const e = Math.abs(a[0] + a[1] + a[2] - b[0] - b[1] - b[2]) + Math.abs(u[0] + u[1] + u[2] - v[0] - v[1] - v[2]); sx += e * x; sy += e * y; sw += e; }
+      if (sw) { const k = (v) => Math.max(15, Math.min(85, Math.round(v / (N - 1) * 100))); res.pos = `${k(sx / sw)}% ${k(sy / sw)}%`; }
+    }
+  } catch (e) { /* unreadable pixels: plain centered crop */ }
+  FIT.set(id, res); applyFit(im, res);
+}
+function applyFit(im, f) { im.classList.toggle('fit', !!f.fit); im.style.background = f.fit ? f.bg : ''; im.style.objectPosition = !f.fit && f.pos ? f.pos : ''; }
 function hydrate(root = document) {
   $$('img[data-fid]:not([src])', root).forEach((img) => {
     if (img._h) return; img._h = 1;
     if (BLOBS.has(img.dataset.fid) || !io || img.closest('.viewer')) loadImg(img); else io.observe(img);
   });
+  $$('video[data-vid]:not([src])', root).forEach((v) => { if (v._h) return; v._h = 1; if (io) io.observe(v); else loadVid(v); });
 }
+// Video thumbnails: the first frame becomes a still picture (kept for the session); formats this browser can't play get a clean tile
+const POSTER = new Map(), VURL = new Map();
+// Video lengths, remembered on this device so the corner badge shows straight away next time
+const DUR_KEY = 'shelf.dur.v1';
+const DUR = new Map((() => { try { return Object.entries(JSON.parse(localStorage.getItem(DUR_KEY) || '{}')); } catch (e) { return []; } })());
+let durT = null;
+function noteDur(id, d) {
+  if (!isFinite(d) || d <= 0 || DUR.get(id) === Math.round(d * 10) / 10) return;
+  DUR.set(id, Math.round(d * 10) / 10);
+  document.querySelectorAll(`[data-vb="${id}"]`).forEach((b) => { b.innerHTML = vbadgeIn(id); });
+  clearTimeout(durT); durT = setTimeout(() => { try { localStorage.setItem(DUR_KEY, JSON.stringify(Object.fromEntries([...DUR].slice(-800)))); } catch (e) {} }, 500);
+}
+const vbadgeIn = (id) => `${ic('play', 'xs filled')}${DUR.get(id) ? `<i>${fmtDur(DUR.get(id))}</i>` : ''}`;
+const vbadge = (x) => `<span class="vbadge" data-vb="${x.id}">${vbadgeIn(x.id)}</span>`;
+async function videoUrl(x) { const c = VURL.get(x.id); if (c && c.t > Date.now() - 8 * 60e3) return c.u; const u = await signedUrl(x); VURL.set(x.id, { u, t: Date.now() }); return u; }
+function loadVid(v) {
+  const x = it(v.dataset.vid); if (!x) return;
+  const tile = v.closest('.ph, .thumb, .cover');
+  const bad = () => { if (tile) tile.classList.add('nofmt'); v.remove(); };
+  // If the storage server ever refuses the cross-origin frame grab, play it plainly (no still) before giving up
+  v.addEventListener('error', () => { if (v.hasAttribute('crossorigin') && v.src) { v.removeAttribute('crossorigin'); const u = v.src; v.removeAttribute('src'); v.load(); v.addEventListener('error', bad, { once: true }); v.src = u; } else bad(); }, { once: true });
+  v.addEventListener('loadedmetadata', () => noteDur(x.id, v.duration), { once: true });
+  v.addEventListener('loadeddata', () => {
+    try {
+      const cv = document.createElement('canvas'); const sc = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+      cv.width = Math.round(v.videoWidth * sc); cv.height = Math.round(v.videoHeight * sc); if (!cv.width) throw new Error('no frame');
+      cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+      cv.toBlob((b) => { if (!b) return v.classList.add('loaded'); const u = URL.createObjectURL(b); POSTER.set(x.id, u); const im = document.createElement('img'); im.src = u; im.alt = ''; im.className = 'loaded'; im.draggable = false; if (v.isConnected) v.replaceWith(im); }, 'image/jpeg', 0.82);
+    } catch (e) { v.classList.add('loaded'); } // the browser blocked reading the frame: keep the paused video as the thumbnail
+  }, { once: true });
+  videoUrl(x).then((u) => { v.src = u + '#t=0.1'; }, bad);
+}
+const vthumb = (x) => POSTER.has(x.id) ? `<img src="${POSTER.get(x.id)}" class="loaded" alt="" draggable="false">` : `<video data-vid="${x.id}" muted playsinline preload="metadata" crossorigin="anonymous" disablepictureinpicture></video>`;
+const fbTile = (x) => `<span class="m-fb">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}<b>${esc((x.name.split('.').pop() || '').toUpperCase())}</b></span>`;
 new MutationObserver((ms) => { if (ms.some((m) => m.addedNodes.length)) hydrate(); }).observe(document.body, { childList: true, subtree: true });
-const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); loadImg(e.target); } }), { rootMargin: '600px' }) : null;
+const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); if (e.target.tagName === 'VIDEO') loadVid(e.target); else loadImg(e.target); } }), { rootMargin: '400px' }) : null;
 function loadImg(img) { const x = it(img.dataset.fid); if (!x) return; blobUrl(x).then((u) => { img.src = u; }, () => { img.classList.add('broken', 'loaded'); }); }
 
 // ---------- Routing ----------
@@ -407,6 +510,15 @@ function parseHash() {
   }
   if (a === 's' && b) return { view: 'link', token: b };
   if (a === 'i' && b) return { view: 'item', id: b };
+  if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
+  return { view: 'drive', id: 'root' };
+}
+// The route from the address alone, before any data is here (for the first paint's skeletons)
+function rawRoute() {
+  const [a, b, c] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  if (!a) return CFG.startPage === 'photos' ? { view: 'photos', tab: 'library' } : { view: 'drive', id: 'root' };
+  if (a === 'drive') return { view: 'drive', id: b || 'root' };
+  if (a === 'photos') return b === 'album' && c ? { view: 'photos', tab: 'album', album: c } : { view: 'photos', tab: ['favorites', 'albums'].includes(b) ? b : 'library' };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
   return { view: 'drive', id: 'root' };
 }
@@ -429,6 +541,7 @@ async function redeem(token) {
 }
 function route() {
   if (!S.me.id) return; // signed out: the sign-in screen is showing
+  if (!UI.loaded) { UI.route = rawRoute(); document.body.classList.remove('side-open'); render(); $('#content').scrollTop = 0; return; }
   let r = parseHash();
   if (r.view === 'link') { $('#content').innerHTML = `<div class="empty"><b>Opening shared link…</b></div>`; return redeem(r.token); }
   if (r.view === 'item') {
@@ -451,10 +564,12 @@ const folderLabel = (id) => id === 'root' ? 'My Drive' : (it(id) ? it(id).name :
 
 // ---------- Render: sidebar ----------
 // Sidebar: Google Drive-style buttons. No folder tree: folders open from the grid and breadcrumbs.
+const trashCountNow = () => all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))).length;
 function renderSide() {
   queueMicrotask(noteView);
   const r = UI.route, q = UI.q;
-  const trashCount = all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))).length;
+  // Until the first load lands, the numbers come from this device's last visit (never a placeholder)
+  const trashCount = UI.loaded ? trashCountNow() : (BOOT && BOOT.uid === S.me.id ? BOOT.trash || 0 : 0);
   const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav ${sel ? 'sel' : ''}" data-go="${hash}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
   const u = used();
   $('#side').innerHTML = `
@@ -472,7 +587,7 @@ function renderSide() {
       <button class="storage-main" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used">
         <div class="row1">${ic('disk', 'sm')}<span>Storage</span></div>
         <div class="meter"><i style="width:${u > 0 ? Math.min(100, Math.max(1.5, u / QUOTA * 100)).toFixed(1) : 0}%"></i></div>
-        <small>${UI.loaded ? `${fmtSize(u)} of 15 GB used` : 'Loading…'}</small>
+        <small>${fmtSize(u)} of 15 GB used</small>
       </button>
     </div>
     <div class="me">
@@ -509,10 +624,16 @@ function updateToolbar() {
 
 // ---------- Render: content ----------
 function render() { renderSide(); updateToolbar(); renderContent(); }
+let lastView = '';
 function renderContent() {
   queueMicrotask(noteView);
   const c = $('#content'); const r = UI.route; imgN = 0;
   updateToolbar();
+  // A new section or layout eases in; a refresh of the same view swaps in place with no motion
+  const vk = (UI.q ? 'q' : viewKey()) + '|' + UI.layout;
+  if (vk !== lastView && lastView) { c.classList.remove('view-anim'); void c.offsetWidth; c.classList.add('view-anim'); }
+  lastView = vk;
+  if (!UI.loaded) return c.innerHTML = skeletonView();
   if (UI.q) return c.innerHTML = searchView();
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);
@@ -520,6 +641,58 @@ function renderContent() {
   else if (r.view === 'starred') c.innerHTML = listPage('Starred', all().filter((x) => x.starred && mine(x) && live(x)), { emptyIcon: 'star', empty: 'No starred items', emptySub: 'Tap the star on a folder, or star any file, to find it here quickly.' });
   else if (r.view === 'recent') c.innerHTML = recentView();
   else if (r.view === 'trash') c.innerHTML = trashView();
+  rememberShape();
+}
+// ---------- Skeletons: the same boxes as the real page, so nothing moves when it lands ----------
+const viewKey = () => { const r = UI.route; return r.view === 'drive' ? 'drive/' + r.id : r.view === 'photos' ? 'photos/' + (r.tab === 'album' ? 'album/' + r.album : r.tab) : r.view; };
+// After a real render, note the page's shape (its header and how many cards of each kind) for the next first paint
+function rememberShape() {
+  if (!BOOT || BOOT.uid !== S.me.id || UI.q) return;
+  const c = $('#content'), out = [];
+  [...c.children].forEach((el) => {
+    const k = el.classList;
+    if (k.contains('page-head')) out.push(['head', el.outerHTML.replace(/data-act="[^"]*"/g, '').slice(0, 4000)]);
+    else if (k.contains('sec-h')) out.push(['sec', el.innerHTML.slice(0, 300)]);
+    else if (k.contains('fgrid')) out.push(['fgrid', el.children.length]);
+    else if (k.contains('cgrid')) out.push(['cgrid', el.children.length]);
+    else if (k.contains('pgrid')) out.push(['pgrid', el.children.length]);
+    else if (k.contains('agrid')) out.push(['agrid', el.children.length]);
+    else if (k.contains('list')) out.push(['list', el.querySelectorAll('.lrow').length, k.contains('trash') ? 1 : 0, (el.querySelector('.lhead') || {}).outerHTML || '']);
+    else if (k.contains('selbar')) {}
+    else out.push(['gap']); // empty state and anything else: leave the space blank until it's real
+  });
+  const key = viewKey() + '|' + UI.layout, sh = BOOT.shapes || (BOOT.shapes = {});
+  const j = JSON.stringify(out); if (sh[key] && JSON.stringify(sh[key]) === j) return;
+  delete sh[key]; sh[key] = out;
+  const ks = Object.keys(sh); if (ks.length > 40) ks.slice(0, ks.length - 40).forEach((x) => delete sh[x]);
+  saveBoot();
+}
+const SK = (w, cls = '') => `<span class="sk sk-line ${cls}" style="width:${w}"></span>`;
+function skelBlock(b) {
+  const n = (k) => Array.from({ length: Math.min(b[1], 60) }, (_, i) => k(i)).join('');
+  if (b[0] === 'head') return b[1];
+  if (b[0] === 'sec') return `<div class="sec-h">${b[1]}</div>`;
+  if (b[0] === 'fgrid') return `<div class="fgrid">${n((i) => `<div class="fcard sk-card"><span class="sk sk-ic"></span>${SK(30 + (i * 17) % 35 + '%')}</div>`)}</div>`;
+  if (b[0] === 'cgrid') return `<div class="cgrid">${n((i) => `<div class="card sk-card"><div class="thumb sk"></div><div class="card-b"><div class="t"><b>${SK(45 + (i * 23) % 40 + '%')}</b><span>${SK('38%', 'sm')}</span></div><span class="icon-btn sm"></span></div></div>`)}</div>`;
+  if (b[0] === 'pgrid') return `<div class="pgrid">${n(() => '<div class="ph sk"></div>')}</div>`;
+  if (b[0] === 'agrid') return `<div class="agrid">${n((i) => `<div class="album"><div class="cover sk"></div><b>${SK(40 + (i * 19) % 40 + '%')}</b><span>${SK('30%', 'sm')}</span></div>`)}</div>`;
+  if (b[0] === 'list') return `<div class="list ${b[2] ? 'trash' : ''}">${b[3] || ''}${n((i) => `<div class="lrow sk-card"><div class="n"><span class="sk sk-ic"></span>${SK(25 + (i * 13) % 30 + '%')}</div>${b[2] ? '' : `<div class="c">${SK('60%', 'sm')}</div>`}<div class="c">${SK('50%', 'sm')}</div><div class="c">${SK('45%', 'sm')}</div>${b[2] ? '<div class="acts"></div>' : '<span></span>'}</div>`)}</div>`;
+  return '';
+}
+function skeletonView() {
+  const r = UI.route, key = viewKey() + '|' + UI.layout;
+  let shape = BOOT && BOOT.uid === S.me.id && BOOT.shapes && BOOT.shapes[key];
+  if (!shape) {
+    const head = (t, sub) => ['head', `<div class="page-head"><div class="grow">${t}${sub ? `<div class="sub">${SK('140px', 'sm')}</div>` : ''}</div></div>`];
+    const title = r.view === 'drive' ? (r.id === 'root' ? `<nav class="crumbs"><span class="crumb cur">My Drive</span></nav>` : `<div class="crumbs">${SK('220px', 'lg')}</div>`) : `<h1>${({ photos: 'Photos', shared: 'Shared with me', starred: 'Starred', recent: 'Recent', trash: 'Trash' })[r.view] || ''}</h1>`;
+    const list = UI.layout === 'list' && r.view !== 'photos';
+    shape = r.view === 'photos' ? (r.tab === 'albums' ? [head(title), ['agrid', 4]] : [head(title, 1), ['sec', SK('70px', 'sm')], ['pgrid', 12]])
+      : r.view === 'trash' ? [head(title, 1), ['list', 4, 1, '']]
+      : list ? [head(title, r.view !== 'drive' && r.view !== 'starred'), ['list', 8, 0, '']]
+      : r.view === 'drive' ? [head(title), ['sec', 'Folders'], ['fgrid', 3], ['sec', 'Files'], ['cgrid', 8]]
+      : [head(title, r.view !== 'starred'), ['cgrid', 8]];
+  }
+  return `<div class="skel" inert aria-busy="true" aria-label="Loading">${shape.map(skelBlock).join('')}</div>`;
 }
 function sorted(list) {
   const { key, dir } = UI.sort;
@@ -534,30 +707,20 @@ function sorted(list) {
 }
 const dateWord = () => ({ trash: 'Deleted', shared: 'Shared' }[UI.q ? '' : UI.route.view] || 'Modified');
 const sortLabel = () => ({ name: 'Name', date: dateWord(), size: 'Size' }[UI.sort.key]);
-const sortBtn = () => `<button class="btn sm ghost" data-act="sort-menu">${sortLabel()} ${ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs')}</button>`;
+// In list view the column headers are the sort control, so this button only shows where the headers are hidden (phones)
+const sortBtn = (list = UI.layout === 'list') => `<button class="btn sm ghost sort-btn ${list ? 'list-dup' : ''}" data-act="sort-menu">${sortLabel()} ${ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs')}</button>`;
 
 function thumbHtml(x) {
-  if (x.kind === 'image') return `<img ${isrc(x)} alt="" loading="${imgN++ < 12 ? 'eager' : 'lazy'}" decoding="async" draggable="false">`;
+  if (x.kind === 'image') return `<img ${isrc(x)} alt="" loading="${imgN++ < 12 ? 'eager' : 'lazy'}" decoding="async" draggable="false">${fbTile(x)}`;
+  if (x.kind === 'video') return `${vthumb(x)}${fbTile(x)}${vbadge(x)}`;
   return docPreview(x);
 }
 let imgN = 0;
-// Miniature first-page previews for documents (never an empty box with one icon)
-const bars = (ws) => ws.map((w) => `<i style="width:${w}%"></i>`).join('');
+// Documents get a clean file-type tile (no made-up page content): the type's icon, its name and extension
+const KIND_LABEL = { pdf: 'PDF', doc: 'Document', sheet: 'Spreadsheet', slides: 'Slides', text: 'Text', audio: 'Audio', video: 'Video', zip: 'Archive', image: 'Image', file: 'File' };
 function docPreview(x) {
-  const ext = (x.name.includes('.') ? x.name.split('.').pop() : x.kind).toUpperCase();
-  if (x.kind === 'pdf') {
-    const body = (x.body || []).slice(0, 5);
-    return `<div class="mini page"><b>${esc(x.docTitle || displayName(x))}</b>${body.length ? body.map((t) => `<p>${esc(t)}</p>`).join('') : `<div class="bars">${bars([92, 80, 88, 60, 84, 72])}</div>`}</div><span class="ext">${esc(ext)}</span>`;
-  }
-  if (x.kind === 'text') {
-    const lines = (x.text || '').split('\n').slice(0, 9);
-    return `<div class="mini code">${lines.length && x.text ? lines.map((l) => `<span>${esc(l) || '&nbsp;'}</span>`).join('') : `<div class="bars">${bars([70, 90, 55, 80, 40])}</div>`}</div><span class="ext">${esc(ext)}</span>`;
-  }
-  if (x.kind === 'doc') return `<div class="mini page"><b>${esc(displayName(x))}</b><div class="bars">${bars([94, 88, 96, 70, 0, 90, 84, 92, 58])}</div></div><span class="ext">${esc(ext)}</span>`;
-  if (x.kind === 'sheet') return `<div class="mini page sheet"><table>${[0, 1, 2, 3, 4, 5].map((r) => `<tr>${[0, 1, 2, 3].map((c) => r === 0 ? `<th>${'ABCD'[c]}</th>` : `<td>${c === 0 ? 'Row ' + r : ((r * 7 + c * 13) % 90 + 10)}</td>`).join('')}</tr>`).join('')}</table></div><span class="ext">${esc(ext)}</span>`;
-  if (x.kind === 'slides') return `<div class="mini slide"><b>${esc(displayName(x))}</b><div class="bars">${bars([60, 45])}</div></div><span class="ext">${esc(ext)}</span>`;
-  const what = { audio: 'Audio', video: 'Video', zip: 'Archive' }[x.kind] || 'File';
-  return `<div class="mini type"><div class="type-h">${ic(x.kind === 'image' ? 'image' : x.kind, 'sm')}<span>${esc(what)}</span></div><b>${esc(displayName(x))}</b><div class="bars">${bars([80, 64, 72])}</div><small>${fmtSize(x.size)}</small></div><span class="ext">${esc(ext)}</span>`;
+  const ext = (x.name.includes('.') ? x.name.split('.').pop() : '').toUpperCase().slice(0, 6);
+  return `<div class="ftile k-${x.kind}"><span class="ft-ic">${ic(x.kind, 'lg')}</span><span class="ft-l">${esc(ext || KIND_LABEL[x.kind] || 'File')}</span></div>`;
 }
 function starBtn(id, on, label, act = 'star') {
   return `<button class="star-btn ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(label)} ${on ? 'from' : 'to'} Starred" title="${on ? 'Starred' : 'Star'}">${ic('star', on ? 'filled' : '')}</button>`;
@@ -577,7 +740,7 @@ function fileCard(x, sub) {
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div></div>`;
 }
 function listRow(x, opts = {}) {
-  const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' ? `<img class="mini-img" ${isrc(x)} alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
+  const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' ? `<img ${isrc(x, 'mini-img')} alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
   const n = x.type === 'folder' ? kids(x.id).filter(live).length : 0;
   const size = x.type === 'folder' ? (n === 1 ? '1 item' : `${n} items`) : fmtSize(x.size);
   const where = (opts.where ? ` · ${esc(whereLabel(x))}` : '') + (opts.whyList && opts.whyList(x) ? ` · ${opts.whyList(x)}` : '');
@@ -641,7 +804,7 @@ function recentView() {
 }
 function trashView() {
   const list = sorted(trashList());
-  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">Restore items, or delete them forever</div></div>${sortBtn()}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
+  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">Restore items, or delete them forever</div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
   if (!list.length) return head + emptyHtml('trash', 'Trash is empty', 'Deleted files and folders wait here until you delete them forever.');
   const h = (key, label) => `<button data-act="sort" data-k="${key}" class="${UI.sort.key === key ? 'on' : ''}">${label}${UI.sort.key === key ? ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs') : ''}</button>`;
   return head + `<div class="list trash"><div class="lhead">${h('name', 'Name')}${h('date', 'Deleted')}${h('size', 'Size')}<span></span></div>${list.map((x) => `
@@ -669,10 +832,7 @@ function searchStatus() {
   const s = SM.status(); if (s.off || !s.left) return '';
   return s.model && s.model.pct < 100 ? ` · Getting smart search ready (${s.model.pct}%)` : ` · Still reading ${s.left} ${s.left === 1 ? 'file' : 'files'}, more results may appear`;
 }
-function smartSkeleton() {
-  if (UI.layout === 'list') return `<div class="list skel-list" aria-hidden="true">${[0, 1, 2].map(() => '<div class="lrow skel"><div class="n"><i class="sk sk-ic"></i><span class="nt"><i class="sk sk-t"></i><i class="sk sk-s"></i></span></div></div>').join('')}</div>`;
-  return `<div class="cgrid" aria-hidden="true">${[0, 1, 2, 3].map(() => '<div class="card skel"><div class="thumb sk"></div><div class="card-b"><div class="t"><i class="sk sk-t"></i><i class="sk sk-s"></i></div></div></div>').join('')}</div>`;
-}
+const smartSkeleton = () => skelBlock(UI.layout === 'list' ? ['list', 3] : ['cgrid', 4]);
 function searchView() {
   const q = UI.q.toLowerCase();
   const pool = searchPool();
@@ -706,16 +866,16 @@ function photoList(r) {
 }
 function photoTile(x, i = 99, noPick) {
   return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
-    <img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">
+    ${x.kind === 'video' ? `${vthumb(x)}${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">`}${fbTile(x)}
     ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
     ${x.starred && mine(x) ? ic('heart', 'fav filled') : ''}</div>`;
 }
-// Album cover tile: the star sits on the cover (owner only); shared albums say who shared them.
+// Album cover tile: auto collage; the star sits on the cover (owner only); shared albums say who shared them.
 function albumTile(a) {
-  const ps = a.photos.map(it).filter((x) => x && live(x)); const cover = ps[0]; const own = ownAlbum(a);
-  const sub = own ? `${ps.length} ${ps.length === 1 ? 'photo' : 'photos'}${a.shares.length ? ' · Shared' : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
-  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}"><div class="cover">${cover ? `<img ${isrc(cover)} alt="" loading="lazy" decoding="async">` : ic('album', 'lg')}
-    ${own ? starBtn(a.id, a.starred, a.name, 'album-star') : `<span class="shared-tag" title="Shared with you">${ic('shared')}</span>`}</div>
+  const ps = a.photos.map(it).filter((x) => x && live(x)); const own = ownAlbum(a);
+  const sub = own ? `${countLabel(ps)}${a.shares.length ? ' · Shared' : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
+  const cover = albumCover(ps).replace(/<\/div>\s*$/, `${own ? starBtn(a.id, a.starred, a.name, 'album-star') : `<span class="shared-tag" title="Shared with you">${ic('shared')}</span>`}</div>`);
+  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}">${cover}
     <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
 }
 function photosView(r) {
@@ -740,16 +900,16 @@ function photosView(r) {
     if (!a) return `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button></nav></div></div>` + emptyHtml('album', 'Album not available', 'It was deleted, or you no longer have access to it.');
     const own = ownAlbum(a), edit = canEditAlbum(a);
     const who = own ? (a.shares.length ? ` · Shared with ${a.shares.length === 1 ? esc(a.shares[0].name || a.shares[0].email) : a.shares.length + ' people'}` : '') : ` · Shared by ${esc(personName(a.owner))} · ${edit ? 'You can edit' : 'You can view'}`;
-    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<button class="crumb cur" data-act="album-menu" data-id="${a.id}">${esc(a.name)} ${ic('chevD', 'xs')}</button></nav><div class="sub" style="padding-left:0">${list.length} ${list.length === 1 ? 'photo' : 'photos'}${who}</div></div>
+    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<button class="crumb cur" data-act="album-menu" data-id="${a.id}">${esc(a.name)} ${ic('chevD', 'xs')}</button></nav><div class="sub" style="padding-left:0">${countLabel(list)}${who}</div></div>
       ${own ? starBtn(a.id, a.starred, a.name, 'album-star').replace('star-btn', 'star-btn lg') : ''}
       ${own ? `<button class="btn" data-act="album-share" data-id="${a.id}">${ic('share')}Share</button>` : ''}
       ${edit ? `<button class="btn" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>` : ''}<button class="icon-btn" data-act="album-menu" data-id="${a.id}" aria-label="Album actions">${ic('more')}</button></div>`;
-    if (!list.length) return head + (edit ? emptyHtml('album', 'This album is empty', 'Add photos from your library.', `<button class="btn primary" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>`) : emptyHtml('album', 'This album is empty', 'Photos added to it will show up here.'));
+    if (!list.length) return head + (edit ? emptyHtml('album', 'This album is empty', 'Upload photos and videos straight into it, or pick some from your library.', `<button class="btn primary" data-act="album-upload" data-id="${a.id}">${ic('upload')}Upload here</button><button class="btn" data-act="album-pick" data-id="${a.id}">${ic('plus')}Choose from Photos</button>`) : emptyHtml('album', 'This album is empty', 'Photos added to it will show up here.'));
     const abar = own ? selbar : UI.sel.size ? `<div class="selbar"><b>${UI.sel.size} selected</b><button class="btn sm" data-act="sel-unalbum">${ic('minus')}Remove from album</button><button class="icon-btn sm" data-act="sel-clear" aria-label="Clear selection">${ic('x')}</button></div>` : '';
     return head + abar + `<div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i, !edit)).join('')}</div>`;
   }
   const favAlbums = r.tab === 'favorites' ? S.albums.filter((a) => a.starred && ownAlbum(a)) : [];
-  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} favorite ${list.length === 1 ? 'photo' : 'photos'}` : `${list.length} ${list.length === 1 ? 'photo' : 'photos'}`}</div></div>${tabs}</div>`;
+  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} favorite ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}</div></div>${tabs}</div>`;
   const albumsRow = favAlbums.length ? `<div class="sec-h">Starred albums</div><div class="agrid fav-albums">${favAlbums.map(albumTile).join('')}</div>${list.length ? '<div style="height:20px"></div>' : ''}` : '';
   if (!list.length && favAlbums.length) return head + albumsRow;
   if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('heart', 'No favorites yet', 'Tap the heart on a photo, or the star on an album, to add it here.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
@@ -758,6 +918,21 @@ function photosView(r) {
   let n = 0;
   return head + albumsRow + selbar + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${UI.sel.size ? 'selecting' : ''}">${g.l.map((x) => photoTile(x, n++)).join('')}</div>`).join('');
 }
+
+// Album covers build themselves from what's inside: one picture, two side by side, or a big one with two or three
+// beside it. Photos come first (logos and graphics last), newest additions don't reshuffle the first picks.
+const countLabel = (ps) => { const v = ps.filter((x) => x.kind === 'video').length, p = ps.length - v; return !ps.length ? 'Empty' : [p ? `${p} ${p === 1 ? 'photo' : 'photos'}` : '', v ? `${v} ${v === 1 ? 'video' : 'videos'}` : ''].filter(Boolean).join(' · '); };
+function mediaTile(x) {
+  return `<span class="ct">${x.kind === 'video' ? vthumb(x) + vbadge(x) : `<img ${isrc(x)} alt="" loading="lazy" decoding="async" draggable="false">`}${fbTile(x)}</span>`;
+}
+function albumCover(ps) {
+  if (!ps.length) return `<div class="cover empty-cover"><span class="ec-stack"><i></i><i></i><i>${ic('plus')}</i></span><small>Add photos</small></div>`;
+  const score = (x) => (x.kind === 'image' ? 0 : 1) + ((FIT.get(x.id) || {}).fit ? 2 : 0);
+  const pick = ps.map((x, i) => [x, i]).sort((a, b) => score(a[0]) - score(b[0]) || a[1] - b[1]).slice(0, 4).map((p) => p[0]);
+  const n = ps.length >= 4 ? 4 : ps.length >= 3 ? 3 : ps.length;
+  return `<div class="cover col-${n}">${pick.slice(0, n).map(mediaTile).join('')}</div>`;
+}
+const fmtDur = (t) => { t = Math.max(0, Math.round(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s2}` : `${m}:${s2}`; };
 
 // ---------- Toasts ----------
 function toast(text, undo) {
@@ -773,8 +948,17 @@ function toast(text, undo) {
 
 // ---------- Menus ----------
 let menuEl = null;
-function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } }
+function closeMenu() {
+  if (!menuEl) return;
+  const m = menuEl; menuEl = null;
+  if (m._anchor && m._anchor.setAttribute) m._anchor.setAttribute('aria-expanded', 'false');
+  if (calmMotion()) return m.remove();
+  m.classList.add('out'); m.style.pointerEvents = 'none'; setTimeout(() => m.remove(), 120);
+}
+// Menus open from their trigger and stay inside the viewport and inside the column they belong to (the sidebar's
+// menus never spill over the files, a card's menu never covers the sidebar). Clicking the trigger again closes it.
 function openMenu(at, items) {
+  if (menuEl && at && menuEl._anchor === at) return closeMenu();
   closeMenu();
   const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
   items.filter(Boolean).forEach((o) => {
@@ -791,18 +975,36 @@ function openMenu(at, items) {
     b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
     m.appendChild(b);
   });
-  document.body.appendChild(m); menuEl = m; m._ev = window.event;
-  const r = at.getBoundingClientRect ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
-  const mw = m.offsetWidth, mh = m.offsetHeight, vw = innerWidth, vh = innerHeight;
-  let x = at.getBoundingClientRect ? r.right - mw : r.left; let y = r.bottom + 4;
-  if (x < 8) x = Math.min(r.left, vw - mw - 8); if (x + mw > vw - 8) x = vw - mw - 8; if (x < 8) x = 8;
-  if (y + mh > vh - 8) y = Math.max(8, r.top - mh - 4);
-  m.style.left = x + 'px'; m.style.top = y + 'px';
+  const isEl = !!at.getBoundingClientRect;
+  // The column the trigger sits in bounds the menu: the sidebar (desktop), the files area, or the whole window
+  const col = isEl && at.closest ? at.closest('.side, .main, .settings, .dialog, .viewer') : null;
+  const side = !!col && col.classList.contains('side');
+  const cb = col && (side || col.classList.contains('main')) ? col.getBoundingClientRect() : { left: 0, right: innerWidth };
+  const lo = Math.max(8, cb.left + 8), hi = Math.min(innerWidth - 8, cb.right - 8);
+  m.style.maxWidth = Math.max(200, Math.min(300, hi - lo)) + 'px';
+  document.body.appendChild(m); menuEl = m; m._ev = window.event; m._anchor = isEl ? at : null;
+  if (isEl && at.setAttribute) at.setAttribute('aria-expanded', 'true');
+  const r = isEl ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
+  const mw = m.offsetWidth, mh = m.offsetHeight, vh = innerHeight;
+  // Prefer lining up with the trigger's right edge (cards) or left edge (sidebar, toolbar left side, right-clicks)
+  let x = !isEl || side ? r.left : r.right - mw;
+  if (x < lo) x = Math.min(r.left, hi - mw); if (x + mw > hi) x = hi - mw; if (x < lo) x = lo;
+  let y = r.bottom + 4, up = false;
+  if (y + mh > vh - 8) { if (r.top - mh - 4 >= 8) { y = r.top - mh - 4; up = true; } else y = Math.max(8, vh - 8 - mh); }
+  m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(y) + 'px';
+  // Grow out of the trigger
+  const ox = Math.max(0, Math.min(mw, (isEl ? (r.left + r.right) / 2 : r.left) - x));
+  m.style.transformOrigin = `${Math.round(ox)}px ${up ? '100%' : '0'}`;
   const first = m.querySelector('.mi'); if (first) first.focus({ preventScroll: true });
 }
 
 // ---------- Dialogs ----------
 const layers = [];
+// Dialogs and Settings fade out (and sink slightly) instead of vanishing
+function dropLayer(wrap) {
+  if (calmMotion()) return wrap.remove();
+  wrap.classList.add('closing'); wrap.style.pointerEvents = 'none'; setTimeout(() => wrap.remove(), 170);
+}
 function openDialog({ title, body, foot, cls = '', onMount, onClose }) {
   const wrap = document.createElement('div');
   wrap.innerHTML = `<div class="scrim"></div><div class="dialog ${cls}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
@@ -810,7 +1012,7 @@ function openDialog({ title, body, foot, cls = '', onMount, onClose }) {
     <div class="dlg-b">${body}</div>${foot != null ? `<div class="dlg-f">${foot}</div>` : ''}</div>`;
   wrap.style.cssText = `position:relative;z-index:${100 + layers.length}`;
   $('#layer').appendChild(wrap);
-  const close = () => { if (!wrap.isConnected) return; wrap.remove(); layers.splice(layers.indexOf(entry), 1); onClose && onClose(); };
+  const close = () => { if (!wrap.isConnected || wrap.classList.contains('closing')) return; dropLayer(wrap); layers.splice(layers.indexOf(entry), 1); onClose && onClose(); };
   const entry = { close, el: wrap };
   layers.push(entry);
   wrap.querySelector('.scrim').onclick = close; wrap.querySelector('[data-x]').onclick = close;
@@ -1329,7 +1531,7 @@ function openViewer(ids, index, ctx = {}) {
 }
 function closeViewer() {
   if (!V) return;
-  const el = V.el; if (V.pdf) V.pdf.destroy();
+  const el = V.el; if (V.pdf) V.pdf.destroy(); if (V.video) V.video.destroy();
   const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null;
   // Fade out instead of vanishing
   if (calmMotion()) return el.remove();
@@ -1338,7 +1540,7 @@ function closeViewer() {
 function refreshViewer() { if (!V) return; V.ids = V.ids.filter((id) => it(id) && live(it(id))); if (!V.ids.length) return closeViewer(); V.index = Math.min(V.index, V.ids.length - 1); drawViewer(); }
 function stepViewer(d) { if (!V) return; const n = V.index + d; if (n < 0 || n >= V.ids.length) return; V.index = n; drawViewer(); }
 function stageHtml(x) {
-  if (x.kind === 'image') return `<img ${isrc(x)} alt="${esc(x.name)}">`;
+  if (x.kind === 'image') return `<img data-fid="${x.id}"${BLOBS.has(x.id) ? ` src="${BLOBS.get(x.id)}"` : ''} alt="${esc(x.name)}" draggable="false">`;
   const wait = `<div class="no-prev" data-stage><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>Loading…</span></div>`;
   if (x.kind === 'pdf' || (x.kind === 'text' && x.size <= 2 * MB) || x.kind === 'video' || x.kind === 'audio') return wait;
   const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', zip: 'archive', text: 'large text file' }[x.kind] || 'file';
@@ -1360,13 +1562,116 @@ async function fillStage(x) {
       V.pdf = ctl; el.replaceWith(ctl.root); ctl.start();
     }
     else if (x.kind === 'text') { const u = await blobUrl(x); const t = await (await fetch(u)).text(); if (still()) el.outerHTML = `<pre class="text-view">${esc(t)}</pre>`; }
-    else if (x.kind === 'video') { const u = await signedUrl(x); if (still()) el.outerHTML = `<video src="${esc(u)}" controls playsinline></video>`; }
+    else if (x.kind === 'video') {
+      if (V.video && V.video.id === id) { el.replaceWith(V.video.root); return; } // same video, viewer redrawn (star, info…): keep playing
+      const u = await videoUrl(x); if (!still()) return;
+      const pl = mountVideo(x, u); el.replaceWith(pl.root); V.video = pl;
+    }
     else if (x.kind === 'audio') { const u = await signedUrl(x); if (still()) el.innerHTML = `<div class="ring">${ic('audio', 'lg')}</div><b>${esc(x.name)}</b><audio src="${esc(u)}" controls style="margin-top:12px"></audio>`; }
   } catch (e) { if (still()) el.querySelector('span').textContent = errMsg(e); }
+}
+// ---------- Video player (Shelf's own controls: play/pause, scrub bar, time, volume, fullscreen) ----------
+function mountVideo(x, url) {
+  const root = document.createElement('div'); root.className = 'vplayer paused'; root.tabIndex = -1;
+  root.innerHTML = `<video playsinline preload="metadata"${POSTER.has(x.id) ? ` poster="${POSTER.get(x.id)}"` : ''}></video>
+    <button class="vp-big" data-p="toggle" aria-label="Play">${ic('play', 'filled')}</button>
+    <div class="vp-ctl">
+      <div class="vp-scrub" role="slider" aria-label="Seek" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span class="vp-track"><i class="vp-buf"></i><i class="vp-fill"></i></span><span class="vp-knob"></span><span class="vp-tip"></span></div>
+      <div class="vp-row">
+        <button class="vp-btn" data-p="toggle" aria-label="Play">${ic('play', 'filled')}</button>
+        <span class="vp-time"><b>0:00</b> / <span>${DUR.get(x.id) ? fmtDur(DUR.get(x.id)) : '0:00'}</span></span>
+        <span class="vp-grow"></span>
+        <button class="vp-btn" data-p="mute" aria-label="Mute">${ic('vol')}</button>
+        <input class="vp-vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <button class="vp-btn" data-p="full" aria-label="Full screen">${ic('full')}</button>
+      </div>
+    </div>`;
+  const v = root.querySelector('video'), scrub = root.querySelector('.vp-scrub'), fill = root.querySelector('.vp-fill'), buf = root.querySelector('.vp-buf'), knob = root.querySelector('.vp-knob'), tip = root.querySelector('.vp-tip');
+  const cur = root.querySelector('.vp-time b'), tot = root.querySelector('.vp-time span'), vol = root.querySelector('.vp-vol');
+  let dragging = false, hideT = null;
+  const vs = (() => { try { return JSON.parse(localStorage.getItem('shelf.vol') || 'null'); } catch (e) { return null; } })();
+  if (vs) { v.volume = vs.v; v.muted = !!vs.m; }
+  const dur = () => (isFinite(v.duration) ? v.duration : 0);
+  const paint = (t = v.currentTime) => {
+    const d = dur(), f = d ? Math.min(1, t / d) : 0;
+    fill.style.width = knob.style.left = (f * 100) + '%'; cur.textContent = fmtDur(t);
+    scrub.setAttribute('aria-valuenow', Math.round(t)); scrub.setAttribute('aria-valuetext', `${fmtDur(t)} of ${fmtDur(d)}`);
+  };
+  const paintBuf = () => { const d = dur(); if (!d || !v.buffered.length) return; buf.style.width = Math.min(100, v.buffered.end(v.buffered.length - 1) / d * 100) + '%'; };
+  const paintVol = () => { const m = v.muted || v.volume === 0; root.querySelector('[data-p="mute"]').innerHTML = ic(m ? 'mute' : 'vol'); root.querySelector('[data-p="mute"]').setAttribute('aria-label', m ? 'Unmute' : 'Mute'); vol.value = m ? 0 : v.volume; vol.style.setProperty('--v', (m ? 0 : v.volume) * 100 + '%'); };
+  const paintPlay = () => { const p = v.paused; root.classList.toggle('paused', p); $$('[data-p="toggle"]', root).forEach((b) => { b.setAttribute('aria-label', p ? 'Play' : 'Pause'); }); root.querySelector('.vp-btn[data-p="toggle"]').innerHTML = ic(p ? 'play' : 'pause', p ? 'filled' : ''); };
+  const wake = () => { root.classList.remove('idle'); clearTimeout(hideT); if (!v.paused && !dragging) hideT = setTimeout(() => root.classList.add('idle'), 2200); };
+  const toggle = () => { if (v.paused || v.ended) v.play().catch(() => {}); else v.pause(); };
+  const seekTo = (t) => { const d = dur(); if (!d) return; v.currentTime = Math.max(0, Math.min(d, t)); paint(v.currentTime); };
+  const atX = (cx) => { const r = scrub.getBoundingClientRect(); return Math.max(0, Math.min(1, (cx - r.left) / r.width)) * dur(); };
+  const fit = () => {
+    const host = root.parentElement; if (!host || !v.videoWidth || root.classList.contains('fs')) { root.style.width = root.style.height = ''; return; }
+    const cs = getComputedStyle(host), W = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = host.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const k = Math.min(W / v.videoWidth, H / v.videoHeight); if (!(k > 0)) return;
+    root.style.width = Math.floor(v.videoWidth * k) + 'px'; root.style.height = Math.floor(v.videoHeight * k) + 'px'; root.classList.add('sized');
+  };
+  const ro = 'ResizeObserver' in window ? new ResizeObserver(fit) : null;
+  requestAnimationFrame(() => { if (ro && root.parentElement) ro.observe(root.parentElement); });
+  v.addEventListener('loadedmetadata', () => { fit(); tot.textContent = fmtDur(dur()); scrub.setAttribute('aria-valuemax', Math.round(dur())); noteDur(x.id, dur()); paint(); });
+  v.addEventListener('timeupdate', () => { if (!dragging) paint(); });
+  v.addEventListener('progress', paintBuf);
+  v.addEventListener('play', () => { paintPlay(); wake(); }); v.addEventListener('pause', () => { paintPlay(); wake(); }); v.addEventListener('ended', () => { paintPlay(); root.classList.remove('idle'); });
+  v.addEventListener('volumechange', () => { paintVol(); try { localStorage.setItem('shelf.vol', JSON.stringify({ v: v.volume, m: v.muted })); } catch (e) {} });
+  v.addEventListener('waiting', () => root.classList.add('buffering')); v.addEventListener('playing', () => root.classList.remove('buffering'));
+  v.addEventListener('error', () => viewerFallback(root), { once: true });
+  v.addEventListener('click', toggle);
+  v.addEventListener('dblclick', () => root.querySelector('[data-p="full"]').click());
+  root.addEventListener('pointermove', wake); root.addEventListener('pointerleave', () => { if (!v.paused) root.classList.add('idle'); });
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-p]'); if (!b) return; e.stopPropagation(); wake();
+    const a = b.dataset.p;
+    if (a === 'toggle') toggle();
+    else if (a === 'mute') { if (v.muted || v.volume === 0) { v.muted = false; if (!v.volume) v.volume = 0.6; } else v.muted = true; }
+    else if (a === 'full') {
+      const fs = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fs) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+      else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+      else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen(); // iPhone: the system player
+    }
+  });
+  const onFs = () => { const on = (document.fullscreenElement || document.webkitFullscreenElement) === root; root.classList.toggle('fs', on); fit(); const b = root.querySelector('[data-p="full"]'); b.innerHTML = ic(on ? 'unfull' : 'full'); b.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen'); };
+  document.addEventListener('fullscreenchange', onFs); document.addEventListener('webkitfullscreenchange', onFs);
+  vol.addEventListener('input', () => { v.volume = +vol.value; v.muted = +vol.value === 0; });
+  // Scrub bar: press anywhere and drag; the picture follows while you drag
+  scrub.addEventListener('pointerdown', (e) => { if (!dur()) return; e.preventDefault(); dragging = true; scrub.setPointerCapture(e.pointerId); root.classList.add('scrubbing'); seekTo(atX(e.clientX)); });
+  scrub.addEventListener('pointermove', (e) => { const t = atX(e.clientX), r = scrub.getBoundingClientRect(); tip.textContent = fmtDur(t); tip.style.left = Math.max(18, Math.min(r.width - 18, e.clientX - r.left)) + 'px'; if (dragging) seekTo(t); });
+  const end = () => { if (!dragging) return; dragging = false; root.classList.remove('scrubbing'); wake(); };
+  scrub.addEventListener('pointerup', end); scrub.addEventListener('pointercancel', end);
+  scrub.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); seekTo(v.currentTime + (e.key === 'ArrowRight' ? 5 : -5)); } });
+  v.src = url; paintVol(); paintPlay();
+  return {
+    root, id: x.id,
+    // Space / K play-pause, J / L jump 10 s, M mute, F full screen (arrow keys keep moving between files)
+    key(e) {
+      if (e.target.closest && e.target.closest('input, textarea')) return false;
+      const k = e.key.toLowerCase();
+      if (k === ' ' || k === 'k') { e.preventDefault(); toggle(); wake(); return true; }
+      if (k === 'j' || k === 'l') { seekTo(v.currentTime + (k === 'l' ? 10 : -10)); wake(); return true; }
+      if (k === 'm') { root.querySelector('[data-p="mute"]').click(); return true; }
+      if (k === 'f') { root.querySelector('[data-p="full"]').click(); return true; }
+      return false;
+    },
+    destroy() { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {} document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); clearTimeout(hideT); if (ro) ro.disconnect(); },
+  };
+}
+// A file the browser can't show (HEIC in Chrome, some MOV codecs): a clean card with Download instead of a broken preview
+function viewerFallback(el) {
+  if (!V || !el.isConnected) return; const x = it(V.ids[V.index]); if (!x) return;
+  const what = x.kind === 'video' ? 'This browser can’t play this video format' : 'This browser can’t show this image format';
+  const box = document.createElement('div'); box.className = 'no-prev';
+  box.innerHTML = `<div class="ring">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}</div><b>${esc(x.name)}</b><span>${fmtSize(x.size)} · ${what}. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button>`;
+  el.replaceWith(box);
 }
 function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
   if (V.pdf && V.pdf.id !== x.id) { V.pdf.destroy(); V.pdf = null; }
+  if (V.video && V.video.id !== x.id) { V.video.destroy(); V.video = null; }
   const own = mine(x), isPhoto = x.lib === 'photos';
   const album = V.ctx.album && S.albums.find((a) => a.id === V.ctx.album);
   const loc = isPhoto ? 'Photos' : x.sharedWithMe && !x.parent ? 'Shared with me' : (x.parent === 'root' ? 'My Drive' : chain(x.parent).map((f) => f.name).join(' › '));
@@ -1423,7 +1728,7 @@ function drawViewer() {
 }
 function bindSwipe(el) {
   let sx = null, sy = 0;
-  el.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && e.target.closest('.v-stage') && !e.target.closest('.pdfv')) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } }, { passive: true });
+  el.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && e.target.closest('.v-stage') && !e.target.closest('.pdfv, .vp-ctl')) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } }, { passive: true });
   el.addEventListener('touchend', (e) => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy; sx = null; if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) stepViewer(dx < 0 ? 1 : -1); });
 }
 
@@ -1476,7 +1781,8 @@ function albumActions(aid, at) {
     { label: 'Remove from Shared with you', icon: 'x', danger: true, run: () => leaveAlbum(a) },
   ]);
   openMenu(at, [
-    { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
+    { label: 'Upload photos here', icon: 'upload', run: () => pickPhotos(aid) },
+    { label: 'Add from Photos', icon: 'plus', run: () => addPhotosDialog(aid) },
     { label: 'Share', icon: 'share', run: () => shareDialog(a) },
     { label: a.starred ? 'Remove from Favorites' : 'Add to Favorites', icon: 'star', run: () => starAlbum(aid) },
     { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
@@ -1495,9 +1801,11 @@ function renameAlbum(a) {
 function addPhotosDialog(aid) {
   const a = albumOf(aid); const pick = new Set();
   const list = photos();
-  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: `<p>Select photos from your library.</p><div class="pgrid" style="--thumb:110px">${list.map((x) => `<div class="ph ${a.photos.includes(x.id) ? 'on' : ''}" data-p="${x.id}" ${a.photos.includes(x.id) ? 'aria-disabled="true" style="opacity:.45;cursor:default"' : ''} role="button" tabindex="0"><img ${isrc(x)} alt="" loading="lazy" decoding="async"><span class="pick" style="opacity:1">${ic('check')}</span></div>`).join('')}</div>`,
-    foot: `<span class="note" id="ap-n">Nothing selected</span><button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Add</button>`,
+  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: list.length ? `<p>Select photos from your library.</p><div class="pgrid pick-grid">${list.map((x) => `<div class="ph ${a.photos.includes(x.id) ? 'on in-album' : ''}" data-p="${x.id}" ${a.photos.includes(x.id) ? 'aria-disabled="true"' : ''} role="button" tabindex="0">${x.kind === 'video' ? vthumb(x) + `${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="lazy" decoding="async">`}${fbTile(x)}<span class="pick">${ic('check')}</span></div>`).join('')}</div>` : '<p>Your Photos library is empty. Upload photos straight into this album instead.</p>',
+    foot: `<button class="btn ghost" data-upl>${ic('upload')}Upload new</button><span class="note" id="ap-n">${list.length ? 'Nothing selected' : ''}</span><button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Add</button>`,
     onMount: (d, close) => {
+      d.querySelector('[data-upl]').onclick = () => { close(); pickPhotos(aid); };
+      if (!list.length) return;
       const ok = d.querySelector('[data-ok]'), n = d.querySelector('#ap-n');
       d.querySelector('.pgrid').onclick = (e) => { const t = e.target.closest('[data-p]'); if (!t || t.getAttribute('aria-disabled')) return; const id = t.dataset.p; pick.has(id) ? pick.delete(id) : pick.add(id); t.classList.toggle('on'); ok.disabled = !pick.size; ok.textContent = pick.size ? `Add ${pick.size}` : 'Add'; n.textContent = pick.size ? `${pick.size} selected` : 'Nothing selected'; };
       ok.onclick = () => { close(); addToAlbum(aid, [...pick]); };
@@ -1585,6 +1893,8 @@ function kindOf(name, type = '') {
   if (type === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (type.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'flac', 'aac', 'ogg'].includes(ext)) return 'audio';
   if (type.startsWith('video/') || ['mp4', 'mov', 'webm', 'mkv', 'avi'].includes(ext)) return 'video';
+  if (['heif', 'heic', 'tif', 'tiff', 'jfif'].includes(ext)) return 'image';
+  if (['m4v', '3gp', 'hevc', 'mts', 'm2ts', 'wmv'].includes(ext)) return 'video';
   if (['xls', 'xlsx', 'csv', 'numbers', 'ods'].includes(ext)) return 'sheet';
   if (['doc', 'docx', 'pages', 'odt', 'rtf'].includes(ext)) return 'doc';
   if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return 'zip';
@@ -1603,17 +1913,23 @@ async function ensurePath(parent, dirs, made) {
   }
   return cur;
 }
-async function startUploads(entries, target = uploadTarget(), lib = 'drive') {
-  if (lib === 'photos') { entries = entries.filter((e) => /^image\//.test(e.file.type) || kindOf(e.file.name, e.file.type) === 'image'); if (!entries.length) return toast('Photos takes image files. Upload other files in Drive.'); entries = entries.map((e) => ({ ...e, path: [] })); }
+const isMedia = (f) => /^(image|video)\//.test(f.type) || ['image', 'video'].includes(kindOf(f.name, f.type));
+async function startUploads(entries, target = uploadTarget(), lib = 'drive', album = null) {
+  if (lib === 'photos') {
+    const n = entries.length; entries = entries.filter((e) => isMedia(e.file)).map((e) => ({ ...e, path: [] }));
+    if (!entries.length) return toast('Photos takes photos and videos. Upload other files in Drive.');
+    if (entries.length < n) toast(`Skipped ${n - entries.length} ${n - entries.length === 1 ? 'file that isn’t' : 'files that aren’t'} a photo or video`);
+  }
+  if (album && !(albumOf(album) && canEditAlbum(albumOf(album)))) album = null;
   if (!entries.length) return;
   const total = entries.reduce((a, e) => a + e.file.size, 0);
   if (it(target) && !mine(it(target))) { /* uploads into someone else's folder count toward their storage */ }
   else if (used() + total > QUOTA) return toast(`Not enough storage: these files need ${fmtSize(total)} and ${fmtSize(Math.max(0, QUOTA - used()))} is free`);
   const made = new Map(); const ups = [];
-  entries.forEach(({ file, path }) => { const u = { id: uid('up'), file, name: file.name, size: file.size, path, tgt: target, lib, dest: null, loaded: 0, state: 'queued' }; UI.uploads.push(u); ups.push(u); });
-  UI.upMin = false; UI.upTarget = target; UI.upLib = lib;
+  entries.forEach(({ file, path }) => { const u = { id: uid('up'), file, name: file.name, size: file.size, path, tgt: target, lib, album, dest: null, loaded: 0, state: 'queued' }; UI.uploads.push(u); ups.push(u); });
+  UI.upMin = false; UI.upTarget = target; UI.upLib = lib; UI.upAlbum = album;
   drawUploads();
-  toast(`Uploading ${entries.length} ${entries.length === 1 ? 'file' : 'files'} to ${lib === 'photos' ? 'Photos' : folderLabel(target)}`);
+  toast(`Uploading ${entries.length} ${entries.length === 1 ? 'file' : 'files'} to ${upWhere(lib, target, album)}`);
   try { for (const u of ups) u.dest = u.path.length ? await ensurePath(target, u.path, made) : target; }
   catch (e) { ups.forEach((u) => { if (!u.dest) { u.state = 'error'; u.err = errMsg(e); } }); }
   if (made.size) render();
@@ -1632,7 +1948,7 @@ async function uploadOne(u) {
   u.state = 'up'; drawUploads();
   let row = null;
   try {
-    const mime = u.file.type || 'application/octet-stream';
+    const mime = u.file.type || ({ mov: 'video/quicktime', mp4: 'video/mp4', m4v: 'video/x-m4v', heic: 'image/heic', heif: 'image/heif', webm: 'video/webm' })[(u.name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
     row = await q(sb.from('files').insert({ id: crypto.randomUUID(), folder_id: u.lib === 'photos' ? null : dbParent(u.dest), library: u.lib === 'photos' ? 'photos' : 'drive', name: u.name.slice(0, 255), size: u.size, mime }).select().single());
     if (u.state === 'canceled') throw new Error('Canceled');
     const headers = await authHeaders();
@@ -1655,6 +1971,11 @@ async function uploadOne(u) {
     if (kind === 'image') BLOBS.set(x.id, URL.createObjectURL(u.file));
     if (window.ShelfSmart) ShelfSmart.enqueue(x, u.file);
     if (x.lib !== 'photos') await applyDefaultLink(x);
+    // Uploaded from inside an album: it lands in Photos and in that album, in one step
+    if (u.album && x.lib === 'photos') {
+      const a = S.albums.find((y) => y.id === u.album);
+      if (a) { try { await q(sb.from('album_photos').insert({ album_id: a.id, file_id: x.id })); if (!a.photos.includes(x.id)) a.photos.push(x.id); } catch (e) { toast(`“${u.name}” is in Photos, but couldn’t be added to “${a.name}”`); } }
+    }
     u.state = 'done'; u.loaded = u.size;
     renderSide(); renderContent();
   } catch (e) {
@@ -1665,6 +1986,7 @@ async function uploadOne(u) {
   if (!UI.uploads.some((y) => y.state === 'up' || y.state === 'queued')) refreshUsage();
   pump();
 }
+const upWhere = (lib, target, album) => { const a = album && S.albums.find((x) => x.id === album); return a ? `“${a.name}”` : lib === 'photos' ? 'Photos' : folderLabel(target); };
 function cancelUpload(u) { if (u.state === 'done' || u.state === 'error') return; u.state = 'canceled'; if (u.xhr) u.xhr.abort(); }
 function drawUploads(progressOnly) {
   const box = $('#uploads');
@@ -1682,7 +2004,7 @@ function drawUploads(progressOnly) {
   box.innerHTML = `<div class="up-h"><b>${busy ? `Uploading ${Math.min(total, done + bad + 1)} of ${total}` : bad ? `${done} of ${total} uploaded · ${bad} failed` : `${total} ${total === 1 ? 'upload' : 'uploads'} complete`}</b>
       <button class="icon-btn sm" data-up-act="min" aria-label="${UI.upMin ? 'Expand' : 'Collapse'} uploads">${ic(UI.upMin ? 'chevU' : 'chevD')}</button>
       <button class="icon-btn sm" data-up-act="close" aria-label="${busy ? 'Cancel uploads' : 'Close'}">${ic('x')}</button></div>
-    <div class="up-sub">To ${UI.upLib === 'photos' ? 'Photos' : esc(folderLabel(UI.upTarget))}</div>
+    <div class="up-sub">To ${esc(upWhere(UI.upLib, UI.upTarget, UI.upAlbum))}${UI.upAlbum ? ' in Photos' : ''}</div>
     <div class="up-list">${UI.uploads.map((u) => `<div class="up-row ${u.state === 'done' ? 'done' : ''}" data-up="${u.id}" ${u.state === 'done' ? 'role="button" tabindex="0" title="Show file"' : ''}>${ic(kindOf(u.name, u.file.type), 'sm')}
       <div class="t"><b>${esc(u.name)}</b><span${u.state === 'error' ? ' style="color:var(--danger)"' : ''}>${status(u)}</span><div class="bar"><i style="width:${(u.loaded / (u.size || 1) * 100).toFixed(1)}%"></i></div></div>
       ${u.state === 'done' ? `<span class="ok">${ic('check2')}</span>` : u.state === 'up' || u.state === 'queued' ? `<button class="icon-btn sm" data-up-act="cancel" data-id="${u.id}" aria-label="Cancel ${esc(u.name)}">${ic('x')}</button>` : ''}</div>`).join('')}</div>`;
@@ -1697,7 +2019,9 @@ $('#uploads').addEventListener('click', (e) => {
     return;
   }
   const row = e.target.closest('.up-row.done');
-  if (row) { const u = UI.uploads.find((x) => x.id === row.dataset.up); const x = u && it(u.itemId); if (!x || !live(x)) return toast('That file is no longer in Drive'); go(x.parent && x.parent !== 'root' ? '#/drive/' + x.parent : '#/drive'); setTimeout(() => openFile(x.id), 40); }
+  if (row) { const u = UI.uploads.find((x) => x.id === row.dataset.up); const x = u && it(u.itemId); if (!x || !live(x)) return toast(u && u.lib === 'photos' ? 'That photo is no longer in Photos' : 'That file is no longer in Drive');
+    if (x.lib === 'photos') { const hash = u.album && S.albums.some((a) => a.id === u.album) ? '#/photos/album/' + u.album : '#/photos'; go(hash); setTimeout(() => { const list = photoList(UI.route); const i = list.findIndex((y) => y.id === x.id); openViewer(list.map((y) => y.id), Math.max(0, i), { album: UI.route.tab === 'album' ? UI.route.album : null }); }, 40); return; }
+    go(x.parent && x.parent !== 'root' ? '#/drive/' + x.parent : '#/drive'); setTimeout(() => openFile(x.id), 40); }
 });
 async function entriesFromDrop(dt) {
   const out = [];
@@ -1717,7 +2041,10 @@ async function entriesFromDrop(dt) {
 function uploadMenu(at) {
   openMenu(at, [{ head: `Upload to ${folderLabel(uploadTarget())}` }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'folderPlus', run: () => $('#pick-folder').click() }]);
 }
-$('#pick-photos').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: [] })), 'root', 'photos'); e.target.value = ''; });
+$('#pick-photos').addEventListener('change', (e) => { const al = UI.pickAlbum; UI.pickAlbum = null; startUploads([...e.target.files].map((file) => ({ file, path: [] })), 'root', 'photos', al); e.target.value = ''; });
+// Upload photos: inside an album they go straight into that album (and Photos)
+function pickPhotos(album = null) { UI.pickAlbum = album; $('#pick-photos').click(); }
+const curAlbum = () => !UI.q && UI.route.view === 'photos' && UI.route.tab === 'album' ? UI.route.album : null;
 $('#pick-files').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: [] }))); e.target.value = ''; });
 $('#pick-folder').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: (file.webkitRelativePath || file.name).split('/').slice(0, -1) }))); e.target.value = ''; });
 
@@ -1755,7 +2082,7 @@ document.addEventListener('drop', async (e) => {
   } else if (isFiles(e)) {
     e.preventDefault();
     const ok = t && t.dataset.drop !== 'trash' && (t.dataset.drop === 'root' || (it(t.dataset.drop) && mine(it(t.dataset.drop))));
-    if (UI.route.view === 'photos' && !UI.q) return startUploads(await entriesFromDrop(e.dataTransfer), 'root', 'photos');
+    if (UI.route.view === 'photos' && !UI.q) return startUploads(await entriesFromDrop(e.dataTransfer), 'root', 'photos', curAlbum());
     const target = ok ? t.dataset.drop : uploadTarget();
     startUploads(await entriesFromDrop(e.dataTransfer), target);
   }
@@ -1766,6 +2093,8 @@ document.addEventListener('drop', async (e) => {
 // preview right away; Discard (or closing without saving) puts the saved settings back.
 const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['about', 'About & data', 'info']];
 const MCP_URL = SB_URL + '/functions/v1/mcp';
+// Long addresses wrap only after a slash or dot, never in the middle of a word
+const urlBreaks = (u) => esc(u).replace(/([/.])(?=[^/])/g, '$1<wbr>');
 let SET = null, DRAFT = null;
 const cfgCopy = (c) => JSON.parse(JSON.stringify(c));
 const isDirty = () => !!DRAFT && (JSON.stringify(DRAFT.cfg) !== JSON.stringify(CFG) || DRAFT.name.trim() !== S.me.name);
@@ -1777,7 +2106,7 @@ function openSettings(sec = 'general') {
   wrap.innerHTML = `<div class="scrim"></div><div class="settings" role="dialog" aria-modal="true" aria-label="Settings"><nav class="settings-rail"></nav><div class="settings-pane"></div><button class="icon-btn settings-close" aria-label="Close settings">${ic('x')}</button></div>`;
   wrap.style.cssText = `position:relative;z-index:${100 + layers.length}`;
   $('#layer').appendChild(wrap);
-  const shut = () => { wrap.remove(); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); };
+  const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); };
   const close = () => {
     if (!isDirty()) return shut();
     openDialog({ title: 'Discard unsaved changes?', body: '<p>You changed settings without saving them.</p>',
@@ -1805,9 +2134,10 @@ function drawSettings() {
   const { wrap, sec } = SET;
   wrap.querySelector('.settings-rail').innerHTML = `<div class="sr-title">Settings</div>` + SECTIONS.map(([k, l, i]) => `<button class="nav ${k === sec ? 'sel' : ''}" data-sec="${k}" title="${l}">${ic(i)}<span class="lbl">${l}</span></button>`).join('');
   const pane = wrap.querySelector('.settings-pane');
-  const keep = pane.dataset.sec === sec ? pane.scrollTop : 0;
+  const same = pane.dataset.sec === sec, keep = same ? pane.scrollTop : 0;
   pane.dataset.sec = sec;
-  pane.innerHTML = `<div class="pane-inner">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, about: setAbout })[sec]()}</div>${saveBar()}`;
+  // Switching sections: the new one eases in from the top; redrawing the same section keeps its place with no motion
+  pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, about: setAbout })[sec]()}</div>${saveBar()}`;
   pane.scrollTop = keep;
   if (sec === 'connections' && !CONN.loaded && !CONN.loading) loadConnections();
 }
@@ -1846,8 +2176,9 @@ function setGeneral() {
     <div class="set-row"><div class="k"><b>Confirm before deleting forever</b><span>Ask first when you delete from Trash</span></div>${tog('confirmForever', c.confirmForever)}</div></div>`;
 }
 function breakdown() {
-  const cats = [['Photos', 'var(--accent)', (x) => x.kind === 'image'], ['Videos', 'var(--accent-ink)', (x) => x.kind === 'video'], ['Documents', '#ABABAB', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#6E6E6E', (x) => x.kind === 'audio'], ['Other', '#454545', () => true]];
-  const files = all().filter((x) => mine(x) && x.type === 'file'); const seen = new Set();
+  // Fixed, clearly different hues (not the accent, which can be any color, even white)
+  const cats = [['Photos', '#4C8DFF', (x) => x.kind === 'image'], ['Videos', '#A58BEF', (x) => x.kind === 'video'], ['Documents', '#E0AE57', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#4DBDB3', (x) => x.kind === 'audio'], ['Other', 'var(--ink3)', () => true]];
+  const files = every().filter((x) => mine(x) && x.type === 'file'); const seen = new Set();
   return cats.map(([n, c, f]) => { let s = 0; files.forEach((x) => { if (!seen.has(x.id) && f(x)) { seen.add(x.id); s += x.size || 0; } }); return { n, c, s }; });
 }
 function setStorage() {
@@ -1882,8 +2213,10 @@ const AIS = [
   { id: 'chatgpt', name: 'ChatGPT', re: /chatgpt|openai/i, logo: 'assets/ChatGPT-Logo.svg.webp', invert: true,
     steps: ['In ChatGPT, create a new connector.', 'Paste the address above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
 ];
+// Fetch the assistant logos early so Settings → Connections never shows empty tiles
+function preloadArt() { setTimeout(() => AIS.forEach((a) => { const im = new Image(); im.decoding = 'async'; im.src = a.logo; }), 800); }
 const aiFor = (name) => AIS.find((a) => a.re.test(name || '')) || null;
-const aiTile = (ai, small, label) => ai ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt=""${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
+const aiTile = (ai, small, label) => ai ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt="" decoding="async"${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
 const levelOf = (g) => g.can_delete ? 'Read, write and delete' : g.can_write ? 'Read and write' : 'Read only';
 const CONN = { loaded: false, loading: false, grants: [], oauth: null, log: [], err: '' };
 async function loadConnections() {
@@ -1933,15 +2266,15 @@ function setConnections() {
   }
   return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
   <div class="set-group"><div class="set-group-title">Shelf server address</div>
-    <div class="set-row stack"><div class="copy-line" style="margin-top:4px"><code class="wrap">${MCP_URL}</code><button class="btn" data-s="copy" data-v="${MCP_URL}">${ic('copy')}Copy</button></div></div></div>
+    <div class="set-row stack"><div class="copy-line" style="margin-top:4px"><code class="wrap url" title="${MCP_URL}">${urlBreaks(MCP_URL)}</code><button class="btn" data-s="copy" data-v="${MCP_URL}">${ic('copy')}Copy</button></div></div></div>
   <div class="set-group"><div class="set-group-title">Assistants</div>
     ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
-      : !CONN.loaded ? '<div class="set-row"><div class="k"><span>Loading…</span></div></div>' : rows}</div>
+      : !CONN.loaded ? AIS.map((ai) => `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}<span class="sk sk-line sm" style="width:72px"></span></b><span>${SK('180px', 'sm')}</span></div><span class="sk sk-pill"></span></div>`).join('') : rows}</div>
   <div class="set-group"><div class="set-group-title">Recent AI activity</div>
-    ${CONN.log.length ? CONN.log.slice(0, 8).map((l) => { const ai = aiFor(l.client_name); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(ai ? ai.name : (l.client_name || 'An AI connection'))} · ${fmtLong(ms(l.created_at))}</span></div></div>`; }).join('') : `<div class="set-row"><div class="k"><span>${CONN.loaded ? 'No AI activity yet.' : 'Loading…'}</span></div></div>`}</div>`;
+    ${CONN.log.length ? CONN.log.slice(0, 8).map((l) => { const ai = aiFor(l.client_name); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(ai ? ai.name : (l.client_name || 'An AI connection'))} · ${fmtLong(ms(l.created_at))}</span></div></div>`; }).join('') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
 }
 function openConnect(ai) {
-  openDialog({ title: `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Shelf server address</label><div class="copy-line"><code class="wrap">${MCP_URL}</code><button class="btn" data-c>${ic('copy')}Copy</button></div>
+  openDialog({ title: `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Shelf server address</label><div class="copy-line"><code class="wrap url" title="${MCP_URL}">${urlBreaks(MCP_URL)}</code><button class="btn" data-c>${ic('copy')}Copy</button></div>
     <ol class="ai-steps">${ai.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`,
     foot: '<button class="btn primary" data-cancel>Done</button>',
     onMount: (d) => { d.querySelector('[data-c]').onclick = () => copy(MCP_URL, 'Copied the Shelf address'); } });
@@ -2017,9 +2350,15 @@ function onAccent(hex) {
   const L = 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]);
   return (1.05 / (L + 0.05)) >= 3 ? '#FFFFFF' : '#141414';
 }
+const lumOf = (hex) => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || ''); if (!m) return 0; const lin = (v) => { v = parseInt(v, 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]); };
+const contrast = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// An accent too close to the theme's background (white on Light, near-black on Dark) gets outlines and a readable
+// stand-in wherever it would otherwise disappear: selected pills, the storage meter, switches, swatch rings.
 function applyAccent(hex) {
-  const r = document.documentElement.style;
+  const r = document.documentElement.style, light = document.documentElement.dataset.theme === 'light';
   r.setProperty('--accent', hex); r.setProperty('--on-accent', onAccent(hex));
+  const low = Math.min(contrast(hex, light ? '#F6F5F1' : '#121212'), contrast(hex, light ? '#FFFEFA' : '#1E1E1E')) < 1.6;
+  document.documentElement.dataset.accent = low ? 'low' : 'ok';
 }
 function applyTheme(t) {
   const light = t === 'light';
@@ -2048,8 +2387,14 @@ function settingsInput(e) {
 function settingsClick(e) {
   const t = e.target.closest('button'); if (!t || t.disabled) return;
   if (t.dataset.secGo) { SET.sec = t.dataset.secGo; return drawSettings(); }
-  if (t.dataset.seg) { DRAFT.cfg[t.dataset.seg] = t.dataset.v; applyCfg(); drawSettings(); return; }
-  if (t.dataset.tog) { const k = t.dataset.tog; DRAFT.cfg[k] = !DRAFT.cfg[k]; applyCfg(); drawSettings(); return; }
+  if (t.dataset.seg) {
+    DRAFT.cfg[t.dataset.seg] = t.dataset.v; applyCfg();
+    // Plain segmented controls switch in place (the pill slides); theme and accent redraw their previews
+    if (t.closest('.seg')) { $$('button', t.closest('.seg')).forEach((b) => { const on = b === t; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); syncBar(); }
+    else drawSettings();
+    return;
+  }
+  if (t.dataset.tog) { const k = t.dataset.tog; DRAFT.cfg[k] = !DRAFT.cfg[k]; applyCfg(); t.classList.toggle('on', DRAFT.cfg[k]); t.setAttribute('aria-checked', DRAFT.cfg[k]); syncBar(); return; }
   const a = t.dataset.s; if (!a) return;
   const x = t.dataset.id && it(t.dataset.id);
   if (a === 'save') saveSettings();
@@ -2180,7 +2525,7 @@ const ACT = {
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
   profile: (b) => openMenu(b, [{ head: S.me.email }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Storage', icon: 'disk', run: () => openSettings('storage') }, { sep: true }, { label: 'Sign out', icon: 'signout', run: signOut }]),
-  'upload-photos': () => $('#pick-photos').click(),
+  'upload-photos': () => pickPhotos(curAlbum()),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
   'sort-menu': (b) => openMenu(b, [{ head: 'Sort by' }, ...[['name', 'Name'], ['date', 'Date ' + dateWord().toLowerCase()], ['size', 'Size']].map(([k, l]) => ({ label: l, check: UI.sort.key === k, run: () => { if (UI.sort.key !== k) { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); } })), { sep: true }, { label: 'Ascending', icon: 'chevU', check: UI.sort.dir > 0, run: () => { UI.sort.dir = 1; renderContent(); } }, { label: 'Descending', icon: 'chevD', check: UI.sort.dir < 0, run: () => { UI.sort.dir = -1; renderContent(); } }]),
   sort: (b) => { const k = b.dataset.k; if (UI.sort.key === k) UI.sort.dir *= -1; else { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); },
@@ -2207,14 +2552,20 @@ const ACT = {
   'sel-unalbum': () => { const a = albumOf(UI.route.album); const ids = [...UI.sel]; UI.sel.clear(); removeFromAlbum(a, ids); },
   'new-album': () => newAlbum(),
   reload: () => location.reload(),
-  'album-add': (b) => addPhotosDialog(b.dataset.id),
+  'album-add': (b) => openMenu(b, [{ label: 'Upload from this device', icon: 'upload', run: () => pickPhotos(b.dataset.id) }, { label: 'Choose from Photos', icon: 'photos', run: () => addPhotosDialog(b.dataset.id) }]),
+  'album-upload': (b) => pickPhotos(b.dataset.id),
   star: (b) => star(b.dataset.id),
   'album-star': (b) => starAlbum(b.dataset.id),
   'album-share': (b) => { const a = albumOf(b.dataset.id); if (a) shareDialog(a); },
   'album-menu': (b) => albumActions(b.dataset.id, b),
+  'album-pick': (b) => addPhotosDialog(b.dataset.id),
 };
 document.addEventListener('click', (e) => {
-  if (menuEl && !e.target.closest('.menu') && menuEl._ev !== e) closeMenu();
+  if (menuEl && !e.target.closest('.menu') && menuEl._ev !== e) {
+    const onTrigger = menuEl._anchor && menuEl._anchor.contains(e.target);
+    closeMenu();
+    if (onTrigger) { e.preventDefault(); e.stopPropagation(); return; } // second click on the trigger just closes it
+  }
   if (e.target.closest('#layer, .menu, #uploads')) return;
   const a = e.target.closest('[data-act]');
   if (a && ACT[a.dataset.act]) { e.preventDefault(); e.stopPropagation(); return ACT[a.dataset.act](a, e); }
@@ -2243,6 +2594,7 @@ document.addEventListener('keydown', (e) => {
   const topViewer = V && layers[layers.length - 1] && layers[layers.length - 1].viewer;
   if (e.key === 'Escape' && menuEl) return closeMenu();
   if (topViewer && !menuEl && V.pdf && V.pdf.key(e)) return; // the PDF viewer's own keys (pages, zoom, search)
+  if (topViewer && !menuEl && V.video && V.video.root.isConnected && V.video.key(e)) return; // the video player's keys
   if (e.key === 'Escape') {
     if (menuEl) return closeMenu();
     if (layers.length) return layers[layers.length - 1].close();
@@ -2255,10 +2607,17 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('scroll', (e) => { if (menuEl && !(e.target.closest && e.target.closest('.menu'))) closeMenu(); }, true);
 addEventListener('resize', closeMenu);
-document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('broken', 'loaded'); }, true);
-document.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('loaded'); }, true);
+document.addEventListener('error', (e) => { const t = e.target; if (t.tagName !== 'IMG') return; t.classList.add('broken', 'loaded'); if (t.closest('.v-stage')) viewerFallback(t); }, true);
+function imgReady(im) {
+  if (im.dataset.fid && im.matches('.thumb img, .ph img, .cover img, img.mini-img')) analyze(im);
+  if (im.dataset.fid && BLOBS.has(im.dataset.fid)) SEEN.add(im.dataset.fid);
+  im.classList.add('loaded');
+}
+document.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') imgReady(e.target); }, true);
 // Images that finished before the listener saw them (cache) still get marked
-new MutationObserver(() => { $$('#content img:not(.loaded)').forEach((im) => { if (im.complete && im.naturalWidth) im.classList.add('loaded'); }); }).observe($('#content'), { childList: true, subtree: true });
+new MutationObserver(() => { $$('#content img:not(.loaded), #layer img:not(.loaded)').forEach((im) => { if (im.complete && im.naturalWidth) imgReady(im); }); }).observe(document.body, { childList: true, subtree: true });
+// The files area's scrollbar shows while scrolling, then fades away
+{ let st = null; const c = $('#content'); c.addEventListener('scroll', () => { c.classList.add('scrolling'); clearTimeout(st); st = setTimeout(() => c.classList.remove('scrolling'), 900); }, { passive: true }); }
 $('#side-scrim').onclick = () => document.body.classList.remove('side-open');
 addEventListener('hashchange', route);
 
@@ -2284,7 +2643,7 @@ function showAuth(mode = 'in', note = '') {
   const linkNote = localStorage.getItem(LINK_KEY) ? 'Sign in to open the item that was shared with you.' : '';
   const t = { in: ['Sign in to Shelf', linkNote || 'Your Drive and Photos, in one place.'], reset: ['Reset your password', 'We’ll email you a link to choose a new one.'], newpw: ['Choose a new password', 'At least 8 characters.'], sent: ['Check your email', note], loading: ['', ''] }[mode];
   AUTH.dataset.mode = mode;
-  if (mode === 'loading') { AUTH.innerHTML = `<div class="so-card">${BRAND}<p>Loading…</p></div>`; return; }
+  if (mode === 'loading') { AUTH.innerHTML = `<div class="boot-card">${BRAND}<span class="spin" role="progressbar" aria-label="Loading Shelf"></span></div>`; return; }
   AUTH.innerHTML = `<form class="so-card auth" novalidate>${BRAND}<h1>${t[0]}</h1><p>${esc(t[1])}</p>
     ${mode === 'sent' ? `<button type="button" class="btn primary wide" data-mode="in">Back to sign in</button>` : `
     ${mode !== 'newpw' ? `<label class="field-l" for="au-email">Email</label><input id="au-email" class="inp" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>` : ''}
@@ -2315,7 +2674,7 @@ function showAuth(mode = 'in', note = '') {
   };
   setTimeout(() => { const i = AUTH && AUTH.querySelector('input'); if (i) i.focus(); }, 30);
 }
-function hideAuth() { if (AUTH) { AUTH.remove(); AUTH = null; } }
+function hideAuth() { if (!AUTH) return; const a = AUTH; AUTH = null; if (calmMotion()) return a.remove(); a.classList.add('out'); setTimeout(() => a.remove(), 220); }
 const recovering = () => !!AUTH && AUTH.dataset.mode === 'newpw';
 async function signOut() {
   closeMenu(); layers.slice().reverse().forEach((l) => l.close());
@@ -2323,26 +2682,51 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
 }
 function clearData() {
-  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); if (S.me.avatarUrl) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); peopleCache = null;
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); peopleCache = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
   if (window.ShelfSmart) ShelfSmart.reset();
 }
+// The boot screen (logo + spinner, in index.html) covers the page until Shelf knows what to show, then fades out once.
+function hideBoot() { const b = $('#boot'); if (!b || b.classList.contains('out')) return; b.classList.add('out'); setTimeout(() => b.remove(), 260); }
+// Same account as last time on this device: paint the app right away with the cached name, storage and counts,
+// and skeletons where the files go. Fresh data replaces them in place when it arrives.
+function useBoot(id) {
+  const c = BOOT && BOOT.uid === id && BOOT.name ? BOOT : null; if (!c) return false;
+  S.me.name = c.name; if (!S.me.email) S.me.email = c.email || '';
+  S.usage = { bytes: Number(c.bytes) || 0, quota: Number(c.quota) || QUOTA };
+  if (c.avatarData && c.avatarKey) { S.me.avatarUrl = c.avatarData; avatarKey = c.avatarKey; }
+  if (SYNC.uid === id && SYNC.view) applyView(SYNC.view);
+  return true;
+}
+function warmStart() {
+  const id = storedUid(); if (!id) return false;
+  S.me = { id, email: '', name: '', warm: true };
+  if (!useBoot(id)) { S.me = { id: null, email: '', name: '' }; return false; }
+  UI.route = rawRoute(); render(); const b = $('#boot'); if (b) b.remove(); // the app itself is the first paint
+  return true;
+}
 async function enterApp(user) {
   if (!user) return;
-  if (S.me.id === user.id) { if (!recovering()) hideAuth(); return; }
-  clearData();
-  S.me = { id: user.id, email: user.email || '', name: (user.user_metadata && user.user_metadata.display_name) || (user.email || '').split('@')[0] };
-  if (!recovering()) hideAuth(); render(); $('#content').innerHTML = `<div class="empty"><b>Loading your Drive…</b></div>`;
+  const warm = S.me.id === user.id && S.me.warm;
+  if (S.me.id === user.id && !warm) { if (!recovering()) hideAuth(); return; }
+  let known = warm;
+  if (warm) { S.me.warm = false; S.me.email = user.email || S.me.email; }
+  else { clearData(); S.me = { id: user.id, email: user.email || '', name: '' }; known = useBoot(user.id); }
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   const pend = localStorage.getItem(LINK_KEY); if (pend) { localStorage.removeItem(LINK_KEY); if (!/^#\/s\//.test(location.hash)) history.replaceState(null, '', '#/s/' + pend); }
+  // First visit on this device: keep the clean loading screen until your name and files are here
+  if (known) { if (!recovering()) hideAuth(); if (!warm) { UI.route = rawRoute(); render(); } hideBoot(); }
+  else if (!recovering() && !$('#boot')) showAuth('loading');
   try { await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
-  catch (e) { $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
+  catch (e) { if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
   route();
+  if (!recovering()) hideAuth(); hideBoot();
   loadBanner();
   maybeConsent();
   if (window.ShelfSmart) ShelfSmart.init({ sb, me: () => S.me, item: it, myFiles: () => every().filter((x) => x.type === 'file' && mine(x) && !x.trashed), fetchObject, loadPdfjs, pdfAbs, busy: () => UI.uploads.some((u) => u.state === 'up'), onStatus: onSmartStatus });
+  setTimeout(() => { if (S.me.id && !CONN.loaded && !CONN.loading) loadConnections(); }, 1500); // ready before Settings opens
 }
 // Uploads that never finished (closed tab, lost connection) leave a placeholder row: tidy up your own after a day
 async function cleanupStale() {
@@ -2354,17 +2738,18 @@ async function cleanupStale() {
   } catch (e) { console.warn('cleanup', e); }
 }
 function onAuth(ev, session) {
-  if (ev === 'PASSWORD_RECOVERY') return showAuth('newpw');
+  if (ev === 'PASSWORD_RECOVERY') { hideBoot(); return showAuth('newpw'); }
   if (session && session.user) { if (ev !== 'TOKEN_REFRESHED') enterApp(session.user); return; }
   if (ev === 'SIGNED_OUT' || ev === 'INITIAL_SESSION') {
-    const wasIn = !!S.me.id;
+    const wasIn = !!S.me.id && !S.me.warm;
     const m = location.hash.match(/^#\/s\/([^/]+)/); if (m) localStorage.setItem(LINK_KEY, decodeURIComponent(m[1]));
-    clearData(); showAuth('in');
+    BOOT = null; try { localStorage.removeItem(BOOT_KEY); } catch (e) {}
+    showAuth('in'); clearData(); hideBoot();
     if (wasIn) { history.replaceState(null, '', location.pathname); toast('Signed out'); }
   }
 }
 
 // ---------- Start ----------
-buildToolbar(); applyCfg(); showAuth('loading');
+buildToolbar(); applyCfg(); warmStart(); preloadArt();
 sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => onAuth(ev, session), 0); });
 })();
