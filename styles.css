@@ -997,7 +997,6 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 .pgrid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--thumb) * .9), 1fr)); gap: 3px; }
 .pgrid + .sec-h { margin-top: 22px; }
 .ph { border-radius: 4px; background: var(--panel); }
-.ph img { will-change: opacity; }
 .agrid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 20px 16px; }
 .album b { margin-top: 9px; font-size: 14px; }
 .pick-grid { --thumb: 120px; }
@@ -1283,3 +1282,32 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
   .dialog.share .copy-line .btn:first-of-type { margin-left: auto; }
   .pl-date { width: 136px; }
 }
+.pl-box { margin-top: 10px; padding: 4px 14px; border-radius: var(--r); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); }
+.pl-row { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.pl-row .k { flex: 1; min-width: 0; line-height: 1.35; }
+.pl-row .k b { display: block; font-weight: 500; }
+.pl-row .k span { display: block; font-size: 12.5px; color: var(--ink3); }
+.pl-date { width: 156px; height: 34px; flex: none; padding: 0 10px; font-size: 13px; color-scheme: inherit; }
+.pl-acts { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 0 8px; }
+.pl-pw { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 12px 14px; border-radius: var(--r); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
+.pl-pw .k { flex: 1 1 220px; min-width: 0; }
+.pl-pw .k b { display: block; font-weight: 600; }
+.pl-pw .k span { display: block; font-size: 12.5px; color: var(--ink2); }
+.pl-pw code { font: 600 15px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; color: var(--ink); user-select: all; }
+.pl-warn { margin-top: 8px; font-size: 12.5px; color: var(--danger); }
+@media (max-width: 640px) { .pl-row { flex-wrap: wrap; } .pl-row .k { flex: 1 1 100%; } .pl-row > :not(.k) { margin-left: auto; } }
+
+/* ---------- Performance: big grids stay smooth ---------- */
+/* Only tiles on screen (or about to be) shimmer; the rest of a long grid does no work each frame */
+.ph:not(.vis):not(.sk), .thumb:not(.vis), .cover .ct:not(.vis) { animation: none; }
+/* Tiles far off screen skip layout and paint until you scroll near them */
+.pgrid > .ph { content-visibility: auto; contain-intrinsic-size: auto 160px; }
+/* The thumbnail standing in for a preview while the full picture loads */
+.v-stage > img.pv-thumb { object-fit: contain; animation: none; }
+/* While a picture loads, its tile shows the file type and name (never a blank box); it fades out when the picture lands */
+.m-fb small { max-width: 86%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--ink3); }
+.ph > .m-fb, .thumb > .m-fb, .ct > .m-fb { display: flex; background: transparent; opacity: .75; }
+:is(img, video).loaded ~ .m-fb { display: none; }
+:is(img, video).broken ~ .m-fb, .nofmt > .m-fb { display: flex; opacity: 1; background: var(--wash); }
+body.compact .m-fb small, .cover .m-fb small { display: none; }
+.dupbadge { position: absolute; left: 6px; bottom: 6px; z-index: 1; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; border-radius: var(--pill); background: rgba(0, 0, 0, .58); color: #fff; font-size: 11px; font-weight: 600; pointer-events: none; }
