@@ -1954,6 +1954,7 @@ async function sharePeople() { if (!peopleCache) { try { peopleCache = await q(s
 function shareDialog(id) {
   const x = typeof id === 'object' ? id : it(id); if (!x) return;
   const isAlbum = x.type === 'album'; const own = isAlbum ? ownAlbum(x) : mine(x); let newPerm = CFG.defaultPerm; let busy = false;
+  const pub = { draft: null, revealed: '', busy: false }; // public link: the create form, and a password shown once
   const permLbl = (p) => p === 'edit' ? 'Editor' : 'Viewer';
   const key = isAlbum ? 'album_id' : x.type === 'folder' ? 'folder_id' : 'file_id';
   const myLevel = () => isAlbum ? (canEditAlbum(x) ? 'Editor' : 'Viewer') : (canEdit(x) ? 'Editor' : 'Viewer');
@@ -1972,7 +1973,8 @@ function shareDialog(id) {
       <datalist id="sh-people">${(peopleCache || []).map((p) => `<option value="${esc(p.email)}">${esc(p.display_name)}</option>`).join('')}</datalist><div class="err" id="sh-err"></div>` : `<p>Only the owner can change who has access.</p>`}
     <div class="group-t">People with access${own && x.shares.length ? ` · ${x.shares.length}` : ''}</div><div class="people">${people()}</div>
     ${isAlbum ? '' : `<div class="group-t" style="margin-bottom:8px">General access</div>${general()}
-    <div class="copy-line"><code title="${esc(shareUrl(x))}">${esc(shareUrl(x))}</code><button class="btn" data-copy>${ic('copy')}Copy link</button></div>`}`;
+    <div class="copy-line"><code title="${esc(shareUrl(x))}">${esc(shareUrl(x))}</code><button class="btn" data-copy>${ic('copy')}Copy link</button></div>`}
+    ${own ? pubBlock(x, pub) : ''}`;
   openDialog({ title: `Share “${x.name}”`, cls: 'wide', body: '<div id="sh-body"></div>', foot: `<span class="note">${own ? `No email is sent. They’ll find it in ${isAlbum ? 'Photos › Albums' : 'Shared with me'} when they sign in with that email.` : ''}</span><button class="btn primary" data-cancel>Done</button>`,
     onMount: (d) => {
       const host = d.querySelector('#sh-body');
@@ -1992,8 +1994,10 @@ function shareDialog(id) {
       };
       const removeP = (s) => run(async () => { await q(sb.from('shares').delete().eq('id', s.id)); x.shares.splice(x.shares.indexOf(s), 1); toast(`Removed ${s.name || s.email}. Their access ended now.`); }, 'Couldn’t remove access');
       const setPerm = (s, p) => run(async () => { await q(sb.from('shares').update({ permission: p }).eq('id', s.id)); s.perm = p; toast(`${s.name || s.email} can now ${p}`); }, 'Couldn’t change access');
+      host.addEventListener('change', (ev) => { if (ev.target.closest('[data-pl]')) pubAction(x, pub, ev.target.closest('[data-pl]'), () => draw()); });
       host.addEventListener('click', (ev) => {
         const t = ev.target.closest('button'); if (!t) return;
+        if (t.dataset.pl) { pubAction(x, pub, t, () => draw()); return; }
         if (t.hasAttribute('data-add')) addP();
         else if (t.hasAttribute('data-copy')) copy(shareUrl(x), 'Link copied');
         else if (t.hasAttribute('data-newperm')) openMenu(t, [{ label: 'Viewer', hint: 'Can view', check: newPerm === 'view', run: () => { newPerm = 'view'; draw(); } }, { label: 'Editor', hint: 'Can edit', check: newPerm === 'edit', run: () => { newPerm = 'edit'; draw(); } }]);
@@ -2009,6 +2013,90 @@ function shareDialog(id) {
       });
       draw(); setTimeout(() => { const e = host.querySelector('#sh-email'); if (e) e.focus(); }, 40);
       if (own && !peopleCache) sharePeople().then(() => draw());
+      if (own && !PUB.list) loadPub().then(() => draw());
+    } });
+}
+
+// ---------- Public links (no account needed) ----------
+// One public link per file, folder or album. It opens share.html, which shows only that item (and what's inside it)
+// through the Edge Function `share`. Everything is enforced by the server: public_link_* RPCs for the owner,
+// service-role-only functions for viewers. The password is made by the server and shown here once, never again.
+const PUB = { list: null, loading: null };
+function loadPub() {
+  if (!PUB.loading) PUB.loading = q(sb.rpc('public_link_list')).then((r) => { PUB.list = r || []; }, (e) => { console.warn('public links', e); PUB.list = PUB.list || []; }).finally(() => { PUB.loading = null; });
+  return PUB.loading;
+}
+const pubOf = (x) => (PUB.list || []).find((l) => l.item_id === x.id) || null;
+const pubUrl = (l) => `${new URL('share.html', appUrl()).href}#${l.token}`;
+const pubType = (x) => x.type === 'album' ? 'album' : x.type === 'folder' ? 'folder' : 'file';
+const dayVal = (iso) => { if (!iso) return ''; const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const todayVal = () => dayVal(new Date(Date.now() + 864e5).toISOString());
+// A date picked in the owner's time zone: the link works through the end of that day.
+const dayEnd = (v) => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 23, 59, 59, 999).toISOString(); };
+const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+function pubSummary(l) {
+  return [l.has_password ? 'Password on' : 'No password', l.allow_download ? 'Downloads on' : 'View only', l.expires_at ? `Expires ${fmtDay(l.expires_at)}` : 'No expiry'].join(' · ');
+}
+function pubBlock(x, pub) {
+  const what = x.type === 'album' ? 'this album and every photo in it, including ones added later' : x.type === 'folder' ? 'this folder and everything inside it, including things added later' : 'this file';
+  const head = '<div class="group-t" style="margin-bottom:8px">Public link</div>';
+  if (!PUB.list) return head + `<div class="linkbox"><span class="ring">${ic('globe')}</span><div class="k"><b>Public link</b><span>Loading…</span></div></div>`;
+  const l = pubOf(x);
+  const row = (k, b, sp, ctrl) => `<div class="pl-row" ${k ? `data-row="${k}"` : ''}><div class="k"><b>${b}</b><span>${sp}</span></div>${ctrl}</div>`;
+  const sw = (k, on) => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-pl="${k}" ${pub.busy ? 'disabled' : ''}></button>`;
+  if (!l && !pub.draft) return head + `<div class="linkbox"><span class="ring">${ic('globe')}</span><div class="k"><b>Off</b><span>Anyone with a public link can see ${what}, without a Shelf account. Nothing else in your Shelf is visible.</span></div><button class="btn sm" data-pl="new">Create link</button></div>`;
+  if (!l) {
+    const d = pub.draft;
+    return head + `<div class="pl-box">
+      ${row('', 'Allow downloads', d.dl ? 'People can view and download.' : 'View only: no download button, and Shelf refuses download requests.', sw('d-dl', d.dl))}
+      ${row('', 'Password', d.pw ? 'Shelf makes a strong password and shows it to you once.' : 'Anyone with the link can open it.', sw('d-pw', d.pw))}
+      ${row('', 'Expires', d.exp ? `Stops working after ${fmtDay(dayEnd(d.exp))}` : 'Works until you turn it off', `<input type="date" class="inp pl-date" data-pl="d-exp" min="${todayVal()}" value="${esc(d.exp || '')}" aria-label="Expiry date">`)}
+      <div class="pl-acts"><button class="btn ghost sm" data-pl="cancel">Cancel</button><button class="btn primary sm" data-pl="create" ${pub.busy ? 'disabled' : ''}>Create public link</button></div></div>`;
+  }
+  const dead = l.item_trashed ? '<div class="pl-warn">This is in Trash, so the link shows “not available” until you restore it.</div>' : '';
+  return head + `<div class="linkbox"><span class="ring on">${ic('globe')}</span><div class="k"><b>Anyone with the link</b><span>No Shelf account needed · ${esc(pubSummary(l))}</span></div></div>
+    <div class="copy-line"><code title="${esc(pubUrl(l))}">${esc(pubUrl(l))}</code><button class="btn" data-pl="copy">${ic('copy')}Copy link</button></div>${dead}
+    ${pub.revealed ? `<div class="pl-pw"><div class="k"><b>Password</b><span>Copy it now and send it to them separately. Shelf won’t show it again; you can only reset it.</span></div><code>${esc(pub.revealed)}</code><button class="btn sm" data-pl="copy-pw">${ic('copy')}Copy</button></div>` : ''}
+    <div class="pl-box">
+      ${row('', 'Allow downloads', l.allow_download ? 'People can view and download.' : 'View only: no download button, and Shelf refuses download requests.', sw('dl', l.allow_download))}
+      ${row('', 'Password', l.has_password ? 'People must enter the password before they see anything.' : 'Anyone with the link can open it.', `${l.has_password ? `<button class="btn sm ghost" data-pl="reset" ${pub.busy ? 'disabled' : ''}>Reset</button>` : ''}${sw('pw', l.has_password)}`)}
+      ${row('', 'Expires', l.expires_at ? `Stops working after ${fmtDay(l.expires_at)}` : 'Works until you turn it off', `${l.expires_at ? `<button class="btn sm ghost" data-pl="noexp" ${pub.busy ? 'disabled' : ''}>Clear</button>` : ''}<input type="date" class="inp pl-date" data-pl="exp" min="${todayVal()}" value="${esc(dayVal(l.expires_at))}" aria-label="Expiry date">`)}
+      <div class="pl-acts"><button class="btn sm danger" data-pl="revoke">${ic('x')}Turn off link</button></div></div>`;
+}
+async function pubAction(x, pub, t, redraw) {
+  const k = t.dataset.pl, l = pubOf(x);
+  const step = async (fn, what) => {
+    if (pub.busy) return; pub.busy = true; redraw();
+    try { await fn(); } catch (e) { fail(e, what); }
+    pub.busy = false; await loadPub(); redraw(); if (SET) drawSettings(); render();
+  };
+  if (k === 'new') { pub.draft = { dl: false, pw: false, exp: '' }; pub.revealed = ''; return redraw(); }
+  if (k === 'cancel') { pub.draft = null; return redraw(); }
+  if (k === 'd-dl' || k === 'd-pw') { pub.draft[k.slice(2)] = !pub.draft[k.slice(2)]; return redraw(); }
+  if (k === 'd-exp') { if (t.tagName === 'INPUT' && t.value !== (pub.draft.exp || '')) { pub.draft.exp = t.value; redraw(); } return; }
+  if (k === 'create') return step(async () => {
+    const d = pub.draft;
+    const r = await q(sb.rpc('public_link_create', { p_type: pubType(x), p_id: x.id, p_allow_download: d.dl, p_password: d.pw, p_expires_at: dayEnd(d.exp) }));
+    pub.draft = null; pub.revealed = r.password || '';
+    copy(`${new URL('share.html', appUrl()).href}#${r.token}`, r.password ? 'Public link copied. Copy the password too.' : 'Public link created and copied');
+  }, 'Couldn’t create the link');
+  if (!l) return;
+  if (k === 'copy') return copy(pubUrl(l), 'Public link copied');
+  if (k === 'copy-pw') return copy(pub.revealed, 'Password copied');
+  if (k === 'dl') return step(async () => { await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: { allow_download: !l.allow_download } })); toast(l.allow_download ? 'View only now. Downloads are blocked.' : 'Downloads are on'); }, 'Couldn’t change downloads');
+  if (k === 'exp') { if (t.tagName !== 'INPUT' || !t.value || t.value === dayVal(l.expires_at)) return; return step(async () => { await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: { expires_at: dayEnd(t.value) } })); toast(`Link expires after ${fmtDay(dayEnd(t.value))}`); }, 'Couldn’t set the expiry date'); }
+  if (k === 'noexp') return step(async () => { await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: { expires_at: null } })); toast('The link no longer expires'); }, 'Couldn’t clear the expiry date');
+  if (k === 'pw' && l.has_password) return step(async () => { await q(sb.rpc('public_link_password', { p_id: l.id, p_on: false })); pub.revealed = ''; toast('Password off. Anyone with the link can open it.'); }, 'Couldn’t turn off the password');
+  if (k === 'pw') return step(async () => { pub.revealed = await q(sb.rpc('public_link_password', { p_id: l.id, p_on: true })); toast('Password on. Copy it now: it won’t be shown again.'); }, 'Couldn’t turn on the password');
+  if (k === 'reset') return confirmDialog({ title: 'Reset the password?', text: 'Shelf makes a new password and shows it to you once. The old one stops working right away, and anyone viewing the link has to enter the new one.', ok: 'Reset password', danger: false,
+    run: () => step(async () => { pub.revealed = await q(sb.rpc('public_link_password', { p_id: l.id, p_on: true })); toast('New password made. Copy it now.'); }, 'Couldn’t reset the password') });
+  if (k === 'revoke') return pubRevoke(l, () => { pub.revealed = ''; redraw(); });
+}
+function pubRevoke(l, after) {
+  confirmDialog({ title: 'Turn off this public link?', text: `Anyone with the link to “${l.item_name}” loses access right away, even if they have it open. A new link would have a new address.`, ok: 'Turn off link',
+    run: async () => {
+      try { await q(sb.rpc('public_link_revoke', { p_id: l.id })); toast('Public link turned off'); } catch (e) { fail(e, 'Couldn’t turn off the link'); }
+      await loadPub(); if (after) after(); if (SET) drawSettings(); render();
     } });
 }
 
@@ -2328,7 +2416,16 @@ function setSharing() {
     <div class="set-row"><div class="k"><b>Default permission</b><span>Used when you add people to a file or folder</span></div>${seg('defaultPerm', c.defaultPerm, [['view', 'Viewer'], ['edit', 'Editor']])}</div>
     <div class="set-row"><div class="k"><b>Link access for new items</b><span>Applies to folders you create and files you upload</span></div>${seg('defaultLink', c.defaultLink, [['restricted', 'Restricted'], ['anyone', 'Anyone with link']])}</div></div>
   <div class="set-group"><div class="set-group-title">Shared by you · ${sharedByMe.length}</div>
-    ${sharedByMe.length ? sharedByMe.map((x) => `<div class="set-row">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${[x.shares.length ? `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}` : '', x.link === 'anyone' ? 'Anyone with the link' : ''].filter(Boolean).join(' · ')}</span></div><button class="btn sm" data-s="share" data-id="${x.id}">Manage</button></div>`).join('') : '<div class="set-row"><div class="k"><span>You haven’t shared anything yet.</span></div></div>'}</div>`;
+    ${sharedByMe.length ? sharedByMe.map((x) => `<div class="set-row">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${[x.shares.length ? `${x.shares.length} ${x.shares.length === 1 ? 'person' : 'people'}` : '', x.link === 'anyone' ? 'Anyone with the link' : ''].filter(Boolean).join(' · ')}</span></div><button class="btn sm" data-s="share" data-id="${x.id}">Manage</button></div>`).join('') : '<div class="set-row"><div class="k"><span>You haven’t shared anything yet.</span></div></div>'}</div>
+  ${setPublicLinks()}`;
+}
+function setPublicLinks() {
+  if (!PUB.list) { loadPub().then(() => { if (SET && SET.sec === 'sharing') drawSettings(); }); return `<div class="set-group"><div class="set-group-title">Public links</div><div class="set-row"><div class="k"><span>Loading…</span></div></div></div>`; }
+  const icon = (l) => l.item_type === 'folder' ? folderIc((it(l.item_id) || {}).color) : l.item_type === 'album' ? ic('album', 'fi') : ic(kindOf(l.item_name, l.item_kind), 'fi');
+  return `<div class="set-group"><div class="set-group-title">Public links · ${PUB.list.length}</div>
+    ${PUB.list.length ? PUB.list.map((l) => `<div class="set-row">${icon(l)}<div class="k"><b class="ell">${esc(l.item_name)}</b><span>${l.item_type === 'album' ? 'Album' : l.item_type === 'folder' ? 'Folder and everything in it' : 'File'} · ${esc(pubSummary(l))}${l.item_trashed ? ' · In Trash, not reachable' : ''}</span></div>
+      <button class="btn sm ghost" data-s="copy" data-v="${esc(pubUrl(l))}">${ic('copy')}Copy</button><button class="btn sm" data-s="pl-manage" data-lid="${l.id}">Manage</button><button class="btn sm danger" data-s="pl-revoke" data-lid="${l.id}">Turn off</button></div>`).join('')
+      : '<div class="set-row"><div class="k"><span>No public links. Make one from Share on any file, folder or album.</span></div></div>'}</div>`;
 }
 
 // Connections (MCP) = Daylight's "AI access" pane: one row per AI with its logo and live status, how to connect,
@@ -2532,6 +2629,12 @@ function settingsClick(e) {
   else if (a === 'trash') { trash(x.id); drawSettings(); }
   else if (a === 'empty') emptyTrash(() => SET && drawSettings());
   else if (a === 'share') shareDialog(x.id);
+  else if (a === 'pl-manage' || a === 'pl-revoke') {
+    const l = (PUB.list || []).find((y) => y.id === t.dataset.lid); if (!l) return;
+    if (a === 'pl-revoke') return pubRevoke(l);
+    const target = l.item_type === 'album' ? albumOf(l.item_id) : it(l.item_id);
+    if (target) shareDialog(target); else toast('Open it in your Drive or Photos to manage this link');
+  }
   else if (a === 'copy') copy(t.dataset.v, 'Copied');
   else if (a === 'conn-reload') { CONN.loaded = false; loadConnections(); drawSettings(); }
   else if (a === 'ai-connect') { const ai = AIS.find((y) => y.id === t.dataset.ai); if (ai) openConnect(ai); }
@@ -2812,7 +2915,7 @@ async function signOut() {
 }
 function clearData() {
   stopLive();
-  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); peopleCache = null;
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); peopleCache = null; PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
