@@ -10,6 +10,9 @@
 (function () {
   var seg = location.pathname.split('/').filter(Boolean)[0] || '';
   var base = /\.github\.io$/.test(location.hostname) && seg ? '/' + seg + '/' : '/';
+  // Public links: <site>/s/<code> opens the public page. Matched at any depth, so links keep working after a domain move.
+  var share = location.pathname.match(/\/s\/([A-Za-z0-9_-]{10,64})\/?$/);
+  if (share) { location.replace(base + 'share.html#' + share[1]); return; }
   if (/\/oauth\/consent\/?$/.test(location.pathname)) {
     var id = new URLSearchParams(location.search).get('authorization_id') || '';
     location.replace(base + '?oauth_consent=1' + (id ? '&authorization_id=' + encodeURIComponent(id) : ''));

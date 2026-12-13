@@ -12,3 +12,8 @@ window.SHELF_SETTINGS = () => ({
   theme: 'dark',
   accent: '#4C8DFF',
 });
+
+/* The address public share links start with: <this>/s/<code>. Empty = the address Shelf is open at.
+   When the custom domain is live, set it here (e.g. 'https://shelf.example.com'). Links only store the code,
+   so links already sent keep working on any address that serves Shelf. */
+window.SHELF_LINK_DOMAIN = '';
