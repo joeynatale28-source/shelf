@@ -3,7 +3,7 @@
    The model weights come from Hugging Face once, then the browser caches them. No file ever leaves the device:
    pictures are read here, and only the tags, colors and fingerprint go back to the page. */
 import { env, AutoTokenizer, AutoProcessor, CLIPTextModelWithProjection, CLIPVisionModelWithProjection, RawImage } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
-import { VOCAB_VERSION, OBJECTS, SCENES, KINDS, TEXTY, parseVocab } from './smart-vocab.js';
+import { VOCAB_VERSION, OBJECTS, SCENES, KINDS, TEXTY, parseVocab } from './smart-vocab.js?v=2';
 
 const MODEL = 'Xenova/mobileclip_s0';
 const LOGIT_SCALE = 100;
@@ -126,10 +126,10 @@ async function indexImage(blob) {
   const { image_embeds } = await vision(inputs);
   const emb = norm(image_embeds.data);
   const objs = softmaxScores(emb, vocab.objects), scenes = softmaxScores(emb, vocab.scenes), kinds = softmaxScores(emb, vocab.kinds);
-  const pick = (list, min, max) => list.filter((x, i) => x.p >= min || (i === 0 && x.p >= min / 2)).slice(0, max);
-  const tags = [...pick(objs, 0.15, 4), ...pick(scenes, 0.2, 2), ...kinds.slice(0, 1).filter((x) => x.p >= 0.35 && x.v.label !== 'photo')];
+  const pick = (list, min, max) => list.filter((x) => x.p >= min && !x.v.skip).slice(0, max);
+  const tags = [...pick(objs, 0.15, 4), ...pick(scenes, 0.25, 2), ...kinds.slice(0, 1).filter((x) => x.p >= 0.5 && !x.v.skip)];
   const colors = colorsOf(tiny.data);
-  const texty = tags.some((x) => TEXTY.includes(x.v.label)) || kinds.slice(0, 2).some((x) => TEXTY.includes(x.v.label) && x.p >= 0.25);
+  const texty = tags.some((x) => TEXTY.includes(x.v.label)) || kinds.slice(0, 2).some((x) => !x.v.skip && TEXTY.includes(x.v.label) && x.p >= 0.35);
   return {
     labels: tags.map((x) => [x.v.label, x.v.extra].filter(Boolean).join(' ')).join('; '),
     top: tags.map((x) => `${x.v.label} ${(x.p * 100).toFixed(0)}%`),
