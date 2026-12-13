@@ -409,8 +409,49 @@ async function fetchObject(x) {
 function blobUrl(x) {
   if (BLOBS.has(x.id)) return Promise.resolve(BLOBS.get(x.id));
   if (pending.has(x.id)) return pending.get(x.id);
-  const p = fetchObject(x).then((b) => { const u = URL.createObjectURL(b); BLOBS.set(x.id, u); pending.delete(x.id); return u; }, (e) => { pending.delete(x.id); throw e; });
+  const p = (x.kind === 'image' ? imageBlob(x) : fetchObject(x)).then((b) => { const u = URL.createObjectURL(b); BLOBS.set(x.id, u); pending.delete(x.id); return u; }, (e) => { pending.delete(x.id); throw e; });
   pending.set(x.id, p); return p;
+}
+// ---------- HEIC / HEIF (iPhone photos) ----------
+// Most browsers can't draw HEIC. Shelf turns it into a JPEG (long edge up to 2560 px) for thumbnails, covers and the
+// preview, and keeps that JPEG in this browser's cache, so each photo is converted once. The stored file is never
+// changed: Download still gives you the original HEIC. The decoder (vendor/heic-to, libheif in a worker) loads only
+// when a HEIC photo is first shown.
+const HEIC_CACHE = 'shelf-heic-v1', HEIC_MAX = 2560;
+const isHeicName = (x) => /^image\/hei[cf]/i.test(x.mime || '') || /\.(heic|heif)$/i.test(x.name || '');
+async function isHeicBlob(b) { try { const t = await b.slice(4, 12).text(); return t.slice(0, 4) === 'ftyp' && /^(mif1|msf1|heic|heix|hevc|hevx|heim|heis)/.test(t.slice(4)); } catch (e) { return false; } }
+const heicKey = (x) => `https://shelf.cache/heic/${encodeURIComponent(x.path)}?s=${x.size}`;
+async function heicCached(x) { try { if (!('caches' in window)) return null; const c = await caches.open(HEIC_CACHE); const r = await c.match(heicKey(x)); return r ? await r.blob() : null; } catch (e) { return null; } }
+async function heicStore(x, jpg) { try { if ('caches' in window) await (await caches.open(HEIC_CACHE)).put(heicKey(x), new Response(jpg, { headers: { 'Content-Type': 'image/jpeg' } })); } catch (e) {} }
+let heicLib = null, heicChain = Promise.resolve();
+function heicDecoder() { if (!heicLib) heicLib = import(new URL('vendor/heic-to/heic-to.min.js', location.href).href).catch((e) => { heicLib = null; throw e; }); return heicLib; }
+async function toJpeg(bmp) {
+  const k = Math.min(1, HEIC_MAX / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(bmp, 0, 0, w, h); if (bmp.close) bmp.close();
+  return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('Couldn’t convert the photo'))), 'image/jpeg', 0.86));
+}
+// One conversion at a time (the decoder has a single worker); thumbnails on screen ask first, so they go first.
+function heicToJpeg(blob) {
+  const run = async () => {
+    let bmp = null;
+    try { bmp = await createImageBitmap(blob); } catch (e) {} // Safari can draw HEIC on its own
+    if (!bmp) { const m = await heicDecoder(); bmp = await m.heicTo({ blob, type: 'bitmap' }); }
+    return toJpeg(bmp);
+  };
+  const p = heicChain.then(run, run); heicChain = p.catch(() => {}); return p;
+}
+async function imageBlob(x) {
+  const named = isHeicName(x);
+  if (named) { const hit = await heicCached(x); if (hit) return hit; }
+  const b = await fetchObject(x);
+  if (!named && !(await isHeicBlob(b))) return b;
+  const jpg = await heicToJpeg(b); heicStore(x, jpg); return jpg;
+}
+// A HEIC you just uploaded: convert it from the local file right away, so the new tile shows without a download.
+function heicFromUpload(x, file) {
+  const p = heicToJpeg(file).then((jpg) => { heicStore(x, jpg); const u = URL.createObjectURL(jpg); BLOBS.set(x.id, u); pending.delete(x.id); return u; }, (e) => { pending.delete(x.id); throw e; });
+  pending.set(x.id, p);
+  p.then((u) => document.querySelectorAll(`img[data-fid="${x.id}"]`).forEach((im) => { im.src = u; }), () => {});
 }
 // Short-lived signed link for streaming (video, audio, PDF) and for downloads
 async function signedUrl(x, opts) { const d = await q(sb.storage.from(BUCKET).createSignedUrl(x.path, 600, opts)); return d.signedUrl; }
@@ -1929,7 +1970,7 @@ async function uploadOne(u) {
     if (kind === 'image') { const [w, h] = await readImageSize(u.file); if (w) { fields.width = w; fields.height = h; } }
     const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
     const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
-    if (kind === 'image') BLOBS.set(x.id, URL.createObjectURL(u.file));
+    if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else BLOBS.set(x.id, URL.createObjectURL(u.file)); }
     if (x.lib !== 'photos') await applyDefaultLink(x);
     // Uploaded from inside an album: it lands in Photos and in that album, in one step
     if (u.album && x.lib === 'photos') {
@@ -2702,6 +2743,7 @@ function onAuth(ev, session) {
     const wasIn = !!S.me.id && !S.me.warm;
     const m = location.hash.match(/^#\/s\/([^/]+)/); if (m) localStorage.setItem(LINK_KEY, decodeURIComponent(m[1]));
     BOOT = null; try { localStorage.removeItem(BOOT_KEY); } catch (e) {}
+    try { if ('caches' in window) caches.delete(HEIC_CACHE); } catch (e) {} // converted photos stay with the account that saw them
     showAuth('in'); clearData(); hideBoot();
     if (wasIn) { history.replaceState(null, '', location.pathname); toast('Signed out'); }
   }
