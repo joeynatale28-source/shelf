@@ -1,13 +1,9 @@
 // Shelf public links. Anyone with a link can call this function; nothing else about Shelf is public.
-//   POST /share                 {code, folder?}                 -> what a view link shares, or an add-photos link's album
+//   POST /share                 {code, folder?}                 -> what a view link shares
 //   GET  /share/file?c=&f=&dl=1                                 -> one file's bytes (Range supported)
-//   POST /share/upload/begin    {code, name, size, type}        -> add-photos link: a pending photo + a one-time upload URL
-//   POST /share/upload/finish   {code, file, width?, height?}   -> the photo goes into the album
-//   POST /share/upload/abort    {code, file}                    -> a failed/canceled upload is removed
 // Every request looks the link up again (exists, not expired, item not in Trash), so revoking or expiring a link, or
 // changing its limits, applies to the very next request. The page never gets a storage URL for reading: bytes are
-// streamed through here. With downloads blocked, download requests (dl=1) are refused. View links can't upload;
-// add-photos links can't read anything but the album cover.
+// streamed through here. With downloads blocked, download requests (dl=1) are refused.
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 
 const SB_URL = Deno.env.get('SUPABASE_URL')!
@@ -73,30 +69,6 @@ Deno.serve(async (req: Request) => {
       const folder = b.folder && UUID_RE.test(String(b.folder)) ? String(b.folder) : null
       const out = await rpc('public_link_open', { p_token: code, p_folder: folder })
       return out.error ? json({ error: out.error }, statusOf(out.error)) : json(out)
-    }
-    if (route === '/upload/begin') {
-      const out = await rpc('public_link_upload_begin', { p_token: code, p_name: String(b.name || '').slice(0, 255), p_size: Number(b.size) || 0, p_mime: String(b.type || '').slice(0, 100) })
-      if (out.error) return json({ error: out.error }, statusOf(out.error))
-      // A one-time URL to put exactly this object (it can't overwrite anything, and expires on its own).
-      const s = await fetch(`${SB_URL}/storage/v1/object/upload/sign/${BUCKET}/${objPath(out.path)}`, { method: 'POST', headers: { ...SVC, 'content-type': 'application/json' }, body: '{}' })
-      const sj = await s.json().catch(() => ({}))
-      if (!s.ok || !sj.url) {
-        await rpc('public_link_upload_abort', { p_token: code, p_file: out.file }).catch(() => {})
-        throw Error('sign upload ' + s.status + ' ' + JSON.stringify(sj).slice(0, 200))
-      }
-      return json({ file: out.file, upload: `${SB_URL}/storage/v1${sj.url}` })
-    }
-    if (route === '/upload/finish') {
-      if (!UUID_RE.test(String(b.file))) return json({ error: 'not_found' }, 404)
-      const w = Number.isInteger(b.width) ? b.width : null, hh = Number.isInteger(b.height) ? b.height : null
-      const out = await rpc('public_link_upload_finish', { p_token: code, p_file: b.file, p_width: w, p_height: hh })
-      return out.error ? json({ error: out.error }, statusOf(out.error)) : json({ ok: true })
-    }
-    if (route === '/upload/abort') {
-      if (!UUID_RE.test(String(b.file))) return json({ error: 'not_found' }, 404)
-      const out = await rpc('public_link_upload_abort', { p_token: code, p_file: b.file })
-      if (out.path) await fetch(`${SB_URL}/storage/v1/object/${BUCKET}`, { method: 'DELETE', headers: { ...SVC, 'content-type': 'application/json' }, body: JSON.stringify({ prefixes: [out.path] }) }).catch(() => {})
-      return json({ ok: true })
     }
     return json({ error: 'not_found' }, 404)
   } catch (e) {

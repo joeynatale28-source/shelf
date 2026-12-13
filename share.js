@@ -87,12 +87,12 @@ async function load() {
   if (j.error === 'not_found' && S.folder) return goFolder(null);
   if (j.error) { wipe(); return j.error === 'server' ? broken() : gone(); }
   S.data = j;
-  if (j.link.kind === 'upload') return drawUpload();
+  if (j.link.kind !== 'view') { wipe(); return gone(); }
   applyLimits(j.link); draw();
 }
 // The owner can revoke the link or change its limits at any time: the open page checks again every 30 s and on return.
 async function recheck() {
-  if (!S.data || document.hidden || S.data.link.kind === 'upload') return;
+  if (!S.data || document.hidden) return;
   const j = await call('', S.folder ? { folder: S.folder } : {}).catch(() => null);
   if (!j || j.error === 'server') return;
   if (j.error) { wipe(); return gone(); }
@@ -267,105 +267,6 @@ async function mountPdf(host, f) {
   const pio = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { const p = pages.find((x) => x.cv === e.target); if (p) { draw1(p); pio.unobserve(e.target); } } }), { root: host.closest('.pub-vbody') || null, rootMargin: '600px' });
   pages.forEach((p) => pio.observe(p.cv));
 }
-
-// ---------- add-photos link ----------
-// Same rules as Photos in the app: photos and videos, up to 50 MB each. Three uploads at a time, real progress.
-const UP = { list: [], max: 52428800 };
-const OK_EXT = /\.(jpe?g|png|gif|webp|heic|heif|avif|mov|mp4|m4v|webm)$/i;
-const isMedia = (f) => /^(image|video)\//.test(f.type) || OK_EXT.test(f.name);
-function drawUpload() {
-  const d = S.data; UP.max = d.link.max_bytes || UP.max;
-  document.title = `Add to ${d.item.name} · Shelf`;
-  root.innerHTML = `<div class="up-wrap">
-    <div class="up-head"><div class="up-cover">${d.cover ? `<img data-fid="${d.cover.id}" alt="">` : ic('album', 'lg')}</div>
-      <div class="k"><span class="up-eyebrow">Add to album</span><h1>${esc(d.item.name)}</h1><p>Add photos and videos. No account needed, and your name isn’t shown.</p></div></div>
-    <label class="up-drop" id="drop"><input type="file" id="pick" multiple accept="image/*,video/*,.heic,.heif,.mov,.mp4,.m4v,.webm" hidden>
-      <span class="ring">${ic('upload', 'lg')}</span><b>Choose photos</b><span class="up-hint"><span class="up-desk">or drop them here · </span>Photos and videos up to ${fmtSize(UP.max)}</span></label>
-    <div class="up-done" id="done" hidden></div>
-    <div class="up-list" id="list"></div>
-    <footer class="pub-foot">Shared with Shelf</footer></div>`;
-  if (d.cover) { const im = root.querySelector('.up-cover img'); imageUrl({ id: d.cover.id, name: '', mime: '' }).then((u) => { im.src = u; im.classList.add('loaded'); }, () => { im.parentNode.innerHTML = ic('album', 'lg'); }); }
-  const pick = $('#pick'), drop = $('#drop');
-  pick.onchange = () => { add([...pick.files]); pick.value = ''; };
-  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', (e) => add([...(e.dataTransfer.files || [])]));
-  document.addEventListener('dragover', (e) => e.preventDefault()); document.addEventListener('drop', (e) => { if (!e.target.closest('#drop')) { e.preventDefault(); add([...(e.dataTransfer.files || [])]); } });
-  paintList();
-}
-function add(files) {
-  files.forEach((file) => {
-    const u = { id: Math.random().toString(36).slice(2), file, name: file.name || 'Photo', size: file.size, loaded: 0, state: 'queued', err: '', thumb: '' };
-    if (!isMedia(file)) { u.state = 'error'; u.err = 'Only photos and videos can be added'; u.final = true; }
-    else if (file.size > UP.max) { u.state = 'error'; u.err = `Larger than ${fmtSize(UP.max)}`; u.final = true; }
-    else if (!file.size) { u.state = 'error'; u.err = 'This file is empty'; u.final = true; }
-    UP.list.unshift(u);
-    if (/^image\//.test(file.type) && !isHeic(file)) u.thumb = URL.createObjectURL(file);
-    else if (isHeic(file)) toJpeg(file, 240).then((b) => { u.thumb = URL.createObjectURL(b); paintRow(u); }, () => {});
-  });
-  paintList(); pump();
-}
-function pump() {
-  const busy = UP.list.filter((u) => u.state === 'up').length;
-  UP.list.filter((u) => u.state === 'queued').reverse().slice(0, Math.max(0, 3 - busy)).forEach(send);
-  paintDone();
-}
-const ERR = { type: 'Only photos and videos can be added', size: 'Too large to add', rate: 'Too many uploads right now. Try again in a few minutes.', full: 'The album owner’s storage is full', not_uploaded: 'The upload didn’t finish. Try again.', server: 'Something went wrong. Try again.' };
-function readSize(file) {
-  if (!/^image\//.test(file.type) || isHeic(file)) return Promise.resolve([null, null]);
-  return new Promise((res) => { const url = URL.createObjectURL(file), im = new Image(); im.onload = () => { res([im.naturalWidth, im.naturalHeight]); URL.revokeObjectURL(url); }; im.onerror = () => { res([null, null]); URL.revokeObjectURL(url); }; im.src = url; });
-}
-async function send(u) {
-  u.state = 'up'; u.loaded = 0; u.err = ''; paintRow(u);
-  let fileId = null;
-  try {
-    const b = await call('/upload/begin', { name: u.name, size: u.size, type: u.file.type || '' });
-    if (b.error) throw Object.assign(new Error(b.error), { code: b.error });
-    fileId = b.file;
-    await new Promise((res, rej) => {
-      const x = new XMLHttpRequest(); u.xhr = x;
-      x.open('PUT', b.upload); x.setRequestHeader('content-type', u.file.type || 'application/octet-stream'); x.setRequestHeader('x-upsert', 'false');
-      x.upload.onprogress = (e) => { if (e.lengthComputable) { u.loaded = e.loaded; paintRow(u); } };
-      x.onload = () => (x.status >= 200 && x.status < 300 ? res() : rej(Object.assign(new Error('upload ' + x.status), { code: x.status === 413 ? 'size' : 'server' })));
-      x.onerror = () => rej(Object.assign(new Error('network'), { code: 'network' }));
-      x.send(u.file);
-    });
-    u.loaded = u.size; u.state = 'saving'; paintRow(u);
-    const [w, h] = await readSize(u.file);
-    const f = await call('/upload/finish', { file: fileId, width: w, height: h });
-    if (f.error) throw Object.assign(new Error(f.error), { code: f.error });
-    u.state = 'done'; fileId = null;
-  } catch (e) {
-    if (fileId) call('/upload/abort', { file: fileId }).catch(() => {});
-    if (e.code === 'gone') { UP.list.forEach((x) => { if (x.xhr && x.state === 'up') try { x.xhr.abort(); } catch (er) {} }); wipe(); return gone(); }
-    u.state = 'error'; u.err = e.code === 'network' ? 'Connection lost. Try again.' : ERR[e.code] || ERR.server; u.final = ['type', 'size', 'full'].includes(e.code);
-  }
-  u.xhr = null; paintRow(u); pump();
-}
-function rowHtml(u) {
-  const pct = u.size ? Math.round((u.loaded / u.size) * 100) : 0;
-  const status = u.state === 'done' ? `<span class="up-ok">${ic('check', 'sm')}Added</span>`
-    : u.state === 'error' ? `<span class="up-err">${esc(u.err)}</span>${u.final ? '' : `<button class="btn sm ghost" data-retry="${u.id}">${ic('retry', 'sm')}Retry</button>`}`
-    : u.state === 'saving' ? '<span class="up-st">Adding to album…</span>' : u.state === 'queued' ? '<span class="up-st">Waiting…</span>' : `<span class="up-st">${pct}%</span>`;
-  return `<div class="up-thumb">${u.thumb ? `<img src="${u.thumb}" alt="">` : ic(/^video\//.test(u.file.type) || /\.(mov|mp4|m4v|webm)$/i.test(u.name) ? 'video' : 'image')}</div>
-    <div class="k"><b class="ell">${esc(u.name)}</b><span>${fmtSize(u.size)}</span>${u.state === 'up' || u.state === 'saving' ? `<i class="up-bar"><i style="width:${u.state === 'saving' ? 100 : pct}%"></i></i>` : ''}</div>
-    <div class="up-right">${status}</div>`;
-}
-function paintList() {
-  const list = $('#list'); if (!list) return;
-  list.innerHTML = UP.list.map((u) => `<div class="up-row ${u.state}" data-u="${u.id}">${rowHtml(u)}</div>`).join('');
-  list.onclick = (e) => { const b = e.target.closest('[data-retry]'); if (!b) return; const u = UP.list.find((x) => x.id === b.dataset.retry); if (u) { u.state = 'queued'; paintRow(u); pump(); } };
-  paintDone();
-}
-function paintRow(u) { const el = document.querySelector(`[data-u="${u.id}"]`); if (!el) return paintList(); el.className = `up-row ${u.state}`; el.innerHTML = rowHtml(u); }
-function paintDone() {
-  const el = $('#done'); if (!el) return;
-  const busy = UP.list.some((u) => ['queued', 'up', 'saving'].includes(u.state)), n = UP.list.filter((u) => u.state === 'done').length, bad = UP.list.filter((u) => u.state === 'error').length;
-  if (busy || !n) { el.hidden = true; return; }
-  el.hidden = false;
-  el.innerHTML = `<span class="ring">${ic('check', 'lg')}</span><div class="k"><b>${n} ${n === 1 ? 'item' : 'items'} added to ${esc(S.data.item.name)}</b><span>${bad ? `${bad} couldn’t be added. ` : ''}Everyone with the album can see them now.</span></div>`;
-}
-addEventListener('beforeunload', (e) => { if (UP.list.some((u) => ['up', 'saving'].includes(u.state))) { e.preventDefault(); e.returnValue = ''; } });
 
 load();
 })();
