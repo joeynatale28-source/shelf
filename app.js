@@ -278,7 +278,7 @@ function snapLoad(uid) {
 }
 function snapClear() { clearTimeout(snapT); DATA.sig = ''; DATA.gen = -1; if ('indexedDB' in window) try { indexedDB.deleteDatabase('shelf-data'); } catch (e) {} }
 // Public links load alongside, without holding up the page; badges and Settings fill in when they arrive.
-function refreshPub() { loadPub().then((ch) => { if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } }); }
+function refreshPub() { loadPub().then((ch) => { ensureLinkThumbs(); if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } }); }
 function applyData([folders, files, shares, swm, profiles, usage, albums, aphotos]) {
   const items = {};
   folders.forEach((r) => { items[r.id] = fromFolder(r); });
@@ -2293,6 +2293,17 @@ function loadPub() {
     PUB.loading = PUB.loading.then((v) => v === 'again' ? loadPub() : v);
   }
   return PUB.loading;
+}
+// Everything a public link shows gets its small server picture first in the thumbnail backfill, so link pages open sharp
+function shareFiles(x) {
+  if (!x) return [];
+  if (x.type === 'album') return x.photos.map(it).filter((f) => f && live(f) && !isCompanion(f));
+  if (x.type === 'folder') { const out = []; const walk = (id) => kids(id).forEach((c) => { if (c.trashed) return; if (c.type === 'folder') walk(c.id); else out.push(c); }); walk(x.id); return out; }
+  return [x];
+}
+function ensureLinkThumbs() {
+  const ids = []; (PUB.list || []).forEach((l) => shareFiles(l.item_type === 'album' ? albumOf(l.item_id) : it(l.item_id)).forEach((f) => { if (f.type === 'file' && mine(f) && (f.kind === 'image' || f.kind === 'video')) ids.push(f.id); }));
+  if (ids.length && typeof ensureThumbs === 'function') ensureThumbs(ids.slice(0, 400));
 }
 const pubOf = (x) => (PUB.list || []).find((l) => l.item_id === x.id && l.kind === 'view') || null;
 const linkBase = () => String(window.SHELF_LINK_DOMAIN || appUrl().replace(/index\.html$/, '')).replace(/\/+$/, '');
