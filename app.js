@@ -601,7 +601,8 @@ function thumbUrl(x, img) {
   if (THUMBS.has(x.id)) return Promise.resolve(THUMBS.get(x.id));
   const had = tPending.get(x.id); if (had) { if (img) had.imgs.add(img); return had.p; }
   const job = { x, imgs: new Set(img ? [img] : []) };
-  const local = () => x.kind === 'video' ? Promise.reject(new Error('no still yet')) : new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); });
+  // A video's still comes from the video itself (a still made by the tile player is kept under its own key)
+  const local = () => x.kind === 'video' ? cacheGet(thumbKey(x, 'p')).then((p) => p || posterFromUrl(x).then((t) => { noteDur(x.id, t.dur); cachePut(thumbKey(x), t.blob); storeThumb(x, t, t.dur); return t.blob; })) : new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); });
   job.p = cacheGet(thumbKey(x)).then((hit) => {
     if (hit) { if (!TH.has(x.id) && mine(x) && x.kind === 'image') storeThumb(x, { blob: hit }); return hit; } // made here before: share it with your other devices
     if (TH.has(x.id)) return fetchServerThumb(x).then((b) => { cachePut(thumbKey(x), b); return b; }, local);
@@ -812,8 +813,15 @@ const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => e
 function loadImg(img) {
   const x = it(img.dataset.fid); if (!x) return;
   if (img.hasAttribute('data-full')) return loadFull(img, x);
-  thumbUrl(x, img).then((u) => { if (img.src !== u) img.src = u; }, (e) => { if (e && e.message === 'gone') { img._h = 0; return; } img.classList.add('broken', 'loaded'); });
+  thumbUrl(x, img).then((u) => { if (img.src !== u) img.src = u; img.classList.remove('broken'); }, (e) => {
+    if (e && e.message === 'gone') { img._h = 0; return; }
+    img.classList.add('broken', 'loaded');
+    // A dropped connection or a busy moment shouldn't leave a tile empty for good: try again twice, a little later each time
+    const n = (TRIES.get(x.id) || 0) + 1; TRIES.set(x.id, n);
+    if (n <= 2 && x.kind !== 'video') setTimeout(() => { if (!img.isConnected) return; img.classList.remove('broken', 'loaded'); loadImg(img); }, n * 4000);
+  });
 }
+const TRIES = new Map();
 // Previews: the thumbnail shows at once (sized like the real picture, so nothing jumps), the full picture replaces it
 function loadFull(img, x) {
   blobUrl(x).then((u) => {
@@ -989,7 +997,7 @@ function pumpRest() {
 }
 // Anything that needs every tile on the page (Select all) finishes the build first
 function flushRest() { while (PROG.q.length) { const j = PROG.q.shift(), tpl = document.querySelector(`#content template[data-rest="${j.k}"]`); if (!tpl) continue; tpl.insertAdjacentHTML('beforebegin', j.list.slice(j.i).map((x, n) => j.fn(x, j.i + n)).join('')); tpl.remove(); } clearTimeout(PROG.t); }
-let lastView = '';
+let lastView = '', lastQ = '';
 function renderContent() {
   queueMicrotask(noteView);
   const c = $('#content'); const r = UI.route; imgN = 0;
@@ -997,7 +1005,7 @@ function renderContent() {
   // A new section or layout eases in; a refresh of the same view swaps in place with no motion
   const vk = (UI.q ? 'q' : viewKey()) + '|' + UI.layout;
   if (vk !== lastView && lastView) { c.classList.remove('view-anim'); void c.offsetWidth; c.classList.add('view-anim'); }
-  PMEMO.key = ''; PROG.q = []; clearTimeout(PROG.t); PROG.on = vk !== lastView || !!UI.q; PROG.budget = PROG_FIRST;
+  PMEMO.key = ''; PROG.q = []; clearTimeout(PROG.t); PROG.on = vk !== lastView || (!!UI.q && UI.q !== lastQ); lastQ = UI.q; PROG.budget = UI.q ? 60 : PROG_FIRST; // the same search redrawn (content results arriving) keeps its scroll
   lastView = vk;
   c.dataset.view = UI.q ? 'search' : r.view;
   if (!UI.loaded) return c.innerHTML = skeletonView();
@@ -1232,7 +1240,7 @@ function smartFor(q) {
   const SM = window.ShelfSmart; if (!SM || q.trim().length < 2 || SM.status().off) return { off: true };
   const ent = SM.peek(q); if (ent) return ent;
   clearTimeout(smartT);
-  smartT = setTimeout(() => { if (UI.q !== q) return; const e = SM.search(q); if (!e) return; const again = () => { if (UI.q === q) renderContent(); }; e.lex.then(again); e.sem.then(again); }, 220);
+  smartT = setTimeout(() => { if (UI.q !== q) return; const e = SM.search(q); if (!e) return; let sig = null; const again = (rows) => { const k = (rows || []).map((r) => r.file_id + r.matched).join(); if (UI.q !== q || k === sig) return; sig = k; renderContent(); }; e.lex.then(again); e.sem.then(again); }, 220);
   return { pending: true };
 }
 function smartWhy(r) {
