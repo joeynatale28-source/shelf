@@ -49,6 +49,50 @@
 .pdfv-hl { position: absolute; border-radius: 2px; background: rgba(255, 213, 0, .55); mix-blend-mode: multiply; transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
 .pdfv-hl.cur { background: rgba(255, 140, 0, .75); box-shadow: 0 0 0 2px #E26A00; }
 .v-stage:has(.pdfv) { padding-top: 0; }
+/* ---------- Office and OpenDocument files (viewer-office.js) ---------- */
+.docv-sheets { grid-template-rows: auto minmax(0, 1fr) auto; }
+.docv-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 12px 24px 32px; width: max-content; min-width: 100%; box-sizing: border-box; }
+.docv-sheets .docv-pages { align-items: flex-start; padding: 0; gap: 0; }
+.docv-page { flex: none; }
+.docv-page > section.docx, .docv-page > .od-page { background: #fff; color: #000; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 28px rgba(0,0,0,.28); box-sizing: border-box; margin: 0; }
+.docv-page > section.docx { flex: none; }
+.od-page { width: 816px; min-height: 1056px; padding: 72px 96px; font: 15px/1.5 Calibri, Carlito, Arial, Helvetica, sans-serif; overflow-wrap: anywhere; }
+.od-page h1 { font-size: 26px; margin: 0 0 12px; } .od-page h2 { font-size: 21px; margin: 18px 0 8px; } .od-page h3 { font-size: 17px; margin: 14px 0 6px; }
+.od-page p { margin: 0 0 6px; white-space: pre-wrap; }
+.od-page .od-note { font-size: 12px; color: #6C6A64; margin-bottom: 16px; }
+.od-t { border-collapse: collapse; margin: 8px 0; } .od-t td { border: 1px solid #BBB; padding: 4px 8px; vertical-align: top; }
+/* Slides: laid out at their real size, zoomed as a whole */
+.sl { position: relative; overflow: hidden; background: #fff; color: #000; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 28px rgba(0,0,0,.28); }
+.sl-s { position: absolute; box-sizing: border-box; }
+.sl-s > img { display: block; user-select: none; -webkit-user-drag: none; }
+.sl-tx { position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; overflow-wrap: break-word; }
+.sl-tx p { margin: 0; white-space: pre-wrap; }
+.sl-bu { display: inline-block; text-indent: 0; }
+.sl-miss { display: grid; place-items: center; background: repeating-linear-gradient(45deg, rgba(0,0,0,.03) 0 10px, rgba(0,0,0,.06) 10px 20px); box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); color: #6C6A64; font: 500 14px/1.3 Inter, sans-serif; text-align: center; }
+.sl-tbl { width: 100%; height: 100%; border-collapse: collapse; table-layout: fixed; font-size: 18px; }
+.sl-tbl td { padding: 4px 8px; border: 1px solid rgba(255,255,255,.9); vertical-align: top; overflow: hidden; }
+.sl-tbl p { margin: 0; }
+/* Spreadsheets: a grid with column letters and row numbers that stay in view, sheets as tabs underneath */
+.xl { background: #fff; color: #000; display: inline-block; border-radius: 3px; overflow: hidden; }
+.xl-t { border-collapse: collapse; table-layout: fixed; font: 14.6px/1.25 Calibri, Carlito, Arial, Helvetica, sans-serif; }
+.xl-t td { height: 20px; padding: 0 4px; border: 1px solid #E2E2E2; white-space: nowrap; overflow: hidden; text-overflow: clip; vertical-align: bottom; }
+.xl-t th { position: sticky; top: 0; z-index: 1; height: 22px; background: #F3F3F1; border: 1px solid #DADAD6; color: #5F5E5A; font: 500 12px Inter, sans-serif; }
+.xl-t th.xl-rn, .xl-t th.xl-c0 { position: sticky; left: 0; z-index: 2; text-align: center; }
+.xl-t th.xl-c0 { z-index: 3; }
+.xl-t tbody th.xl-rn { z-index: 1; }
+.xl-more { margin: 0; padding: 10px 12px; font: 13px Inter, sans-serif; color: #6C6A64; }
+.docv-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding: 2px 2px 0; }
+.docv-tabs::-webkit-scrollbar { display: none; }
+.docv-tab { flex: none; height: 32px; padding: 0 14px; border-radius: var(--pill); font: inherit; font-size: 13px; color: var(--ink2); white-space: nowrap; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
+.docv-tab:hover { background: var(--hover); color: var(--ink); }
+.docv-tab[aria-selected="true"] { color: var(--ink); background: var(--sel-bg, var(--hover)); box-shadow: inset 0 0 0 1px var(--sel-edge, var(--line2)); }
+.docv-note { margin-left: 10px; padding: 3px 8px; border-radius: var(--pill); background: var(--fill, var(--hover)); color: var(--ink3); font-size: 12px; }
+mark.dv-hl { background: rgba(255, 213, 0, .6); color: inherit; border-radius: 2px; }
+mark.dv-hl.cur { background: rgba(255, 140, 0, .8); box-shadow: 0 0 0 2px #E26A00; }
+.nocopy .docv-scroll, .nocopy .pdfv-scroll { user-select: none; -webkit-user-select: none; }
+/* Off-screen layout used to paint first-page pictures for grid cards */
+.docv-off { position: fixed; left: -100000px; top: 0; pointer-events: none; contain: layout style; }
+
 /* The bar fits its own width (the preview pane can be narrow on a big screen): less-used controls step aside first */
 @container (max-width: 940px) {
   .pdfv.find-open .pdfv-zoom, .pdfv.find-open .pdfv-nav + .pdfv-sep { display: none; }

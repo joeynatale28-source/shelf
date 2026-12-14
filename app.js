@@ -56,6 +56,7 @@ const P = {
   video: '<rect x="3" y="5" width="13" height="14" rx="2.5"/><path d="m16 10 5-3v10l-5-3"/>',
   doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8.5 12h7M8.5 15h7M8.5 18h4"/>',
   sheet: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 12h8v6H8zM12 12v6M8 15h8"/>',
+  slides: '<rect x="3.5" y="5" width="17" height="11.5" rx="2"/><path d="M12 16.5V20M8.5 20h7M8 9.5h5M8 12.5h8"/>',
   zip: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 5h1M10 8h1M10 11h1M10 14h1v3h-1z"/>',
   signout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
@@ -535,6 +536,11 @@ async function shrink(blob) {
 }
 // Small pictures and formats that can't be resized here (SVG) are kept as they are
 async function makeThumb(x, src) {
+  if (x.kind !== 'image') { // a document: a picture of its first page
+    const f = docFmt(x); if (!f || x.size > DOC_THUMB_MAX) throw new Error('no picture for this file');
+    const buf = await (src || await fetchObject(x)).arrayBuffer();
+    return f === 'pdf' ? ShelfViewer.pdfThumb(buf) : ShelfViewer.docThumb(buf, f);
+  }
   const b = src || await imageBlob(x);
   if (b.size <= THUMB_SMALL || /svg/i.test(b.type || x.mime || '')) return { blob: b };
   try { return await shrink(b); } catch (e) { return { blob: b }; }
@@ -570,7 +576,7 @@ async function storeThumb(x, t, dur) {
 // them, even for pictures nobody has scrolled to yet. ensureThumbs(ids) puts the given files first (a link's items).
 const BF = { on: false, first: [], tried: new Set(), t: 0 };
 const canBackfill = () => thumbsReady && !!S.me.id && HEIC_LANES > 1;
-const needsThumb = (x) => x && x.type === 'file' && mine(x) && !x.trashed && !TH.has(x.id) && !BF.tried.has(x.id) && (x.kind === 'image' || (x.kind === 'video' && !isCompanion(x)));
+const needsThumb = (x) => x && x.type === 'file' && mine(x) && !x.trashed && !TH.has(x.id) && !BF.tried.has(x.id) && (x.kind === 'image' || (x.kind === 'video' && !isCompanion(x)) || docThumbable(x));
 function ensureThumbs(ids) { (ids || []).forEach((id) => { if (!BF.first.includes(id)) BF.first.push(id); }); kickBackfill(0); }
 function kickBackfill(ms = 4000) { clearTimeout(BF.t); BF.t = setTimeout(backfillOne, ms); }
 async function backfillOne() {
@@ -604,7 +610,7 @@ function thumbUrl(x, img) {
   // A video's still comes from the video itself (a still made by the tile player is kept under its own key)
   const local = () => x.kind === 'video' ? cacheGet(thumbKey(x, 'p')).then((p) => p || posterFromUrl(x).then((t) => { noteDur(x.id, t.dur); cachePut(thumbKey(x), t.blob); storeThumb(x, t, t.dur); return t.blob; })) : new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); });
   job.p = cacheGet(thumbKey(x)).then((hit) => {
-    if (hit) { if (!TH.has(x.id) && mine(x) && x.kind === 'image') storeThumb(x, { blob: hit }); return hit; } // made here before: share it with your other devices
+    if (hit) { if (!TH.has(x.id) && mine(x) && x.kind !== 'video') storeThumb(x, { blob: hit }); return hit; } // made here before: share it with your other devices
     if (TH.has(x.id)) return fetchServerThumb(x).then((b) => { cachePut(thumbKey(x), b); return b; }, local);
     return local();
   }).then((b) => { tPending.delete(x.id); return THUMBS.get(x.id) || setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
@@ -1131,10 +1137,15 @@ const sortBtn = (list = UI.layout === 'list') => `<button class="btn sm ghost so
 function thumbHtml(x) {
   if (x.kind === 'image') return `<img ${isrc(x)} alt="" loading="${imgN++ < 12 ? 'eager' : 'lazy'}" decoding="async" draggable="false">${fbTile(x)}`;
   if (x.kind === 'video') return `${vthumb(x)}${fbTile(x)}${vbadge(x)}`;
+  if (docThumbable(x)) return `${docPreview(x)}<img ${isrc(x, 'doc-th')} alt="" loading="lazy" decoding="async" draggable="false">`; // the first page, over the file-type tile until it's ready
   return docPreview(x);
 }
 let imgN = 0;
 // Documents get a clean file-type tile (no made-up page content): the type's icon, its name and extension
+// Documents whose first page Shelf can draw (PDF, Word, Excel, PowerPoint, OpenDocument, CSV, RTF), up to a size worth downloading for it
+const DOC_THUMB_MAX = 30 * MB;
+const docFmt = (x) => (x.kind === 'pdf' ? 'pdf' : window.ShelfViewer ? ShelfViewer.docFormat(x.name, x.mime || '') : null);
+const docThumbable = (x) => x.type === 'file' && x.size > 0 && x.size <= DOC_THUMB_MAX && !!docFmt(x);
 const KIND_LABEL = { pdf: 'PDF', doc: 'Document', sheet: 'Spreadsheet', slides: 'Slides', text: 'Text', audio: 'Audio', video: 'Video', zip: 'Archive', image: 'Image', file: 'File' };
 function docPreview(x) {
   const ext = (x.name.includes('.') ? x.name.split('.').pop() : '').toUpperCase().slice(0, 6);
@@ -1699,9 +1710,19 @@ function stepViewer(d) { if (!V) return; const n = V.index + d; if (n < 0 || n >
 function stageHtml(x) {
   if (x.kind === 'image') { const src = BLOBS.get(x.id) || THUMBS.get(x.id); return `<img data-fid="${x.id}" data-full${src ? ` src="${src}"` : ''}${!BLOBS.has(x.id) && src ? ' class="pv-thumb"' : ''} alt="${esc(x.name)}" draggable="false">`; }
   const wait = `<div class="no-prev" data-stage><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>Loading…</span></div>`;
-  if (x.kind === 'pdf' || (x.kind === 'text' && x.size <= 2 * MB) || x.kind === 'video' || x.kind === 'audio') return wait;
-  const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', zip: 'archive', text: 'large text file' }[x.kind] || 'file';
-  return `<div class="no-prev"><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>${fmtSize(x.size)} · No preview for this ${what}. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button></div>`;
+  if (x.kind === 'pdf' || (x.kind === 'text' && x.size <= 2 * MB) || x.kind === 'video' || x.kind === 'audio' || docViewable(x)) return wait;
+  return `<div class="no-prev"><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>${fmtSize(x.size)} · ${esc(noPreviewWhy(x))} Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button></div>`;
+}
+// Office, OpenDocument, CSV and RTF files open in Shelf's document viewer (up to 60 MB)
+const docViewable = (x) => x.kind !== 'pdf' && x.size <= 60 * MB && !!docFmt(x);
+// Why a file has no preview, in plain words (the format, not a vague "no preview")
+function noPreviewWhy(x) {
+  const ext = (x.name.split('.').pop() || '').toLowerCase();
+  if (docFmt(x) && x.size > 60 * MB) return 'This file is too large to preview here.';
+  const old = { doc: 'older Word (.doc)', xls: 'older Excel (.xls)', ppt: 'older PowerPoint (.ppt)', pages: 'Apple Pages', numbers: 'Apple Numbers', key: 'Apple Keynote' }[ext];
+  if (old) return `Shelf can’t preview ${old} files in the browser.`;
+  const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', slides: 'presentation', zip: 'archive', text: 'large text file' }[x.kind] || 'file';
+  return `No preview for this ${what}.`;
 }
 // Fill in previews that need the file's contents
 async function fillStage(x) {
@@ -1717,6 +1738,17 @@ async function fillStage(x) {
       if (!still()) return ctl.destroy();
       if (V.pdf) V.pdf.destroy();
       V.pdf = ctl; el.replaceWith(ctl.root); ctl.start();
+    }
+    else if (docViewable(x)) {
+      if (V.pdf && V.pdf.id === id) { el.replaceWith(V.pdf.root); V.pdf.reattach(); return; } // same document, viewer redrawn
+      const u = await blobUrl(x); const buf = await (await fetch(u)).arrayBuffer(); if (!still()) return;
+      let ctl;
+      try { ctl = await window.ShelfViewer.mountDoc(buf, { name: x.name, format: docFmt(x), toast }); ctl.id = id; }
+      catch (e) { console.warn('document', e); if (still()) el.innerHTML = `<div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>Shelf couldn’t read this file. It may be damaged or password-protected. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button>`; return; }
+      if (!still()) return ctl.destroy();
+      if (V.pdf) V.pdf.destroy();
+      V.pdf = ctl; el.replaceWith(ctl.root); await ctl.start();
+      if (mine(x) && !TH.has(x.id) && docThumbable(x)) ensureThumbs([x.id]); // its card picture, if it doesn't have one yet
     }
     else if (x.kind === 'text') { const u = await blobUrl(x); const t = await (await fetch(u)).text(); if (still()) el.outerHTML = `<pre class="text-view">${esc(t)}</pre>`; }
     else if (isClip(x)) {
@@ -1866,7 +1898,7 @@ function drawViewer() {
       <dt>${isPhoto ? 'Taken' : 'Modified'}</dt><dd>${fmtLong(x.modified)}</dd>
       <dt>Size</dt><dd>${fmtSize(x.size)}</dd>
       ${isPhoto && x.w ? `<dt>Dimensions</dt><dd>${x.w} × ${x.h}</dd>` : ''}
-      <dt>Type</dt><dd>${isClip(x) ? 'Photo (short clip)' : esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', zip: 'Archive' }[x.kind] || 'File')}</dd>
+      <dt>Type</dt><dd>${isClip(x) ? 'Photo (short clip)' : esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation', zip: 'Archive' }[x.kind] || 'File')}</dd>
       <dt>Location</dt><dd>${esc(loc)}</dd>
       <dt>Owner</dt><dd>${esc(mine(x) ? S.me.name + ' (you)' : personName(x.owner))}</dd>
       <dt>Access</dt><dd>${mine(x) ? (pubOf(x) ? 'Public link' : 'Only you') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view')}</dd>
@@ -1875,7 +1907,7 @@ function drawViewer() {
   V.el.onclick = (e) => {
     const b = e.target.closest('[data-v]');
     // Click-off: only the empty backdrop closes (not the file, the top bar or the arrows)
-    if (!b) { const c = e.target.classList; if (e.target === V.el || c.contains('v-stage') || c.contains('pdfv-scroll') || c.contains('pdfv-pages') || c.contains('pdfv-body')) closeViewer(); return; }
+    if (!b) { const c = e.target.classList; if (e.target === V.el || c.contains('v-stage') || c.contains('pdfv-scroll') || c.contains('pdfv-pages') || c.contains('docv-pages') || c.contains('pdfv-body')) closeViewer(); return; }
     const a = b.dataset.v;
     if (a === 'close') closeViewer();
     else if (a === 'prev') stepViewer(-1); else if (a === 'next') stepViewer(1);
@@ -2179,8 +2211,9 @@ function kindOf(name, type = '') {
   if (type.startsWith('video/') || ['mp4', 'mov', 'webm', 'mkv', 'avi'].includes(ext)) return 'video';
   if (['heif', 'heic', 'tif', 'tiff', 'jfif'].includes(ext)) return 'image';
   if (['m4v', '3gp', 'hevc', 'mts', 'm2ts', 'wmv'].includes(ext)) return 'video';
-  if (['xls', 'xlsx', 'csv', 'numbers', 'ods'].includes(ext)) return 'sheet';
-  if (['doc', 'docx', 'pages', 'odt', 'rtf'].includes(ext)) return 'doc';
+  if (['xls', 'xlsx', 'xlsm', 'xltx', 'csv', 'tsv', 'numbers', 'ods'].includes(ext)) return 'sheet';
+  if (['doc', 'docx', 'docm', 'dotx', 'pages', 'odt', 'rtf'].includes(ext)) return 'doc';
+  if (['ppt', 'pptx', 'pptm', 'ppsx', 'potx', 'key', 'odp'].includes(ext)) return 'slides';
   if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return 'zip';
   if (type.startsWith('text/') || ['txt', 'md', 'json', 'js', 'css', 'html', 'py', 'xml', 'yml', 'yaml', 'm3u', 'log'].includes(ext)) return 'text';
   return 'file';
@@ -2253,6 +2286,7 @@ async function uploadOne(u) {
     const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
     const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
     if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else thumbFromFile(x, u.file); }
+    else if (docThumbable(x)) thumbFromFile(x, u.file); // a document's first page, from the file on this device
     // Videos: the still and length are read from the file on this device and saved with it, so every browser shows them
     if (kind === 'video') posterFromFile(u.file).then((t) => { noteDur(x.id, t.dur); if (isCompanion(x)) return; cachePut(thumbKey(x), t.blob); setThumb(x, t.blob); storeThumb(x, t, t.dur); }, () => readDur(u.file).then((d) => noteDur(x.id, d), () => {}));
     if (window.ShelfSmart) ShelfSmart.enqueue(x, u.file);
@@ -2464,7 +2498,7 @@ function setGeneral() {
 }
 function breakdown() {
   // Fixed, clearly different hues (not the accent, which can be any color, even white)
-  const cats = [['Photos', '#4C8DFF', (x) => asPhoto(x)], ['Videos', '#A58BEF', (x) => x.kind === 'video' && !isClip(x)], ['Documents', '#E0AE57', (x) => ['pdf', 'doc', 'sheet', 'text'].includes(x.kind)], ['Music', '#4DBDB3', (x) => x.kind === 'audio'], ['Other', 'var(--ink3)', () => true]];
+  const cats = [['Photos', '#4C8DFF', (x) => asPhoto(x)], ['Videos', '#A58BEF', (x) => x.kind === 'video' && !isClip(x)], ['Documents', '#E0AE57', (x) => ['pdf', 'doc', 'sheet', 'slides', 'text'].includes(x.kind)], ['Music', '#4DBDB3', (x) => x.kind === 'audio'], ['Other', 'var(--ink3)', () => true]];
   const files = every().filter((x) => mine(x) && x.type === 'file'); const seen = new Set();
   return cats.map(([n, c, f]) => { let s = 0; files.forEach((x) => { if (!seen.has(x.id) && f(x)) { seen.add(x.id); s += x.size || 0; } }); return { n, c, s }; });
 }
@@ -2910,7 +2944,7 @@ document.addEventListener('scroll', (e) => { if (menuEl && !(e.target.closest &&
 addEventListener('resize', closeMenu);
 document.addEventListener('error', (e) => { const t = e.target; if (t.tagName !== 'IMG') return; t.classList.add('broken', 'loaded'); if (t.closest('.v-stage')) viewerFallback(t); }, true);
 function imgReady(im) {
-  if (im.dataset.fid && im.matches('.thumb img, .ph img, .cover img, img.mini-img')) analyze(im);
+  if (im.dataset.fid && im.matches('.thumb img, .ph img, .cover img, img.mini-img') && !im.classList.contains('doc-th')) analyze(im);
   if (im.dataset.fid && THUMBS.has(im.dataset.fid)) SEEN.add(im.dataset.fid);
   if (im.dataset.fid && im.naturalWidth && !RATIO.has(im.dataset.fid)) RATIO.set(im.dataset.fid, im.naturalWidth / im.naturalHeight);
   im.classList.add('loaded');

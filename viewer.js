@@ -7,7 +7,11 @@
      opts.allowPrint  false hides Print and ignores Ctrl/Cmd+P (public links with printing blocked)
      opts.toast(msg)  optional status line ("Getting the pages ready to print…")
    controller: { root, start(), reattach(), destroy(), key(e) -> true when handled }
-   Mount root in a sized box, then call start(). Styles: viewer.css. */
+   ShelfViewer.mountDoc(buf, opts) -> the same controller for Word, Excel/CSV/ODS, PowerPoint, ODT/ODP and RTF
+     (opts as above plus format: ShelfViewer.docFormat(name, mime), allowCopy: false blocks selecting/copying text).
+     Its reader (viewer-office.js + vendor/office) loads the first time a document opens.
+   ShelfViewer.pdfThumb(buf) / docThumb(buf, format) -> { blob, w, h }: a picture of the first page, for grid cards.
+   Mount root in a sized box, then call start() (await it for documents). Styles: viewer.css. */
 (() => {
 'use strict';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -306,5 +310,38 @@ function printImages(urls, title) {
   document.body.appendChild(fr);
 }
 
-window.ShelfViewer = { mountPdf, loadPdfjs, pdfAbs, pdfOpts, calmMotion, esc };
+function docFormat(name, mime = '') {
+  const ext = (String(name).split('.').pop() || '').toLowerCase();
+  if (['docx', 'docm', 'dotx', 'dotm'].includes(ext) || /wordprocessingml/.test(mime)) return 'docx';
+  if (['xlsx', 'xlsm', 'xltx', 'xltm'].includes(ext) || /spreadsheetml/.test(mime)) return 'xlsx';
+  if (['csv', 'tsv'].includes(ext) || mime === 'text/csv') return 'csv';
+  if (ext === 'ods') return 'ods';
+  if (['pptx', 'pptm', 'ppsx', 'potx'].includes(ext) || /presentationml/.test(mime)) return 'pptx';
+  if (ext === 'odt') return 'odt';
+  if (ext === 'odp') return 'odp';
+  if (ext === 'rtf' || mime === 'application/rtf') return 'rtf';
+  return null;
+}
+
+// Office and OpenDocument files: the reader (viewer-office.js) loads the first time one is opened
+let officeP = null;
+const loadOffice = () => { if (!officeP) officeP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = BASE + 'viewer-office.js?v=1'; s.onload = res; s.onerror = () => { officeP = null; rej(new Error('Couldn’t load the document reader')); }; document.head.appendChild(s); }); return officeP; };
+const mountDoc = (buf, opts) => loadOffice().then(() => SV.mountDocNow(buf, opts));
+const docThumb = (buf, format, edge) => loadOffice().then(() => SV.docThumbNow(buf, format, edge));
+// A small picture of a PDF's first page (grid cards)
+async function pdfThumb(buf, edge = 640) {
+  const lib = await loadPdfjs(); const task = lib.getDocument(pdfOpts(buf));
+  try {
+    const doc = await task.promise; const pg = await doc.getPage(1); const vp1 = pg.getViewport({ scale: 1 });
+    const crop = Math.min(vp1.height, vp1.width * 1.3); // portrait pages: the top of the page, like the card shows
+    const s = Math.min(edge / Math.min(vp1.width, crop), 3); const vp = pg.getViewport({ scale: s });
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(crop * s);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await pg.render({ canvasContext: g, viewport: vp }).promise;
+    const blob = await new Promise((r) => c.toBlob(r, 'image/webp', 0.82)) || await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    if (!blob) throw new Error('Couldn’t make a picture of the PDF');
+    return { blob, w: c.width, h: c.height };
+  } finally { task.destroy(); }
+}
+const SV = window.ShelfViewer = { mountPdf, mountDoc, docFormat, docThumb, pdfThumb, loadPdfjs, pdfAbs, pdfOpts, calmMotion, esc, base: BASE, icons: P };
 })();

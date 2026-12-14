@@ -1,0 +1,2 @@
+jszip 3.10.2 (MIT, used under MIT) and docx-preview 0.4.1 (Apache-2.0), from npm. Loaded only when a Word document is opened.
+XLSX/ODS/CSV and PPTX are read by Shelf's own code in viewer.js (with jszip).
