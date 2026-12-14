@@ -122,7 +122,7 @@ const fail = (e, what) => { console.warn(what, e); toast(`${what ? what + ': ' :
 // Every database write bumps WGEN when it starts and when it ends. A background refresh that overlapped a write is
 // thrown away (and retried), so it can never paint the page from data read before your change landed.
 let WGEN = 0, INFLIGHT = 0;
-const isWrite = (p) => !!p && typeof p.method === 'string' && !/^(GET|HEAD)$/.test(p.method) && !(p.url && /\/rpc\//.test(String(p.url)));
+const isWrite = (p) => !!p && typeof p.method === 'string' && !/^(GET|HEAD)$/.test(p.method) && !(p.url && /\/(rpc\/|user_settings)/.test(String(p.url)));
 async function q(p) {
   const w = isWrite(p); if (w) { WGEN++; INFLIGHT++; }
   try { const { data, error } = await p; if (error) throw error; return data; }
@@ -203,7 +203,22 @@ function displayName(x) {
   const i = x.name.lastIndexOf('.'); return i > 0 ? x.name.slice(0, i) : x.name;
 }
 function folderSize(id) { return kids(id).filter((x) => !x.trashed).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0); }
-const photos = () => allPhotos().filter((x) => mine(x) && live(x)).sort((a, b) => b.modified - a.modified);
+// Live Photos: an iPhone sends the still and a short .MOV with the same name. The .MOV is the still's motion, not a
+// separate video: it's left out of grids, covers and counts (the file itself stays, and Download still gives it).
+// Exact copies (same name and size) get a Duplicate badge so the extra one is easy to spot and delete.
+const baseOf = (n) => String(n || '').replace(/\.[^.]+$/, '').toLowerCase();
+let PMEMO = { key: '', stills: new Set(), dups: new Set() };
+function photoMeta() {
+  if (PMEMO.key === 'ok' && PMEMO.items === S.items) return PMEMO; // reset by every redraw (renderContent)
+  const ps = allPhotos(), key = 'ok';
+  const stills = new Set(), seen = new Map(), dups = new Set();
+  ps.forEach((x) => { if (x.kind === 'image' && live(x)) stills.add(x.owner + '/' + baseOf(x.name)); });
+  ps.filter((x) => live(x)).sort((a, b) => a.modified - b.modified || (a.id < b.id ? -1 : 1)).forEach((x) => { const k = x.owner + '/' + x.name.toLowerCase() + '/' + x.size; if (seen.has(k)) dups.add(x.id); else seen.set(k, x.id); });
+  PMEMO = { key, items: S.items, stills, dups }; return PMEMO;
+}
+const isCompanion = (x) => !!x && x.kind === 'video' && x.lib === 'photos' && photoMeta().stills.has(x.owner + '/' + baseOf(x.name));
+const isDup = (x) => photoMeta().dups.has(x.id);
+const photos = () => allPhotos().filter((x) => mine(x) && live(x) && !isCompanion(x)).sort((a, b) => b.modified - a.modified);
 const used = () => S.usage.bytes || 0;
 function canEdit(x) { if (mine(x)) return true; let c = x, g = 0; while (c && g++ < 64) { if (c.myPerm) return c.myPerm === 'edit'; c = it(c.parent); } return false; }
 const dbParent = (p) => (p === 'root' || !p ? null : p);
@@ -231,6 +246,30 @@ async function loadAll() {
   ]);
   if (seq !== loadSeq) return false;
   if (guard && (WGEN !== g0 || INFLIGHT)) { setTimeout(sync, 1500); return false; } // a change of yours landed meanwhile: read again
+  // Nothing changed on the server since the last read (and nothing was written from here): keep the page exactly as it is
+  const sig = JSON.stringify([folders, files, shares, swm, profiles, usage, albums, aphotos]);
+  if (UI.loaded && sig === DATA.sig && DATA.gen === g0) { refreshPub(); return 'same'; }
+  applyData([folders, files, shares, swm, profiles, usage, albums, aphotos]);
+  DATA.sig = sig; DATA.gen = WGEN; snapSave(sig);
+  return true;
+}
+// Everything the last read returned, kept on this device (IndexedDB) so the next visit paints your real files at once
+// while fresh data loads. Cleared on sign-out.
+const DATA = { sig: '', gen: -1 };
+function snapDb() { return new Promise((res, rej) => { const r = indexedDB.open('shelf-data', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+let snapT = null;
+function snapSave(sig) {
+  clearTimeout(snapT); const uid = S.me.id;
+  snapT = setTimeout(() => { if (!('indexedDB' in window) || S.me.id !== uid) return; snapDb().then((db) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put({ uid, sig, at: Date.now() }, 'data'); t.oncomplete = t.onerror = () => db.close(); }).catch(() => {}); }, 1200);
+}
+function snapLoad(uid) {
+  if (!('indexedDB' in window)) return Promise.resolve(null);
+  return snapDb().then((db) => new Promise((res) => { const r = db.transaction('kv').objectStore('kv').get('data'); r.onsuccess = () => { db.close(); const v = r.result; res(v && v.uid === uid ? v : null); }; r.onerror = () => { db.close(); res(null); }; })).catch(() => null);
+}
+function snapClear() { clearTimeout(snapT); DATA.sig = ''; DATA.gen = -1; if ('indexedDB' in window) try { indexedDB.deleteDatabase('shelf-data'); } catch (e) {} }
+// Public links load alongside, without holding up the page; badges and Settings fill in when they arrive.
+function refreshPub() { loadPub().then((ch) => { if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } }); }
+function applyData([folders, files, shares, swm, profiles, usage, albums, aphotos]) {
   const items = {};
   folders.forEach((r) => { items[r.id] = fromFolder(r); });
   files.forEach((r) => { items[r.id] = fromFile(r); });
@@ -253,16 +292,15 @@ async function loadAll() {
   });
   S.items = items; S.people = people;
   if (usage) S.usage = { bytes: Number(usage.bytes) || 0, quota: Number(usage.quota) || 15 * GB };
-  S.albums = albums.map((a) => ({ id: a.id, type: 'album', name: a.name, owner: a.owner || S.me.id, starred: !!a.starred, created: ms(a.created_at), photos: aphotos.filter((p) => p.album_id === a.id).map((p) => p.file_id), shares: [], link: 'restricted', linkPerm: 'view' }));
+  const inAlbum = {}; aphotos.forEach((p) => { (inAlbum[p.album_id] || (inAlbum[p.album_id] = [])).push(p.file_id); });
+  S.albums = albums.map((a) => ({ id: a.id, type: 'album', name: a.name, owner: a.owner || S.me.id, starred: !!a.starred, created: ms(a.created_at), photos: inAlbum[a.id] || [], shares: [], link: 'restricted', linkPerm: 'view' }));
   const albumBy = Object.fromEntries(S.albums.map((a) => [a.id, a]));
   swm.forEach((s) => { const a = s.item_type === 'album' && albumBy[s.item_id]; if (!a) return; if (!a.myPerm || rank[s.permission] > rank[a.myPerm]) a.myPerm = s.permission; a.sharedAt = Math.max(a.sharedAt || 0, ms(s.shared_at)); (a.via || (a.via = [])).push({ id: s.share_id, kind: s.kind }); });
   shares.forEach((s) => { const a = s.album_id && albumBy[s.album_id]; if (a && s.kind === 'person') a.shares.push({ id: s.id, email: s.grantee_email, uid: s.grantee_id, perm: s.permission, name: (people[s.grantee_id] || {}).name || '' }); });
   const me = people[S.me.id]; if (me) S.me.name = me.name || S.me.email.split('@')[0];
   UI.loaded = true;
   saveBoot();
-  // Public links load alongside, without holding up the page; badges and Settings fill in when they arrive.
-  loadPub().then((ch) => { if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } });
-  return true;
+  refreshPub();
 }
 async function refreshUsage() { try { const u = await q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
 // Pick up changes made by other people (shares, revokes, edits) without a reload
@@ -272,7 +310,7 @@ async function sync() {
   if (!S.me.id || document.hidden || UI.uploads.some((u) => u.state === 'up')) return;
   syncing = true; syncAgain = false;
   pullSettings();
-  try { if (await loadAll()) { refreshAvatar(); pruneSel(); if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (V && !V.ids.every((id) => it(id) && live(it(id)))) refreshViewer(); } } catch (e) { console.warn('sync', e); }
+  try { if (await loadAll() === true) { refreshAvatar(); pruneSel(); if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (V && !V.ids.every((id) => it(id) && live(it(id)))) refreshViewer(); } } catch (e) { console.warn('sync', e); }
   finally { syncing = false; if (syncAgain) { syncAgain = false; setTimeout(sync, 0); } }
 }
 // Live updates: folders and files changed anywhere else (the MCP connector, another tab or device) show up right away.
@@ -434,10 +472,94 @@ async function fetchObject(x) {
   } finally { release(); }
 }
 function blobUrl(x) {
-  if (BLOBS.has(x.id)) return Promise.resolve(BLOBS.get(x.id));
+  if (BLOBS.has(x.id)) { const u = BLOBS.get(x.id); BLOBS.delete(x.id); BLOBS.set(x.id, u); return Promise.resolve(u); } // most recent last
   if (pending.has(x.id)) return pending.get(x.id);
-  const p = (x.kind === 'image' ? imageBlob(x) : fetchObject(x)).then((b) => { const u = URL.createObjectURL(b); BLOBS.set(x.id, u); pending.delete(x.id); return u; }, (e) => { pending.delete(x.id); throw e; });
+  const p = (x.kind === 'image' ? imageBlob(x) : fetchObject(x)).then((b) => { const u = URL.createObjectURL(b); BLOBS.set(x.id, u); pending.delete(x.id); trimBlobs(); return u; }, (e) => { pending.delete(x.id); throw e; });
   pending.set(x.id, p); return p;
+}
+// Full-size files stay in memory only for the last few opened (previews), so a long session never piles up gigabytes.
+// Grid tiles use small thumbnails instead (below).
+const BLOBS_MAX = 24;
+function trimBlobs() {
+  if (BLOBS.size <= BLOBS_MAX) return;
+  const open = V ? V.ids[V.index] : null;
+  for (const [id, u] of BLOBS) { if (BLOBS.size <= BLOBS_MAX) break; if (id === open) continue; URL.revokeObjectURL(u); BLOBS.delete(id); }
+}
+// ---------- Thumbnails ----------
+// Grid tiles, covers and list icons show a small copy of each picture (WebP, about 640 px on the short side) instead
+// of the full photo. Each one is made once on this device, off the main thread, and kept in Cache Storage, so it's
+// there instantly on every later visit and reload. Supabase only resizes images on paid plans, so the first time a
+// picture is shown on a device its original is downloaded once to make the thumbnail.
+const THUMB_CACHE = 'shelf-thumb-v1', THUMB_EDGE = 640, THUMB_MAX = 1280, THUMB_SMALL = 160 * KB;
+const THUMBS = new Map(), RATIO = new Map(); // file id -> object URL of its thumbnail; file id -> width / height
+const tPending = new Map(), TQ = []; let tActive = 0;
+const thumbKey = (x, k = 't') => `https://shelf.cache/${k}/${encodeURIComponent(x.path)}?s=${x.size}`;
+async function cacheGet(key) { try { if (!('caches' in window)) return null; const r = await (await caches.open(THUMB_CACHE)).match(key); return r ? await r.blob() : null; } catch (e) { return null; } }
+function cachePut(key, blob) { try { if ('caches' in window) caches.open(THUMB_CACHE).then((c) => c.put(key, new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }))).catch(() => {}); } catch (e) {} }
+// Resizing runs in a worker (decode, scale and encode never block scrolling); browsers without OffscreenCanvas do it here.
+const THUMB_JS = `self.onmessage = async (e) => { const { id, blob, edge, max } = e.data; try {
+  const bmp = await createImageBitmap(blob); const k = Math.min(1, edge / Math.min(bmp.width, bmp.height), max / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+  const cv = new OffscreenCanvas(w, h), g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, w, h); bmp.close();
+  let out = await cv.convertToBlob({ type: 'image/webp', quality: 0.8 }); if (out.type !== 'image/webp') out = await cv.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
+  self.postMessage({ id, blob: out, w, h }); } catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); } };`;
+let tWorker = null, tSeq = 0; const tWait = new Map();
+function thumbWorker() {
+  if (tWorker !== null) return tWorker;
+  try {
+    if (typeof OffscreenCanvas === 'undefined' || !('convertToBlob' in OffscreenCanvas.prototype)) throw new Error('no OffscreenCanvas');
+    tWorker = new Worker(URL.createObjectURL(new Blob([THUMB_JS], { type: 'text/javascript' })));
+    tWorker.onmessage = (e) => { const w = tWait.get(e.data.id); if (!w) return; tWait.delete(e.data.id); e.data.error ? w.rej(new Error(e.data.error)) : w.res(e.data); };
+    tWorker.onerror = () => { tWait.forEach((w) => w.rej(new Error('thumbnail worker failed'))); tWait.clear(); tWorker = false; };
+  } catch (e) { tWorker = false; }
+  return tWorker;
+}
+async function shrink(blob) {
+  const w = thumbWorker();
+  if (w) { const id = ++tSeq; return new Promise((res, rej) => { tWait.set(id, { res, rej }); w.postMessage({ id, blob, edge: THUMB_EDGE, max: THUMB_MAX }); }); }
+  const bmp = await createImageBitmap(blob); const k = Math.min(1, THUMB_EDGE / Math.min(bmp.width, bmp.height), THUMB_MAX / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+  const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, cv.width, cv.height); if (bmp.close) bmp.close();
+  const out = await new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('Couldn’t make a thumbnail'))), 'image/jpeg', 0.82));
+  return { blob: out, w: cv.width, h: cv.height };
+}
+// Small pictures and formats that can't be resized here (SVG) are kept as they are
+async function makeThumb(x, src) {
+  const b = src || await imageBlob(x);
+  if (b.size <= THUMB_SMALL || /svg/i.test(b.type || x.mime || '')) return b;
+  try { return (await shrink(b)).blob; } catch (e) { return b; }
+}
+function setThumb(x, blob) {
+  const old = THUMBS.get(x.id); const u = URL.createObjectURL(blob); THUMBS.set(x.id, u); if (old) URL.revokeObjectURL(old);
+  document.querySelectorAll(`img[data-fid="${x.id}"]:not([data-full])`).forEach((im) => { if (im.src !== u) im.src = u; });
+  return u;
+}
+// Tiles on screen go first: the newest request whose tile is still in view is made next; tiles you scrolled past wait.
+function thumbUrl(x, img) {
+  if (THUMBS.has(x.id)) return Promise.resolve(THUMBS.get(x.id));
+  const had = tPending.get(x.id); if (had) { if (img) had.imgs.add(img); return had.p; }
+  const job = { x, imgs: new Set(img ? [img] : []) };
+  job.p = cacheGet(thumbKey(x)).then((hit) => hit || new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); }))
+    .then((b) => { tPending.delete(x.id); return THUMBS.get(x.id) || setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
+  tPending.set(x.id, job); return job.p;
+}
+const tracked = (im) => { const t = im.closest('.ph, .thumb, .ct'); return t && t._v ? t : null; };
+const inView = (j) => !j.imgs.size || [...j.imgs].some((im) => { if (!im.isConnected) return false; const t = tracked(im); return !t || t.classList.contains('vis'); });
+function tPump() {
+  for (let k = TQ.length - 1; k >= 0; k--) { const j = TQ[k]; if (j.imgs.size && ![...j.imgs].some((im) => im.isConnected)) { TQ.splice(k, 1); tPending.delete(j.x.id); j.rej(new Error('gone')); } } // its tile left the page: asked again if it comes back
+  while (tActive < 4 && TQ.length) {
+    let i = -1; for (let k = TQ.length - 1; k >= 0; k--) if (inView(TQ[k])) { i = k; break; }
+    if (i < 0) return; // nothing on screen is waiting; tiles you scrolled past load when they come back into view
+    const j = TQ.splice(i, 1)[0];
+    tActive++;
+    makeThumb(j.x).then((b) => { cachePut(thumbKey(j.x), b); j.res(b); }, j.rej).finally(() => { tActive--; tPump(); });
+  }
+}
+// A picture you just uploaded: its thumbnail is made from the file on this device, so the new tile shows without a download
+function thumbFromFile(x, file) {
+  const job = { x, imgs: new Set() };
+  job.p = makeThumb(x, file).then((b) => { cachePut(thumbKey(x), b); tPending.delete(x.id); return setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
+  tPending.set(x.id, job); job.p.catch(() => {});
 }
 // ---------- HEIC / HEIF (iPhone photos) ----------
 // Most browsers can't draw HEIC. Shelf turns it into a JPEG (long edge up to 2560 px) for thumbnails, covers and the
@@ -476,21 +598,26 @@ async function imageBlob(x) {
 }
 // A HEIC you just uploaded: convert it from the local file right away, so the new tile shows without a download.
 function heicFromUpload(x, file) {
-  const p = heicToJpeg(file).then((jpg) => { heicStore(x, jpg); const u = URL.createObjectURL(jpg); BLOBS.set(x.id, u); pending.delete(x.id); return u; }, (e) => { pending.delete(x.id); throw e; });
+  const p = heicToJpeg(file).then((jpg) => { heicStore(x, jpg); const u = URL.createObjectURL(jpg); BLOBS.set(x.id, u); pending.delete(x.id); trimBlobs(); thumbFromFile(x, jpg); return u; }, (e) => { pending.delete(x.id); throw e; });
   pending.set(x.id, p);
-  p.then((u) => document.querySelectorAll(`img[data-fid="${x.id}"]`).forEach((im) => { im.src = u; }), () => {});
 }
 // Short-lived signed link for streaming (video, audio, PDF) and for downloads
 async function signedUrl(x, opts) { const d = await q(sb.storage.from(BUCKET).createSignedUrl(x.path, 600, opts)); return d.signedUrl; }
 // Thumbnails: an image already shown once is marked loaded in the markup, so redraws (view switch, sync) never blink.
 // FIT remembers how each picture is framed: logos and flat-background graphics are shown whole on their own
 // background color, photos are cropped around their busiest area (the subject).
-const SEEN = new Set(), FIT = new Map();
+const SEEN = new Set();
+// How each picture is framed is remembered on this device too, so tiles never re-crop after a reload
+const FIT_KEY = 'shelf.fit.v1';
+const FIT = new Map((() => { try { return Object.entries(JSON.parse(localStorage.getItem(FIT_KEY) || '{}')); } catch (e) { return []; } })());
+let fitT = null;
+const saveFit = () => { clearTimeout(fitT); fitT = setTimeout(() => { try { localStorage.setItem(FIT_KEY, JSON.stringify(Object.fromEntries([...FIT].slice(-3000)))); } catch (e) {} }, 1500); };
 function isrc(x, cls = '') {
   const f = FIT.get(x.id);
-  const c = [cls, SEEN.has(x.id) && BLOBS.has(x.id) ? 'loaded' : '', f && f.fit ? 'fit' : ''].filter(Boolean).join(' ');
+  const t = THUMBS.get(x.id);
+  const c = [cls, SEEN.has(x.id) && t ? 'loaded' : '', f && f.fit ? 'fit' : ''].filter(Boolean).join(' ');
   const st = f ? (f.fit ? `background:${f.bg}` : f.pos ? `object-position:${f.pos}` : '') : '';
-  return `data-fid="${x.id}"${BLOBS.has(x.id) ? ` src="${BLOBS.get(x.id)}"` : ''}${c ? ` class="${c}"` : ''}${st ? ` style="${st}"` : ''}`;
+  return `data-fid="${x.id}"${t ? ` src="${t}"` : ''}${c ? ` class="${c}"` : ''}${st ? ` style="${st}"` : ''}`;
 }
 function analyze(im) {
   const id = im.dataset.fid; if (!id) return;
@@ -518,15 +645,23 @@ function analyze(im) {
       if (sw) { const k = (v) => Math.max(15, Math.min(85, Math.round(v / (N - 1) * 100))); res.pos = `${k(sx / sw)}% ${k(sy / sw)}%`; }
     }
   } catch (e) { /* unreadable pixels: plain centered crop */ }
-  FIT.set(id, res); applyFit(im, res);
+  FIT.set(id, res); applyFit(im, res); saveFit();
 }
 function applyFit(im, f) { im.classList.toggle('fit', !!f.fit); im.style.background = f.fit ? f.bg : ''; im.style.objectPosition = !f.fit && f.pos ? f.pos : ''; }
 function hydrate(root = document) {
+  // Tiles (photos, cards, cover pieces) are watched as a whole by one observer: it marks them on screen and loads
+  // their picture the first time they come near. Other pictures (list icons) are watched on their own.
+  if (vio) $$('#content .ph:not(.sk), #content .thumb, #content .ct, #layer .ph', root).forEach((t) => { if (t._v) return; t._v = 1; vio.observe(t); });
   $$('img[data-fid]:not([src])', root).forEach((img) => {
-    if (img._h) return; img._h = 1;
-    if (BLOBS.has(img.dataset.fid) || !io || img.closest('.viewer')) loadImg(img); else io.observe(img);
+    if (img._h) return;
+    if (THUMBS.has(img.dataset.fid) || !io || img.closest('.viewer')) { img._h = 1; loadImg(img); }
+    else if (!tracked(img)) { img._h = 1; io.observe(img); }
   });
-  $$('video[data-vid]:not([src])', root).forEach((v) => { if (v._h) return; v._h = 1; if (io) io.observe(v); else loadVid(v); });
+  $$('video[data-vid]:not([src])', root).forEach((v) => { if (v._h || (vio && tracked(v))) return; v._h = 1; if (io) io.observe(v); else loadVid(v); });
+}
+function wake(t) {
+  t.querySelectorAll('img[data-fid]:not([src])').forEach((img) => { if (!img._h) { img._h = 1; loadImg(img); } });
+  t.querySelectorAll('video[data-vid]:not([src])').forEach((v) => { if (!v._h) { v._h = 1; loadVid(v); } });
 }
 // Video thumbnails: the first frame becomes a still picture (kept for the session); formats this browser can't play get a clean tile
 const POSTER = new Map(), VURL = new Map();
@@ -566,16 +701,36 @@ function loadVid(v) {
       const cv = document.createElement('canvas'); const sc = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
       cv.width = Math.round(v.videoWidth * sc); cv.height = Math.round(v.videoHeight * sc); if (!cv.width) throw new Error('no frame');
       cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
-      cv.toBlob((b) => { if (!b) return v.classList.add('loaded'); const u = URL.createObjectURL(b); POSTER.set(x.id, u); const im = document.createElement('img'); im.src = u; im.alt = ''; im.className = 'loaded'; im.draggable = false; if (v.isConnected) v.replaceWith(im); }, 'image/jpeg', 0.82);
+      cv.toBlob((b) => { if (!b) return v.classList.add('loaded'); cachePut(thumbKey(x, 'p'), b); const u = URL.createObjectURL(b); POSTER.set(x.id, u); const im = document.createElement('img'); im.src = u; im.alt = ''; im.className = 'loaded'; im.draggable = false; if (v.isConnected) v.replaceWith(im); }, 'image/jpeg', 0.82);
     } catch (e) { v.classList.add('loaded'); } // the browser blocked reading the frame: keep the paused video as the thumbnail
   }, { once: true });
-  videoUrl(x).then((u) => { v.src = u + '#t=0.1'; }, bad);
+  // A still made on an earlier visit is used as is (with the length it remembered): no video download at all
+  cacheGet(thumbKey(x, 'p')).then((hit) => {
+    if (hit && DUR.has(x.id)) { const u = POSTER.get(x.id) || URL.createObjectURL(hit); POSTER.set(x.id, u); const im = document.createElement('img'); im.src = u; im.alt = ''; im.className = 'loaded'; im.draggable = false; if (v.isConnected) v.replaceWith(im); return; }
+    videoUrl(x).then((u) => { v.src = u + '#t=0.1'; }, bad);
+  });
 }
 const vthumb = (x) => POSTER.has(x.id) ? `<img src="${POSTER.get(x.id)}" class="loaded" alt="" draggable="false">` : `<video data-vid="${x.id}" muted playsinline preload="metadata" crossorigin="anonymous" disablepictureinpicture></video>`;
-const fbTile = (x) => `<span class="m-fb">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}<b>${esc((x.name.split('.').pop() || '').toUpperCase())}</b></span>`;
+const fbTile = (x) => `<span class="m-fb">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}<b>${esc((x.name.split('.').pop() || '').toUpperCase())}</b><small>${esc(x.name)}</small></span>`;
 new MutationObserver((ms) => { if (ms.some((m) => m.addedNodes.length)) hydrate(); }).observe(document.body, { childList: true, subtree: true });
 const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); if (e.target.tagName === 'VIDEO') loadVid(e.target); else loadImg(e.target); } }), { rootMargin: '400px' }) : null;
-function loadImg(img) { const x = it(img.dataset.fid); if (!x) return; blobUrl(x).then((u) => { img.src = u; }, () => { img.classList.add('broken', 'loaded'); }); }
+function loadImg(img) {
+  const x = it(img.dataset.fid); if (!x) return;
+  if (img.hasAttribute('data-full')) return loadFull(img, x);
+  thumbUrl(x, img).then((u) => { if (img.src !== u) img.src = u; }, (e) => { if (e && e.message === 'gone') { img._h = 0; return; } img.classList.add('broken', 'loaded'); });
+}
+// Previews: the thumbnail shows at once (sized like the real picture, so nothing jumps), the full picture replaces it
+function loadFull(img, x) {
+  blobUrl(x).then((u) => {
+    if (!img.isConnected) return;
+    const swap = () => { img.style.width = img.style.height = ''; img.classList.remove('pv-thumb'); };
+    if (!img.getAttribute('src')) { img.src = u; return; }
+    const pre = new Image(); pre.decoding = 'async'; pre.src = u;
+    (pre.decode ? pre.decode() : Promise.resolve()).catch(() => {}).then(() => { if (!img.isConnected) return; img.src = u; swap(); });
+  }, () => { if (img.isConnected && !img.getAttribute('src')) { img.classList.add('broken', 'loaded'); viewerFallback(img); } });
+}
+// Which tiles are on screen (or about to be): only those shimmer, and their thumbnails are made first
+const vio = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { es.forEach((e) => { e.target.classList.toggle('vis', e.isIntersecting); if (e.isIntersecting) wake(e.target); }); tPump(); }, { rootMargin: '400px' }) : null;
 
 // ---------- Routing ----------
 function parseHash() {
@@ -689,7 +844,12 @@ function buildToolbar() {
     <button class="btn primary" id="tb-up" data-act="upload" title="Upload">${ic('upload')}<span class="lbl-txt">Upload</span></button>
     <button class="btn primary" id="tb-upp" data-act="upload-photos" title="Upload photos">${ic('upload')}<span class="lbl-txt">Upload photos</span></button>`;
   const q = $('#q');
-  q.addEventListener('input', () => { UI.q = q.value.trim(); renderSide(); renderContent(); });
+  // Typing never waits on the page: results redraw once per frame with the latest text, and the sidebar only when
+  // search starts or ends
+  let qRaf = 0;
+  q.addEventListener('input', () => {
+    if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = !!UI.q; if (v === UI.q) return; UI.q = v; if (was !== !!v) renderSide(); renderContent(); });
+  });
   q.addEventListener('keydown', (e) => { if (e.key === 'Escape') { q.value = ''; UI.q = ''; q.blur(); render(); } });
 }
 function updateToolbar() {
@@ -703,6 +863,33 @@ function updateToolbar() {
 
 // ---------- Render: content ----------
 function render() { renderSide(); updateToolbar(); renderContent(); }
+// Long pages (a big Photos library, a folder with hundreds of files, broad search results) show their first screens
+// at once and build the rest right after, in small slices between frames, so opening them never freezes the page.
+// A redraw of the same page (a sync, a change you made) builds everything at once, so the scroll position holds.
+const PROG = { on: false, budget: 0, n: 0, q: [], t: 0 };
+const PROG_FIRST = 180, PROG_SLICE = 120;
+function lazyJoin(list, fn) {
+  if (!PROG.on || list.length <= PROG.budget) { PROG.budget -= list.length; return list.map(fn).join(''); }
+  const first = Math.max(0, PROG.budget); PROG.budget = 0;
+  const k = ++PROG.n; PROG.q.push({ k, list, fn, i: first });
+  return list.slice(0, first).map(fn).join('') + `<template data-rest="${k}"></template>`;
+}
+function pumpRest() {
+  clearTimeout(PROG.t); if (!PROG.q.length) return;
+  PROG.t = setTimeout(() => {
+    const t0 = performance.now();
+    while (PROG.q.length && performance.now() - t0 < 12) {
+      const j = PROG.q[0], tpl = document.querySelector(`#content template[data-rest="${j.k}"]`);
+      if (!tpl) { PROG.q.shift(); continue; }
+      const end = Math.min(j.list.length, j.i + PROG_SLICE);
+      tpl.insertAdjacentHTML('beforebegin', j.list.slice(j.i, end).map((x, n) => j.fn(x, j.i + n)).join('')); j.i = end;
+      if (end >= j.list.length) { tpl.remove(); PROG.q.shift(); }
+    }
+    if (PROG.q.length) pumpRest(); else syncSel();
+  }, 16);
+}
+// Anything that needs every tile on the page (Select all) finishes the build first
+function flushRest() { while (PROG.q.length) { const j = PROG.q.shift(), tpl = document.querySelector(`#content template[data-rest="${j.k}"]`); if (!tpl) continue; tpl.insertAdjacentHTML('beforebegin', j.list.slice(j.i).map((x, n) => j.fn(x, j.i + n)).join('')); tpl.remove(); } clearTimeout(PROG.t); }
 let lastView = '';
 function renderContent() {
   queueMicrotask(noteView);
@@ -711,21 +898,22 @@ function renderContent() {
   // A new section or layout eases in; a refresh of the same view swaps in place with no motion
   const vk = (UI.q ? 'q' : viewKey()) + '|' + UI.layout;
   if (vk !== lastView && lastView) { c.classList.remove('view-anim'); void c.offsetWidth; c.classList.add('view-anim'); }
+  PMEMO.key = ''; PROG.q = []; clearTimeout(PROG.t); PROG.on = vk !== lastView || !!UI.q; PROG.budget = PROG_FIRST;
   lastView = vk;
   c.dataset.view = UI.q ? 'search' : r.view;
   if (!UI.loaded) return c.innerHTML = skeletonView();
-  if (UI.q) return c.innerHTML = searchView();
+  if (UI.q) { c.innerHTML = searchView(); return pumpRest(); }
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);
   else if (r.view === 'shared') c.innerHTML = sharedView();
   else if (r.view === 'starred') c.innerHTML = listPage('Starred', all().filter((x) => x.starred && mine(x) && live(x)), { emptyIcon: 'star', empty: 'No starred items', emptySub: 'Tap the star on a folder, or star any file, to find it here quickly.' });
   else if (r.view === 'recent') c.innerHTML = recentView();
   else if (r.view === 'trash') c.innerHTML = trashView();
-  rememberShape(); syncSel();
+  rememberShape(); syncSel(); pumpRest();
 }
 // ---------- Selection (Photos): toggles update the page in place, so nothing reloads or jumps ----------
 const selecting = () => UI.selMode || UI.sel.size > 0;
-const selectable = () => [...document.querySelectorAll('#content .ph .pick')].map((b) => b.dataset.id);
+const selectable = () => { if (selecting()) flushRest(); return [...document.querySelectorAll('#content .ph .pick')].map((b) => b.dataset.id); };
 function selBarHtml() {
   const r = UI.route, n = UI.sel.size, a = r.tab === 'album' ? albumOf(r.album) : null, own = !a || ownAlbum(a);
   const ids = selectable(), all = ids.length > 0 && ids.every((id) => UI.sel.has(id)), dis = n ? '' : 'disabled';
@@ -885,10 +1073,10 @@ function listHead(col2 = 'Owner', dateLbl = dateWord()) {
   return `<div class="lhead">${h('name', 'Name')}<span>${col2}</span>${h('date', dateLbl)}${h('size', 'Size')}<span></span></div>`;
 }
 function itemsBlock(list, opts = {}) {
-  if (UI.layout === 'list') return `<div class="list">${listHead(opts.where ? 'Location' : 'Owner')}${list.map((x) => listRow(x, opts)).join('')}</div>`;
+  if (UI.layout === 'list') return `<div class="list">${listHead(opts.where ? 'Location' : 'Owner')}${lazyJoin(list, (x) => listRow(x, opts))}</div>`;
   const folders = list.filter((x) => x.type === 'folder'), files = list.filter((x) => x.type !== 'folder');
-  return `${folders.length ? `${opts.noHeads ? '' : '<div class="sec-h">Folders</div>'}<div class="fgrid">${folders.map(folderCard).join('')}</div>` : ''}
-    ${files.length ? `${opts.noHeads ? '' : '<div class="sec-h">Files</div>'}<div class="cgrid" ${folders.length && opts.noHeads ? 'style="margin-top:12px"' : ''}>${files.map((x) => fileCard(x, opts.sub && opts.sub(x))).join('')}</div>` : ''}`;
+  return `${folders.length ? `${opts.noHeads ? '' : '<div class="sec-h">Folders</div>'}<div class="fgrid">${lazyJoin(folders, folderCard)}</div>` : ''}
+    ${files.length ? `${opts.noHeads ? '' : '<div class="sec-h">Files</div>'}<div class="cgrid" ${folders.length && opts.noHeads ? 'style="margin-top:12px"' : ''}>${lazyJoin(files, (x) => fileCard(x, opts.sub && opts.sub(x)))}</div>` : ''}`;
 }
 function emptyHtml(icon, title, sub, btns = '', cls = '') {
   return `<div class="empty ${cls}"><div class="ring">${ic(icon, 'lg')}</div><b>${title}</b><span>${sub}</span>${btns ? `<div class="btns">${btns}</div>` : ''}</div>`;
@@ -989,18 +1177,18 @@ function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return
 // ---------- Photos ----------
 function photoList(r) {
   if (r.tab === 'favorites') return photos().filter((x) => x.starred);
-  if (r.tab === 'album') { const a = albumOf(r.album); return a ? a.photos.map(it).filter((x) => x && live(x)) : []; }
+  if (r.tab === 'album') { const a = albumOf(r.album); return a ? a.photos.map(it).filter((x) => x && live(x) && !isCompanion(x)) : []; }
   return photos();
 }
 function photoTile(x, i = 99, noPick) {
   return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
     ${x.kind === 'video' ? `${vthumb(x)}${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">`}${fbTile(x)}
     ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-pressed="${UI.sel.has(x.id)}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
-    ${x.starred && mine(x) ? ic('star', 'fav filled') : ''}</div>`;
+    ${x.starred && mine(x) ? ic('star', 'fav filled') : ''}${isDup(x) ? '<span class="dupbadge" title="Another photo with the same name and size is in your library">Duplicate</span>' : ''}</div>`;
 }
 // Album cover tile: auto collage; the star sits on the cover (owner only); shared albums say who shared them.
 function albumTile(a) {
-  const ps = a.photos.map(it).filter((x) => x && live(x)); const own = ownAlbum(a);
+  const ps = a.photos.map(it).filter((x) => x && live(x) && !isCompanion(x)); const own = ownAlbum(a);
   const sub = own ? `${countLabel(ps)}${sharedOut(a) ? ` · ${shareBadge(a, true)}` : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
   const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
   const acts = own ? `<div class="tile-acts">${shareBtn(a.id, a.name, 'album-share', 'below')}${starBtn(a.id, a.starred, a.name, 'album-star', 'below')}</div>` : '';
@@ -1029,7 +1217,7 @@ function photosView(r) {
       ${own ? `<button class="btn" data-act="album-share" data-id="${a.id}">${ic('share')}Share</button>` : ''}
       ${edit ? `<button class="btn" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>` : ''}<button class="icon-btn" data-act="album-menu" data-id="${a.id}" aria-label="Album actions">${ic('more')}</button></div>`;
     if (!list.length) return head + (edit ? emptyHtml('album', 'This album is empty', 'Upload photos and videos straight into it, or pick some from your library.', `<button class="btn primary" data-act="album-upload" data-id="${a.id}">${ic('upload')}Upload here</button><button class="btn" data-act="album-pick" data-id="${a.id}">${ic('plus')}Choose from Photos</button>`) : emptyHtml('album', 'This album is empty', 'Photos added to it will show up here.'));
-    return head.replace(`<button class="icon-btn" data-act="album-menu"`, `${edit ? selBtn : ''}<button class="icon-btn" data-act="album-menu"`) + `<div class="pgrid ${selecting() ? 'selecting' : ''}">${list.map((x, i) => photoTile(x, i, !edit)).join('')}</div>`;
+    return head.replace(`<button class="icon-btn" data-act="album-menu"`, `${edit ? selBtn : ''}<button class="icon-btn" data-act="album-menu"`) + `<div class="pgrid ${selecting() ? 'selecting' : ''}">${lazyJoin(list, (x, i) => photoTile(x, i, !edit))}</div>`;
   }
   const favAlbums = r.tab === 'favorites' ? S.albums.filter((a) => a.starred && ownAlbum(a)) : [];
   const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} starred ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}</div></div>${list.length ? selBtn : ''}${tabs}</div>`;
@@ -1039,12 +1227,12 @@ function photosView(r) {
   const groups = [];
   list.forEach((x) => { const g = dateGroup(x.modified); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
-  return head + albumsRow + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${selecting() ? 'selecting' : ''}">${g.l.map((x) => photoTile(x, n++)).join('')}</div>`).join('');
+  return head + albumsRow + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${selecting() ? 'selecting' : ''}">${lazyJoin(g.l, (x) => photoTile(x, n++))}</div>`).join('');
 }
 
 // Album covers build themselves from what's inside: one picture, two side by side, or a big one with two or three
 // beside it. Photos come first (logos and graphics last), newest additions don't reshuffle the first picks.
-const countLabel = (ps) => { const v = ps.filter((x) => x.kind === 'video' && !isClip(x)).length, p = ps.length - v; return !ps.length ? 'Empty' : [p ? `${p} ${p === 1 ? 'photo' : 'photos'}` : '', v ? `${v} ${v === 1 ? 'video' : 'videos'}` : ''].filter(Boolean).join(' · '); };
+const countLabel = (ps) => { const v = ps.filter((x) => x.kind === 'video').length, p = ps.length - v; return !ps.length ? 'Empty' : [p ? `${p} ${p === 1 ? 'photo' : 'photos'}` : '', v ? `${v} ${v === 1 ? 'video' : 'videos'}` : ''].filter(Boolean).join(' · '); };
 function mediaTile(x) {
   return `<span class="ct">${x.kind === 'video' ? vthumb(x) + vbadge(x) : `<img ${isrc(x)} alt="" loading="lazy" decoding="async" draggable="false">`}${fbTile(x)}</span>`;
 }
@@ -1320,7 +1508,7 @@ async function createFolder(name, parent, color = null) {
   if (parent !== 'root' && !mine(f)) f.sharedWithMe = false;
   return f;
 }
-function flash(id) { requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px ' + accentHex() }, { boxShadow: 'inset 0 0 0 1px transparent' }], { duration: 1400 }); } }); }
+function flash(id) { flushRest(); requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px ' + accentHex() }, { boxShadow: 'inset 0 0 0 1px transparent' }], { duration: 1400 }); } }); }
 
 // ---------- Download ----------
 function saveBlob(blob, name) { const a = document.createElement('a'); const u = URL.createObjectURL(blob); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
@@ -1660,7 +1848,7 @@ function closeViewer() {
 function refreshViewer() { if (!V) return; V.ids = V.ids.filter((id) => it(id) && live(it(id))); if (!V.ids.length) return closeViewer(); V.index = Math.min(V.index, V.ids.length - 1); drawViewer(); }
 function stepViewer(d) { if (!V) return; const n = V.index + d; if (n < 0 || n >= V.ids.length) return; V.index = n; drawViewer(); }
 function stageHtml(x) {
-  if (x.kind === 'image') return `<img data-fid="${x.id}"${BLOBS.has(x.id) ? ` src="${BLOBS.get(x.id)}"` : ''} alt="${esc(x.name)}" draggable="false">`;
+  if (x.kind === 'image') { const src = BLOBS.get(x.id) || THUMBS.get(x.id); return `<img data-fid="${x.id}" data-full${src ? ` src="${src}"` : ''}${!BLOBS.has(x.id) && src ? ' class="pv-thumb"' : ''} alt="${esc(x.name)}" draggable="false">`; }
   const wait = `<div class="no-prev" data-stage><div class="ring">${ic(x.kind, 'lg')}</div><b>${esc(x.name)}</b><span>Loading…</span></div>`;
   if (x.kind === 'pdf' || (x.kind === 'text' && x.size <= 2 * MB) || x.kind === 'video' || x.kind === 'audio') return wait;
   const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', zip: 'archive', text: 'large text file' }[x.kind] || 'file';
@@ -1849,7 +2037,21 @@ function drawViewer() {
       !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
   };
-  fillStage(x);
+  const pv = V.el.querySelector('.v-stage > img[data-fid]');
+  if (pv) { if (pv.classList.contains('pv-thumb')) sizeThumb(pv, x); if (pv.getAttribute('src')) loadFull(pv, x); }
+  fillStage(x); preloadNext();
+}
+// The thumbnail stands in at the size the full picture will have, so swapping it in moves nothing
+function sizeThumb(img, x) {
+  const r = RATIO.get(x.id) || (x.w && x.h ? x.w / x.h : 0), st = img.parentElement; if (!r || !st) return;
+  const cs = getComputedStyle(st), bw = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), bh = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  let w = Math.min(bw, x.w || Infinity), h = w / r; if (h > bh) { h = Math.min(bh, x.h || Infinity); w = h * r; }
+  if (w > 0 && h > 0) { img.style.width = Math.round(w) + 'px'; img.style.height = Math.round(h) + 'px'; }
+}
+// The next and previous pictures load in the background, so stepping through is instant
+function preloadNext() {
+  if (!V) return; const ids = [V.ids[V.index + 1], V.ids[V.index - 1]];
+  setTimeout(() => ids.forEach((id) => { const y = id && it(id); if (y && y.kind === 'image') blobUrl(y).catch(() => {}); }), 300);
 }
 function bindSwipe(el) {
   let sx = null, sy = 0;
@@ -2165,7 +2367,7 @@ async function uploadOne(u) {
     if (kind === 'image') { const [w, h] = await readImageSize(u.file); if (w) { fields.width = w; fields.height = h; } }
     const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
     const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
-    if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else BLOBS.set(x.id, URL.createObjectURL(u.file)); }
+    if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else thumbFromFile(x, u.file); }
     if (kind === 'video') readDur(u.file).then((d) => noteDur(x.id, d), () => {}); // knows right away whether it's a short clip
     if (window.ShelfSmart) ShelfSmart.enqueue(x, u.file);
     // Uploaded from inside an album: it lands in Photos and in that album, in one step
@@ -2350,13 +2552,14 @@ async function saveSettings() {
     S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
   }
   const layoutChanged = DRAFT.cfg.defaultLayout !== CFG.defaultLayout;
+  const pageChanged = layoutChanged || DRAFT.cfg.showExtensions !== CFG.showExtensions; // theme, accent, size and motion are CSS only
   CFG = cfgCopy(DRAFT.cfg); applyCfg();
   if (layoutChanged) UI.layout = CFG.defaultLayout;
   SYNC.pending = true; SYNC.localAt = Date.now(); saveCfg();
   const synced = await pushSettings(); // saved to your account, so every device you sign in on gets it
   viewJson = JSON.stringify(viewSnap());
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
-  render(); if (SET) drawSettings();
+  renderSide(); if (pageChanged) renderContent(); if (SET) drawSettings();
   toast(synced ? 'Settings saved' : 'Saved here. Shelf will sync it to your account when it’s back online');
   return true;
 }
@@ -2819,7 +3022,8 @@ addEventListener('resize', closeMenu);
 document.addEventListener('error', (e) => { const t = e.target; if (t.tagName !== 'IMG') return; t.classList.add('broken', 'loaded'); if (t.closest('.v-stage')) viewerFallback(t); }, true);
 function imgReady(im) {
   if (im.dataset.fid && im.matches('.thumb img, .ph img, .cover img, img.mini-img')) analyze(im);
-  if (im.dataset.fid && BLOBS.has(im.dataset.fid)) SEEN.add(im.dataset.fid);
+  if (im.dataset.fid && THUMBS.has(im.dataset.fid)) SEEN.add(im.dataset.fid);
+  if (im.dataset.fid && im.naturalWidth && !RATIO.has(im.dataset.fid)) RATIO.set(im.dataset.fid, im.naturalWidth / im.naturalHeight);
   im.classList.add('loaded');
 }
 document.addEventListener('load', (e) => { if (e.target.tagName === 'IMG') imgReady(e.target); }, true);
@@ -2892,7 +3096,7 @@ async function signOut() {
 }
 function clearData() {
   stopLive();
-  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
@@ -2915,7 +3119,21 @@ function warmStart() {
   S.me = { id, email: '', name: '', warm: true };
   if (!useBoot(id)) { S.me = { id: null, email: '', name: '' }; return false; }
   UI.route = rawRoute(); render(); const b = $('#boot'); if (b) b.remove(); // the app itself is the first paint
+  // Then your files as they were on your last visit, from this device, while the fresh copy loads (links wait for it)
+  if (!/^#\/(s|i)\//.test(location.hash)) snapLoad(id).then((v) => {
+    if (!v || UI.loaded || S.me.id !== id) return;
+    try { applyData(JSON.parse(v.sig)); } catch (e) { return; }
+    DATA.sig = v.sig; DATA.gen = WGEN; UI.snap = true; route();
+  });
   return true;
+}
+// After fresh data replaces the copy from this device: same place, same scroll, only what changed
+function softRoute() {
+  let r = parseHash(); if (r.view === 'link' || r.view === 'item') return route();
+  if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
+  UI.route = r; pruneSel(); refreshAvatar();
+  const c = $('#content'), keep = c.scrollTop; render(); c.scrollTop = keep;
+  if (V) refreshViewer();
 }
 async function enterApp(user) {
   if (!user) return;
@@ -2929,9 +3147,13 @@ async function enterApp(user) {
   // First visit on this device: keep the clean loading screen until your name and files are here
   if (known) { if (!recovering()) hideAuth(); if (!warm) { UI.route = rawRoute(); render(); } hideBoot(); }
   else if (!recovering() && !$('#boot')) showAuth('loading');
-  try { await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
-  catch (e) { if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return; }
-  route();
+  let fresh;
+  try { [fresh] = await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
+  catch (e) {
+    if (UI.snap) { toast(`Showing your files from your last visit. ${errMsg(e)}`); return; } // offline: the copy on this device stays usable
+    if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return;
+  }
+  if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
   startLive();
   loadBanner();
@@ -2955,7 +3177,8 @@ function onAuth(ev, session) {
     const wasIn = !!S.me.id && !S.me.warm;
     const m = location.hash.match(/^#\/s\/([^/]+)/); if (m) localStorage.setItem(LINK_KEY, decodeURIComponent(m[1]));
     BOOT = null; try { localStorage.removeItem(BOOT_KEY); } catch (e) {}
-    try { if ('caches' in window) caches.delete(HEIC_CACHE); } catch (e) {} // converted photos stay with the account that saw them
+    try { if ('caches' in window) { caches.delete(HEIC_CACHE); caches.delete(THUMB_CACHE); } } catch (e) {} // converted photos and thumbnails stay with the account that saw them
+    snapClear();
     showAuth('in'); clearData(); hideBoot();
     if (wasIn) { history.replaceState(null, '', location.pathname); toast('Signed out'); }
   }
