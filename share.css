@@ -95,3 +95,4 @@ body.pub a.btn { text-decoration: none; }
 .pub-vbody.is-pdf { display: block; padding: 0 0 calc(8px + var(--sab)); overflow: hidden; }
 .pub-vbody.is-pdf > .pdfv { height: 100%; }
 .pub-spin { opacity: 0; animation: pubSkel 200ms var(--ease) 300ms forwards; }
+.pub-vbody .empty > span:not(.ring) { max-width: 460px; line-height: 1.5; }

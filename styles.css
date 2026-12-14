@@ -1293,3 +1293,14 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 .card .tile-acts .star-btn:not(.on) { pointer-events: none; }
 .card:hover .tile-acts .star-btn, .card:focus-within .tile-acts .star-btn { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .card .tile-acts .star-btn { opacity: 1; pointer-events: auto; } }
+/* Live Photos: one small Live button on the picture's corner; the motion plays over the still, in the same frame */
+.live-chip { position: absolute; left: 0; top: 0; z-index: 3; display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 7px; border: 0; border-radius: var(--pill); background: rgba(0,0,0,.5); color: #fff; font: 600 11px/1 Inter, system-ui, sans-serif; letter-spacing: .06em; cursor: pointer; opacity: 0; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease), color var(--fast) var(--ease); }
+.live-chip.placed { opacity: 1; }
+.live-chip .svg { width: 14px; height: 14px; }
+.live-chip:hover, .live-chip.on { background: rgba(255,255,255,.92); color: #121212; }
+.live-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.live-chip.off { opacity: .55; cursor: default; background: rgba(0,0,0,.5); color: #fff; }
+.live-motion { position: absolute; z-index: 2; object-fit: contain; border-radius: 4px; opacity: 0; pointer-events: none; background: transparent; transition: opacity var(--fast) var(--ease); }
+.live-on .live-motion { opacity: 1; }
+.no-prev .np-still { width: auto; max-width: min(320px, 100%); max-height: 200px; border-radius: 8px; object-fit: cover; margin-bottom: 4px; }
+.has-live { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

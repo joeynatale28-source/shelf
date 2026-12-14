@@ -249,7 +249,7 @@ async function mountPreview(host, f, inViewer) {
       let full = false; const th = new Image(); th.onload = () => { if (!full && host.isConnected) host.innerHTML = `<img class="pub-img soft" src="${thumbSrc(f.id)}" alt="${esc(f.name)}" draggable="false">`; }; th.src = thumbSrc(f.id);
       const u = await imageUrl(f); full = true; if (!host.isConnected) return; host.innerHTML = `<img class="pub-img" src="${u}" alt="${esc(f.name)}" draggable="false">`;
     }
-    else if (k === 'video') host.innerHTML = `<video class="pub-vid" src="${fileUrl(f.id)}" controls playsinline ${inViewer ? 'autoplay' : ''}></video>`;
+    else if (k === 'video') mountVideo(host, f, inViewer);
     else if (k === 'audio') host.innerHTML = `<div class="pub-audio">${ic('audio', 'lg')}<audio src="${fileUrl(f.id)}" controls></audio></div>`;
     else if (k === 'text' && f.size <= 1_000_000) {
       const r = await fetch(fileUrl(f.id)); if (!r.ok) throw new Error(String(r.status));
@@ -259,6 +259,31 @@ async function mountPreview(host, f, inViewer) {
     else return none('No preview for this file');
     if (!dl) host.querySelectorAll('img, video, audio').forEach(guard);
   } catch (e) { console.warn(e); if (host.isConnected) none('Couldn’t show this file'); recheck(); }
+}
+// Videos: the owner's still is the poster straight away; a failed load is retried once at the same spot, then the page
+// says why (the real format, read from the file's header by media.js) instead of the browser's own error.
+function mountVideo(host, f, inViewer) {
+  const v = document.createElement('video'); v.className = 'pub-vid'; v.controls = true; v.playsInline = true; v.preload = inViewer ? 'auto' : 'metadata';
+  v.poster = thumbSrc(f.id); v.autoplay = !!inViewer;
+  let tries = 0;
+  v.addEventListener('error', async () => {
+    const at = v.currentTime;
+    if (tries++ < 1) { if (at) v.addEventListener('loadedmetadata', () => { try { v.currentTime = at; } catch (e) {} }, { once: true }); v.src = fileUrl(f.id) + '&r=' + tries; return; }
+    const r = await fetch(fileUrl(f.id), { headers: { range: 'bytes=0-0' } }).catch(() => null);
+    if (!host.isConnected) return;
+    if (r && r.status === 404) return recheck();
+    const dl = S.lim.downloads, then = dl ? 'Use Download to watch it on your device.' : 'Ask the person who shared it for a different format.';
+    const show = (msg, retry) => { host.innerHTML = `<div class="empty"><span class="ring">${ic('video', 'lg')}</span><b>${retry ? esc(msg) : 'This video can’t play here'}</b><span>${retry ? 'Check your connection, then try again.' : esc(msg) + ' ' + then}</span>${retry ? '<button class="btn" data-vretry>Try again</button>' : ''}</div>`; const b = host.querySelector('[data-vretry]'); if (b) b.onclick = () => mountVideo(host, f, inViewer); };
+    if (!r || !r.ok) return show('Couldn’t load this video', true);
+    let why = null;
+    try { why = window.ShelfMedia && ShelfMedia.explain(await ShelfMedia.sniff(async (a, b) => { const x = await fetch(fileUrl(f.id), { headers: { range: `bytes=${a}-${b}` } }); if (!x.ok) throw new Error(String(x.status)); return x.arrayBuffer(); }, f.size)); } catch (e) {}
+    if (!host.isConnected) return;
+    if (!why) return show('Couldn’t load this video', true);
+    show(why.text || 'This video couldn’t be played. The file may be damaged.');
+  });
+  v.src = fileUrl(f.id);
+  host.innerHTML = ''; host.appendChild(v);
+  if (!S.lim.downloads) guard(v);
 }
 // PDFs and Office files open in the same viewer as inside Shelf (viewer.js): zoom, fit, page navigation, search. The link's limits apply:
 // no Print when printing is blocked, and no Download in the viewer (the page header and viewer bar already have the one Download).
