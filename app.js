@@ -1543,7 +1543,7 @@ async function star(id, quiet) {
 function rename(id) {
   const x = it(id);
   promptDialog({ title: x.type === 'folder' ? 'Rename folder' : 'Rename file', label: 'Name', value: x.name, ok: 'Rename', selectStem: x.type !== 'folder',
-    validate: (v) => (v.length > 255 ? 'Name is too long' : /[\/]/.test(v) ? 'Names can’t contain /' : ''),
+    validate: (v) => (v.length > 255 ? 'Name is too long' : ''),
     run: async (v) => {
       const old = x.name; if (v === old) return;
       const kind = x.kind;
@@ -1650,13 +1650,16 @@ async function createFolder(name, parent, color = null) {
 function flash(id) { flushRest(); requestAnimationFrame(() => { const el = $(`[data-open="${id}"]`); if (el) { el.scrollIntoView({ block: 'nearest' }); el.animate([{ boxShadow: 'inset 0 0 0 1.5px ' + accentHex() }, { boxShadow: 'inset 0 0 0 1px transparent' }], { duration: 1400 }); } }); }
 
 // ---------- Download ----------
-function saveBlob(blob, name) { const a = document.createElement('a'); const u = URL.createObjectURL(blob); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+// A "/" in a name is just a character in Shelf, but computers treat it (and "\\") as a folder separator in a
+// file name. Only the downloaded copy's name swaps them for "_" (as Google Drive does); the name in Shelf stays as is.
+const dlName = (n) => String(n || '').replace(/[\/\\]/g, '_') || 'download';
+function saveBlob(blob, name) { const a = document.createElement('a'); const u = URL.createObjectURL(blob); a.href = u; a.download = dlName(name); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
 async function download(id) {
   const x = it(id); if (!x) return;
   if (x.type === 'folder') return downloadZip(x);
   try {
     // A signed link made just now, for this file only; the server checks your access before making it
-    const url = await signedUrl(x, { download: x.name });
+    const url = await signedUrl(x, { download: dlName(x.name) });
     const a = document.createElement('a'); a.href = url; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove();
     toast(`Downloading “${x.name}”`);
   } catch (e) { fail(e, 'Couldn’t download'); }
@@ -1687,13 +1690,13 @@ function makeZip(entries) {
 }
 async function downloadZip(f) {
   const files = [], dirs = [];
-  const walk = (id, prefix) => kids(id).filter((k) => !k.trashed).sort((a, b) => a.name.localeCompare(b.name)).forEach((k) => { if (k.type === 'folder') { dirs.push(prefix + k.name + '/'); walk(k.id, prefix + k.name + '/'); } else files.push({ x: k, name: prefix + k.name }); });
-  walk(f.id, f.name + '/');
+  const walk = (id, prefix) => kids(id).filter((k) => !k.trashed).sort((a, b) => a.name.localeCompare(b.name)).forEach((k) => { if (k.type === 'folder') { dirs.push(prefix + dlName(k.name) + '/'); walk(k.id, prefix + dlName(k.name) + '/'); } else files.push({ x: k, name: prefix + dlName(k.name) }); });
+  walk(f.id, dlName(f.name) + '/');
   const total = files.reduce((a, y) => a + (y.x.size || 0), 0);
   if (total > 2 * GB) return toast('This folder is over 2 GB. Download its files one by one for now.');
   toast(`Preparing “${f.name}.zip” · ${files.length} ${files.length === 1 ? 'file' : 'files'}`);
   try {
-    const entries = [{ name: f.name + '/', data: new Uint8Array(0) }, ...dirs.map((d) => ({ name: d, data: new Uint8Array(0) }))];
+    const entries = [{ name: dlName(f.name) + '/', data: new Uint8Array(0) }, ...[...new Set(dirs)].map((d) => ({ name: d, data: new Uint8Array(0) }))];
     const seen = new Set(); let skipped = 0;
     for (const y of files) {
       let nm = y.name; let n = 1; while (seen.has(nm)) { const i = y.name.lastIndexOf('.'); nm = i > y.name.lastIndexOf('/') ? `${y.name.slice(0, i)} (${n})${y.name.slice(i)}` : `${y.name} (${n})`; n++; }
@@ -2243,7 +2246,7 @@ function kindOf(name, type = '') {
 async function ensurePath(parent, dirs, made) {
   let cur = parent; let key = parent;
   for (const name of dirs) {
-    key += '/' + name;
+    key += '\u0000' + name; // not "/": a folder named "a/b" is not "a" then "b"
     if (made.has(key)) { cur = made.get(key); continue; }
     let f = kids(cur).find((x) => x.type === 'folder' && x.name === name && live(x));
     if (!f) f = await createFolder(name, cur);
