@@ -1293,3 +1293,53 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 .card .tile-acts .star-btn:not(.on) { pointer-events: none; }
 .card:hover .tile-acts .star-btn, .card:focus-within .tile-acts .star-btn { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .card .tile-acts .star-btn { opacity: 1; pointer-events: auto; } }
+
+/* ==============================================================================================
+   Consistency pass (Dec 14). One radius family (tiles --r, popups --pop-r), one motion timing (--pop-in/--pop-out),
+   one selected state (--sel-bg/--sel-edge), and a calmer selection bar. Overrides earlier rules on purpose.
+   ============================================================================================== */
+/* The page column is a flex column: its blocks keep their natural height (a wrapped header never overlaps the grid) */
+.content > * { flex-shrink: 0; }
+/* Floating panels share the popup surface, radius and motion */
+.uploads { background: var(--pop-bg); border-radius: var(--pop-r); box-shadow: var(--pop-ring), var(--pop-shadow); animation: popIn var(--pop-in) var(--ease); }
+.drop-card, .no-prev { border-radius: var(--pop-r); }
+.no-prev .ring { width: 64px; height: 64px; }
+.saved-pill { animation: popIn var(--pop-in) var(--ease); }
+/* Section headers: a count sits right after its label ("Today · 4") */
+.sec-h .sec-n { margin-left: -4px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sec-h .sec-n::before { content: "· "; }
+/* File cards: names get two lines before they're cut, and every card in a row is still the same height */
+.card-b .t b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; text-overflow: clip; height: 2.7em; overflow: hidden; overflow-wrap: anywhere; }
+.card.sk-card .card-b .t b { display: flex; height: 2.7em; align-items: flex-start; padding-top: .3em; }
+/* The "/" search shortcut only shows where there's a keyboard */
+@media (hover: none), (max-width: 860px) { .search kbd { display: none; } }
+/* Phones: the page title sits closer to its content */
+@media (max-width: 860px) { .page-head { min-height: 44px; margin: 2px 0 14px; } .sec-h { margin: 14px 0 8px; } }
+/* Touch screens: folder tiles always show share + star, so the buttons line up in every row */
+@media (hover: none) { .fcard.starred .fc-acts .share-btn { visibility: visible !important; } }
+/* Wide screens: Photos tiles grow instead of leaving more, smaller columns */
+@media (min-width: 1800px) { .pgrid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--thumb) * 1.3), 1fr)); } }
+@media (min-width: 2300px) { .pgrid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--thumb) * 1.55), 1fr)); } .agrid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); } }
+
+/* ---------- Selected photo: one indicator. A ring inside the tile plus the filled check; the picture keeps its size,
+   so there's no gap, no second border and nothing moves ---------- */
+.ph.on img, .ph.on video, .ph.on > .m-fb, .pgrid.selecting .ph.on:hover img { transform: none; border-radius: 0; }
+.ph.on::before, :root[data-accent="low"] .ph.on::before { box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 0 999px color-mix(in srgb, var(--accent) 14%, transparent); }
+:root[data-accent="low"] .ph.on::before { box-shadow: inset 0 0 0 3px var(--ink), inset 0 0 0 999px color-mix(in srgb, var(--ink) 10%, transparent); }
+:root[data-accent="low"] .ph.on .pick { background: var(--ink); border-color: var(--ink); box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+:root[data-accent="low"] .ph.on .pick .svg { color: var(--bg); }
+.sel-toggle[aria-pressed="true"] { background: var(--sel-bg); color: var(--sel-ink); box-shadow: inset 0 0 0 1px var(--sel-edge); }
+
+/* ---------- Selection bar: the popup surface, count first, actions as quiet buttons, Move to Trash in red ---------- */
+.selbar.float, :root[data-theme="light"] .selbar.float { min-height: 52px; padding: 6px 8px; gap: 4px; align-items: center; background: var(--pop-bg); border-radius: var(--pill); box-shadow: var(--pop-ring), var(--pop-shadow); transition: opacity var(--pop-in) var(--ease), transform var(--pop-in) var(--ease); }
+.selbar.float:not(.in) { pointer-events: none; }
+.selbar.float .sel-n { min-width: 0; padding: 0 8px 0 2px; font-size: 14px; }
+.selbar.float .sel-acts { display: flex; align-items: center; gap: 2px; padding-left: 6px; margin-left: 2px; border-left: 1px solid var(--line); }
+.selbar.float .btn.sm { height: 36px; padding: 0 12px; font-size: 13px; }
+.selbar.float .btn.ghost { color: var(--ink); }
+.selbar.float .btn.ghost:hover { background: var(--btn-hover); }
+.selbar.float .sel-all { color: var(--ink2); }
+.selbar.float .btn.ghost.danger { color: var(--danger); }
+.selbar.float .btn.ghost.danger:hover { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+@media (max-width: 1180px) and (min-width: 861px) { .selbar.float .sel-acts .btn span { display: none; } .selbar.float .sel-acts .btn { width: 36px; padding: 0; } }
+@media (max-width: 860px) { .selbar.float, :root[data-theme="light"] .selbar.float { border-radius: var(--pop-r); } }

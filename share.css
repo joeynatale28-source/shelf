@@ -72,7 +72,7 @@ body.no-save .pub-main img, body.no-save .pub-viewer img { -webkit-touch-callout
   body.no-print > * { display: none !important; }
   body.no-print::before { content: "Printing is turned off for this link."; display: block; padding: 40px; font: 16px Inter, sans-serif; color: #000; }
 }
-.pub-note { position: fixed; left: 50%; bottom: calc(24px + var(--sab)); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; z-index: 1000; padding: 10px 16px; border-radius: var(--pill); background: var(--panel); color: var(--ink); box-shadow: var(--shadow-lg), inset 0 0 0 1px var(--line); font-size: 13.5px; transition: opacity var(--mid) var(--ease), transform var(--mid) var(--ease); }
+.pub-note { position: fixed; left: 50%; bottom: calc(20px + var(--sab)); transform: translate(-50%, 12px); opacity: 0; pointer-events: none; z-index: 1000; padding: 10px 16px; border-radius: var(--pill); background: var(--panel); color: var(--ink); box-shadow: var(--shadow-lg), inset 0 0 0 1px var(--line); font-size: 13.5px; transition: opacity var(--mid) var(--ease), transform var(--mid) var(--ease); }
 .pub-note.on { opacity: 1; transform: translate(-50%, 0); }
 .pub-wrap button.fcard { width: 100%; text-align: left; color: inherit; }
 .pub-wrap button.crumb { font: inherit; }
@@ -95,3 +95,6 @@ body.pub a.btn { text-decoration: none; }
 .pub-vbody.is-pdf { display: block; padding: 0 0 calc(8px + var(--sab)); overflow: hidden; }
 .pub-vbody.is-pdf > .pdfv { height: 100%; }
 .pub-spin { opacity: 0; animation: pubSkel 200ms var(--ease) 300ms forwards; }
+
+/* Same toast as the app: popup surface, radius and timing */
+.pub-note { border-radius: var(--pop-r); background: var(--pop-bg); box-shadow: var(--pop-ring), var(--pop-shadow); transition: opacity var(--pop-in) var(--ease), transform var(--pop-in) var(--ease); }

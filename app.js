@@ -118,8 +118,21 @@ const SB_URL = 'https://kludemjewcxntajkyvly.supabase.co';
 const SB_KEY = 'sb_publishable_Xr6py8EZt5wo59sI9K5JAg_yYNEnI_1';
 const BUCKET = 'files';
 const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
-const errMsg = (e) => { const m = (e && (e.message || e.error_description || e.error)) || String(e || 'Something went wrong'); return /Failed to fetch|NetworkError|Load failed/i.test(m) ? 'Can’t reach Shelf right now. Check your connection.' : m; };
-const fail = (e, what) => { console.warn(what, e); toast(`${what ? what + ': ' : ''}${errMsg(e)}`); };
+// Errors say what happened and what to do next, in plain words (never a raw database message)
+const errMsg = (e) => {
+  const m = (e && (e.message || e.error_description || e.error)) || String(e || '');
+  const c = String((e && (e.code || e.status || e.statusCode)) || '');
+  if (!m && !c) return 'Something went wrong. Try again.';
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Shelf can’t be reached right now. Check your connection and try again.';
+  if (/JWT expired|invalid JWT|not authenticated|session.*(missing|expired)|refresh token/i.test(m) || c === '401') return 'Your session ended. Sign in again, then retry.';
+  if (/row-level security|permission denied|not allowed|42501/i.test(m) || c === '42501' || c === '403') return 'You don’t have permission to do that.';
+  if (/duplicate key|already exists|23505/i.test(m) || c === '23505') return 'That already exists. Try a different name.';
+  if (/payload too large|exceeded the maximum|too large|quota|storage limit|413/i.test(m) || c === '413') return 'There isn’t enough room for that. Free up storage or try a smaller file.';
+  if (/timeout|timed out|57014/i.test(m) || c === '57014') return 'Shelf took too long to answer. Try again.';
+  if (/violates|constraint|syntax|relation .* does not exist|PGRST|column .* does not exist|unexpected/i.test(m)) return 'Something went wrong on Shelf’s side. Try again in a moment.';
+  return /[.!?]$/.test(m) ? m : m + '.';
+};
+const fail = (e, what) => { console.warn(what, e); toast(`${what ? what.replace(/[.:]$/, '') + '. ' : ''}${errMsg(e)}`); };
 // Every database write bumps WGEN when it starts and when it ends. A background refresh that overlapped a write is
 // thrown away (and retried), so it can never paint the page from data read before your change landed.
 let WGEN = 0, INFLIGHT = 0;
@@ -911,7 +924,7 @@ function route() {
   if (r.view === 'item') {
     const x = it(r.id);
     if (x && live(x)) r = openFound(x);
-    else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('You don’t have access to that item, or it was deleted'), 60); }
+    else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('That item was deleted, or it isn’t shared with you anymore.'), 60); }
   }
   if (r.view === 'shared' && !hasSharedWithMe()) { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; }
   if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
@@ -1051,11 +1064,12 @@ const selectable = () => { if (selecting()) flushRest(); return [...document.que
 function selBarHtml() {
   const r = UI.route, n = UI.sel.size, a = r.tab === 'album' ? albumOf(r.album) : null, own = !a || ownAlbum(a);
   const ids = selectable(), all = ids.length > 0 && ids.every((id) => UI.sel.has(id)), dis = n ? '' : 'disabled';
-  const B = (act, icon, label, cls = '') => `<button class="btn sm ${cls}" data-act="${act}" ${dis} title="${label}" aria-label="${label}">${ic(icon)}<span>${label}</span></button>`;
+  const B = (act, icon, label, cls = '') => `<button class="btn sm ghost ${cls}" data-act="${act}" ${dis} title="${label}" aria-label="${label}">${ic(icon)}<span>${label}</span></button>`;
+  const picked = [...UI.sel].map(it).filter((x) => x && mine(x)), unstar = picked.length > 0 && picked.every((x) => x.starred);
   return `<button class="icon-btn sm" data-act="sel-clear" aria-label="Exit selection" title="Exit selection (Esc)">${ic('x')}</button>
-    <b class="sel-n" aria-live="polite">${n ? `${n} selected` : 'Select photos'}</b>
+    <b class="sel-n" aria-live="polite">${n ? `${n} selected` : 'Select items'}</b>
     <button class="btn sm ghost sel-all" data-act="sel-all" ${ids.length ? '' : 'disabled'}>${all ? 'Deselect all' : 'Select all'}</button>
-    <span class="sel-acts">${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'star', 'Star') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
+    <span class="sel-acts">${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'star', unstar ? 'Remove from Starred' : 'Add to Starred') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Move to Trash', 'danger') : ''}</span>`;
 }
 function syncSel() {
   const main = $('#main'); if (!main) return;
@@ -1065,7 +1079,7 @@ function syncSel() {
   const setA = (el, k, v) => { v = String(v); if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
   document.querySelectorAll('#content .ph[data-photo]').forEach((el) => { const s = UI.sel.has(el.dataset.photo); if (el.classList.contains('on') !== s) el.classList.toggle('on', s); const b = el.querySelector('.pick'); if (b) setA(b, 'aria-pressed', s); });
   document.querySelectorAll('#content .pgrid').forEach((g) => { if (g.classList.contains('selecting') !== on) g.classList.toggle('selecting', on); });
-  document.querySelectorAll('#content .sel-toggle').forEach((b) => setA(b, 'aria-pressed', on));
+  document.querySelectorAll('#content .sel-toggle').forEach((b) => { setA(b, 'aria-pressed', on); const t = b.querySelector('span'), w = on ? 'Done' : 'Select'; if (t && t.textContent !== w) t.textContent = w; });
   let bar = $('#selbar');
   if (on) {
     if (!bar) { bar = document.createElement('div'); bar.id = 'selbar'; bar.className = 'selbar float'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Selection'); main.appendChild(bar); requestAnimationFrame(() => bar.classList.add('in')); }
@@ -1256,13 +1270,13 @@ function recentView() {
 }
 function trashView() {
   const list = sorted(trashList());
-  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">Restore items, or delete them forever</div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
+  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">Restore items, or delete them forever</div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty Trash</button>` : ''}</div>`;
   if (!list.length) return head + emptyHtml('trash', 'Trash is empty', 'Deleted files and folders wait here until you delete them forever.');
   const h = (key, label) => `<button data-act="sort" data-k="${key}" class="${UI.sort.key === key ? 'on' : ''}">${label}${UI.sort.key === key ? ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs') : ''}</button>`;
   return head + `<div class="list trash"><div class="lhead">${h('name', 'Name')}${h('date', 'Deleted')}${h('size', 'Size')}<span></span></div>${list.map((x) => `
     <div class="lrow" data-ctx="${x.id}"><div class="n">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>Deleted ${fmtDate(x.trashedAt || x.modified)} · from ${esc(x.lib === 'photos' ? 'Photos' : x.parent === 'root' ? 'My Drive' : (it(x.parent) || {}).name || 'My Drive')}</small></span></div>
     <div class="c">${fmtDate(x.trashedAt || x.modified)}</div><div class="c">${x.type === 'folder' ? fmtSize(folderSize(x.id)) : fmtSize(x.size)}</div>
-    <div class="acts"><button class="btn sm" data-act="restore" data-id="${x.id}">${ic('restore')}Restore</button><button class="btn sm ghost danger" data-act="forever" data-id="${x.id}" aria-label="Delete ${esc(x.name)} forever">${ic('trash')}</button></div></div>`).join('')}</div>`;
+    <div class="acts"><button class="btn sm" data-act="restore" data-id="${x.id}">${ic('restore')}Restore</button><button class="btn sm ghost danger" data-act="forever" data-id="${x.id}" title="Delete forever" aria-label="Delete ${esc(x.name)} forever">${ic('trash')}</button></div></div>`).join('')}</div>`;
 }
 // Search covers Drive, Photos and Shared with me. Names match right away; what's inside files and photos
 // (objects, scenes, colors, text) comes from smart.js and the search_index table, with a skeleton until it arrives.
@@ -1328,21 +1342,21 @@ function photoTile(x, i = 99, noPick) {
 function albumTile(a) {
   const ps = a.photos.map(it).filter((x) => x && live(x) && !isCompanion(x)); const own = ownAlbum(a);
   const sub = own ? `${countLabel(ps)}${sharedOut(a) ? ` · ${shareBadge(a, true)}` : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
-  const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
+  const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with me">${ic('shared')}</span></div>`);
   const acts = own ? `<div class="tile-acts">${shareBtn(a.id, a.name, 'album-share', 'below')}${starBtn(a.id, a.starred, a.name, 'album-star', 'below')}</div>` : '';
   return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}">${cover}${acts}
     <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
 }
 function photosView(r) {
   const tabs = `<div class="seg ptabs" role="tablist" aria-label="Photos">${[['library', 'Library', 'photos'], ['favorites', 'Starred', 'star'], ['albums', 'Albums', 'album']].map(([k, l, icn]) => { const on = r.tab === k || (k === 'albums' && r.tab === 'album'); return `<button class="${on ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + (k === 'favorites' ? 'starred' : k)}" role="tab" aria-selected="${on}">${ic(icn)}<span>${l}</span></button>`; }).join('')}</div>`;
-  const selBtn = `<button class="btn sel-toggle" data-act="sel-mode" aria-pressed="${selecting()}">${ic('check')}<span>Select</span></button>`;
+  const selBtn = `<button class="btn sel-toggle" data-act="sel-mode" aria-pressed="${selecting()}">${ic('check')}<span>${selecting() ? 'Done' : 'Select'}</span></button>`;
   if (r.tab === 'albums') {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;
     const minez = S.albums.filter(ownAlbum), others = S.albums.filter((a) => !ownAlbum(a));
     return head + `<div class="agrid">
       <div class="album new" data-act="new-album" role="button" tabindex="0"><div class="cover">${ic('plus', 'lg')}</div><b>New album</b><span>Group photos together</span></div>
       ${minez.map(albumTile).join('')}
-    </div>${others.length ? `<div class="sec-h" style="margin-top:28px">Shared with you</div><div class="agrid">${others.map(albumTile).join('')}</div>` : ''}`;
+    </div>${others.length ? `<div class="sec-h" style="margin-top:28px">Shared with me</div><div class="agrid">${others.map(albumTile).join('')}</div>` : ''}`;
   }
   const list = photoList(r);
   if (r.tab === 'album') {
@@ -1365,7 +1379,7 @@ function photosView(r) {
   const groups = [];
   list.forEach((x) => { const g = dateGroup(x.modified); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
-  return head + albumsRow + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${selecting() ? 'selecting' : ''}">${lazyJoin(g.l, (x) => photoTile(x, n++))}</div>`).join('');
+  return head + albumsRow + groups.map((g) => `<div class="sec-h">${g.g}<span class="sec-n">${g.l.length}</span></div><div class="pgrid ${selecting() ? 'selecting' : ''}">${lazyJoin(g.l, (x) => photoTile(x, n++))}</div>`).join('');
 }
 
 // Album covers build themselves from what's inside: one picture, two side by side, or a big one with two or three
@@ -1533,7 +1547,7 @@ async function patch(x, fields, local, undoLocal) {
 }
 async function setColor(x, c, i) {
   const old = x.color;
-  if (await patch(x, { color: c }, () => { x.color = c; }, () => { x.color = old; })) toast(c ? `${x.name} is now ${COLOR_NAMES[i].toLowerCase()}` : `Removed color from ${x.name}`);
+  if (await patch(x, { color: c }, () => { x.color = c; }, () => { x.color = old; })) toast(c ? `“${x.name}” is now ${COLOR_NAMES[i].toLowerCase()}` : `Removed the color from “${x.name}”`);
 }
 async function star(id, quiet) {
   const x = it(id); if (!mine(x)) return toast('Only the owner can star this');
@@ -1590,7 +1604,7 @@ function trashList() { return every().filter((x) => x.trashed && mine(x) && !(it
 function emptyTrash(after) {
   const list = trashList();
   const doIt = async () => { try { await purgeMany(list); render(); refreshUsage(); toast(`Deleted ${list.length} ${list.length === 1 ? 'item' : 'items'} forever`); } catch (e) { fail(e, 'Couldn’t empty Trash'); sync(); } after && after(); };
-  if (CFG.confirmForever) confirmDialog({ title: 'Empty trash?', text: `All ${list.length} ${list.length === 1 ? 'item' : 'items'} in Trash will be deleted forever. You can’t undo this.`, ok: 'Empty trash', run: doIt }); else doIt();
+  if (CFG.confirmForever) confirmDialog({ title: 'Empty Trash?', text: `All ${list.length} ${list.length === 1 ? 'item' : 'items'} in Trash will be deleted forever. You can’t undo this.`, ok: 'Empty Trash', run: doIt }); else doIt();
 }
 // Leave a share: a share sent to your email is deleted; for a link you opened, you leave the link.
 function unshareMe(id) {
@@ -1629,7 +1643,7 @@ function moveDialog(id) {
 }
 function newFolder(parent = uploadTarget(), after) {
   let color = null;
-  promptDialog({ title: 'New folder', label: `Name · in ${folderLabel(parent)}`, value: 'Untitled folder', ok: 'Create',
+  promptDialog({ title: 'New folder', label: parent === 'root' ? 'Folder name · in My Drive' : `Folder name · in “${folderLabel(parent)}”`, value: 'Untitled folder', ok: 'Create',
     extra: `<label class="field-l">Color</label><div class="swatches" id="nf-sw">${COLORS.map((c, i) => `<button class="sw ${c ? '' : 'none'} ${i === 0 ? 'on' : ''}" style="--c:${c || 'transparent'}" data-c="${c || ''}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"><i></i></button>`).join('')}</div>`,
     validate: (v) => (v.length > 255 ? 'Name is too long' : ''),
     run: async (v) => {
@@ -1942,7 +1956,7 @@ function drawViewer() {
       { label: 'Rename', icon: 'pencil', disabled: !canEdit(x), run: () => rename(x.id) },
       own && !isPhoto && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
       { label: 'Download', icon: 'download', run: () => download(x.id) },
-      own ? (pubOf(x) ? { label: 'Copy public link', icon: 'link', run: () => copy(pubUrl(pubOf(x)), 'Link copied') } : { label: 'Get a public link…', icon: 'link', run: () => shareDialog(x.id) }) : { label: 'Copy link', icon: 'link', hint: 'For people with access', run: () => copy(shareUrl(x), 'Link copied') },
+      own ? (pubOf(x) ? { label: 'Copy link', icon: 'link', run: () => copy(pubUrl(pubOf(x)), 'Link copied') } : { label: 'Share', icon: 'share', run: () => shareDialog(x.id) }) : { label: 'Copy link', icon: 'link', hint: 'For people with access', run: () => copy(shareUrl(x), 'Link copied') },
       album && canEditAlbum(album) && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
       !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
@@ -1981,13 +1995,13 @@ async function addToAlbum(aid, ids) {
   catch (e) { render(); fail(e, 'Couldn’t add to the album'); }
 }
 async function removeFromAlbum(a, ids) {
-  try { await q(sb.from('album_photos').delete().eq('album_id', a.id).in('file_id', ids)); a.photos = a.photos.filter((p) => !ids.includes(p)); render(); toast(ids.length === 1 ? `Removed from “${a.name}”` : `Removed ${ids.length} from “${a.name}”`); return true; }
+  try { await q(sb.from('album_photos').delete().eq('album_id', a.id).in('file_id', ids)); a.photos = a.photos.filter((p) => !ids.includes(p)); render(); toast(`Removed ${ids.length} ${ids.length === 1 ? 'item' : 'items'} from “${a.name}”`); return true; }
   catch (e) { fail(e, 'Couldn’t remove from the album'); return false; }
 }
 let creatingAlbum = false;
 function newAlbum(ids = []) {
   if (creatingAlbum) return;
-  promptDialog({ title: 'New album', label: 'Album name', value: '', placeholder: 'e.g. Winter break', ok: 'Create', validate: (v) => (v.length > 120 ? 'Name is too long' : ''), run: async (v) => {
+  promptDialog({ title: 'New album', label: 'Album name', value: '', placeholder: 'e.g. Winter break', ok: 'Create', validate: (v) => (v.length > 120 ? 'Use 120 characters or fewer.' : ''), run: async (v) => {
     try {
       creatingAlbum = true;
       const row = await q(sb.from('albums').insert({ name: v }).select().single()).finally(() => { creatingAlbum = false; });
@@ -1995,7 +2009,7 @@ function newAlbum(ids = []) {
       if (ids.length) { await q(sb.from('album_photos').insert(ids.map((file_id) => ({ album_id: a.id, file_id })))); a.photos = ids.slice(); }
       UI.sel.clear();
       if (V) { refreshViewer(); render(); toast(`Created “${v}” with 1 photo`); }
-      else { go('#/photos/album/' + a.id); toast(ids.length ? `Created “${v}” with ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : `Created “${v}”. Add some photos.`); }
+      else { go('#/photos/album/' + a.id); toast(ids.length ? `Created “${v}” with ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : `Created “${v}”. Add photos to fill it.`); }
     } catch (e) { fail(e, 'Couldn’t create the album'); sync(); }
   } });
 }
@@ -2007,7 +2021,7 @@ async function starAlbum(aid) {
 }
 function leaveAlbum(a) {
   confirmDialog({ title: 'Remove shared album?', text: `You’ll lose access to “${a.name}”. To get it back, ${personName(a.owner)} has to share it again.`, ok: 'Remove', run: async () => {
-    try { for (const v of a.via || []) await q(sb.from('shares').delete().eq('id', v.id)); await loadAll(); go('#/photos/albums'); render(); toast(`Removed “${a.name}”`); }
+    try { for (const v of a.via || []) await q(sb.from('shares').delete().eq('id', v.id)); await loadAll(); go('#/photos/albums'); render(); toast(`Removed “${a.name}” from Shared with me`); }
     catch (e) { fail(e, 'Couldn’t remove it'); }
   } });
 }
@@ -2019,7 +2033,7 @@ function albumActions(aid, at) {
     canEditAlbum(a) && !onPage && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
     canEditAlbum(a) && { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
     { sep: true },
-    { label: 'Remove from Shared with you', icon: 'x', danger: true, run: () => leaveAlbum(a) },
+    { label: 'Remove from Shared with me', icon: 'x', danger: true, run: () => leaveAlbum(a) },
   ]);
   openMenu(at, [
     !onPage && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
@@ -2467,7 +2481,7 @@ const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role
 const seg = (key, val, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-seg="${key}" data-v="${v}" role="radio" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
 function saveBar() {
   const d = isDirty(), noName = !!DRAFT && !DRAFT.name.trim();
-  const note = noName ? 'Enter a display name to save' : d ? 'You have unsaved changes' : 'Nothing to save. Change something above first';
+  const note = noName ? 'Enter a display name to save' : d ? 'You have unsaved changes' : 'No unsaved changes';
   return `<div class="set-bar${d ? ' dirty' : ''}${noName ? ' bad' : ''}"><span class="sb-note">${note}</span><button class="btn ghost" data-s="discard" ${d ? '' : 'disabled'}>Discard</button><button class="btn primary" data-s="save" ${d && !noName ? '' : 'disabled'} title="${esc(note)}">Save changes</button></div>`;
 }
 function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
@@ -2501,7 +2515,7 @@ async function saveSettings() {
   viewJson = JSON.stringify(viewSnap());
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
   renderSide(); if (pageChanged) renderContent(); if (SET) drawSettings();
-  toast(synced ? 'Settings saved' : 'Saved here. Shelf will sync it to your account when it’s back online');
+  toast(synced ? 'Settings saved' : 'Saved on this device. Shelf will sync it to your account when it’s back online.');
   return true;
 }
 function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); toast('Changes discarded'); }
@@ -2533,7 +2547,7 @@ function setStorage() {
     <div class="legend">${b.map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
   <div class="set-group"><div class="set-group-title">Largest files</div>
     ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${esc(whereLabel(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
-  <div class="set-group"><div class="set-row"><div class="k"><b>Trash</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashSize || all().some((x) => x.trashed && mine(x)) ? '' : 'disabled'}>Empty trash</button></div></div>`;
+  <div class="set-group"><div class="set-row"><div class="k"><b>Trash</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashSize || all().some((x) => x.trashed && mine(x)) ? '' : 'disabled'}>Empty Trash</button></div></div>`;
 }
 function setSharing() {
   return `<h2>Sharing</h2><p class="lede">Sharing is by link only. Each file, folder or album can have one public link; anyone with it can open it without a Shelf account.</p>
@@ -2786,7 +2800,7 @@ function settingsClick(e) {
       await loadBanner(); if (SET) drawSettings();
     })();
   }
-  else if (a === 'reset-cfg') { DRAFT.cfg = window.SHELF_SETTINGS(); applyCfg(); drawSettings(); toast('Defaults staged. Save changes to keep them.'); }
+  else if (a === 'reset-cfg') { DRAFT.cfg = window.SHELF_SETTINGS(); applyCfg(); drawSettings(); toast('Defaults restored. Select Save changes to keep them.'); }
 }
 
 // ---------- OAuth consent (Daylight's AI access popup, for Shelf) ----------
@@ -2801,7 +2815,7 @@ const SHELF_TILE = '<span class="ai-tile shelf" aria-label="Shelf"><img class="m
 async function maybeConsent() {
   const id = sessionStorage.getItem(OAUTH_KEY); if (!id) return;
   sessionStorage.removeItem(OAUTH_KEY);
-  const problem = (msg) => openDialog({ title: 'Unable to authorize', body: `<p>${esc(msg)}</p><p>Start the connection again from your assistant.</p>`, foot: '<button class="btn primary" data-cancel>OK</button>' });
+  const problem = (msg) => openDialog({ title: 'Couldn’t connect', body: `<p>${esc(msg)}</p><p>Start the connection again from your assistant.</p>`, foot: '<button class="btn primary" data-cancel>OK</button>' });
   let d;
   try { const r = await sb.auth.oauth.getAuthorizationDetails(id); if (r.error) throw r.error; d = r.data; if (!d) throw Error('Authorization request not found'); }
   catch (e) { return problem(errMsg(e)); }
@@ -2860,7 +2874,7 @@ async function maybeConsent() {
           const r = await sb.auth.oauth.denyAuthorization(id); if (r.error) throw r.error; done = true;
           if (r.data && r.data.redirect_url) { dl.querySelector('.dlg-b').innerHTML = `<h3 class="oc-h">Access was not allowed</h3><p class="oc-redirect">Returning you to ${esc(name)}…</p>`; dl.querySelector('.dlg-f').innerHTML = ''; location.assign(r.data.redirect_url); }
           else close();
-        } catch (e) { err.textContent = errMsg(e) || 'Unable to deny'; allow.disabled = !perm.read; deny.disabled = false; }
+        } catch (e) { err.textContent = errMsg(e) || 'Couldn’t deny access. Try again.'; allow.disabled = !perm.read; deny.disabled = false; }
       };
     } });
 }
@@ -2893,14 +2907,14 @@ const ACT = {
   'sel-fav': async () => {
     const xs = [...UI.sel].map(it).filter(mine); const allFav = xs.every((x) => x.starred); UI.sel.clear();
     xs.forEach((x) => { x.starred = !allFav; }); render();
-    try { await q(sb.from('files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(allFav ? `Removed ${xs.length} from Starred` : `Added ${xs.length} to Starred`); }
+    try { await q(sb.from('files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(`${allFav ? 'Removed' : 'Added'} ${xs.length} ${xs.length === 1 ? 'item' : 'items'} ${allFav ? 'from' : 'to'} Starred`); }
     catch (e) { xs.forEach((x) => { x.starred = allFav; }); render(); fail(e, 'Couldn’t save'); }
   },
   'sel-del': async () => {
     const xs = [...UI.sel].map(it).filter(mine); UI.sel.clear(); const at = new Date().toISOString();
     xs.forEach((x) => { x.trashed = true; x.trashedAt = Date.now(); }); render();
     const undo = async () => { xs.forEach((x) => { x.trashed = false; }); render(); try { await q(sb.from('files').update({ trashed_at: null }).in('id', xs.map((x) => x.id))); } catch (e) { fail(e, 'Couldn’t restore'); sync(); } };
-    try { await q(sb.from('files').update({ trashed_at: at }).in('id', xs.map((x) => x.id))); toast(`Moved ${xs.length} ${xs.length === 1 ? 'photo' : 'photos'} to Trash`, undo); }
+    try { await q(sb.from('files').update({ trashed_at: at }).in('id', xs.map((x) => x.id))); toast(`Moved ${xs.length} ${xs.length === 1 ? 'item' : 'items'} to Trash`, undo); }
     catch (e) { xs.forEach((x) => { x.trashed = false; }); render(); fail(e, 'Couldn’t move to Trash'); }
   },
   'sel-unalbum': () => { const a = albumOf(UI.route.album); const ids = [...UI.sel]; UI.sel.clear(); removeFromAlbum(a, ids); },
