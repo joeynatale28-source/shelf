@@ -878,6 +878,7 @@ function route() {
     if (x && live(x)) r = openFound(x);
     else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('You don’t have access to that item, or it was deleted'), 60); }
   }
+  if (r.view === 'shared' && !hasSharedWithMe()) { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; }
   if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
   UI.route = r; UI.sel.clear(); dropMenus();
   if (UI.q) { UI.q = ''; const s = $('#q'); if (s) s.value = ''; }
@@ -894,6 +895,9 @@ const folderLabel = (id) => id === 'root' ? 'My Drive' : (it(id) ? it(id).name :
 // ---------- Render: sidebar ----------
 // Sidebar: Google Drive-style buttons. No folder tree: folders open from the grid and breadcrumbs.
 const trashCountNow = () => all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))).length;
+// Sharing is links-only now; older person shares may still give access to someone else's items, so the section
+// stays reachable only while there is something in it
+const hasSharedWithMe = () => all().some((x) => x.sharedWithMe && !x.parent && live(x));
 function renderSide() {
   queueMicrotask(noteView);
   const r = UI.route, q = UI.q;
@@ -907,7 +911,7 @@ function renderSide() {
     <nav class="side-scroll" aria-label="Sections">
       ${nav('drive', 'My Drive', 'drive', '#/drive', 'data-drop="root"')}
       ${nav('photos', 'Photos', 'photos', '#/photos')}
-      ${nav('shared', 'Shared with me', 'shared', '#/shared')}
+      ${hasSharedWithMe() ? nav('shared', 'Shared with me', 'shared', '#/shared') : ''}
       ${nav('starred', 'Starred', 'star', '#/starred')}
       ${nav('recent', 'Recent', 'recent', '#/recent')}
       ${nav('trash', 'Trash', 'trash', '#/trash', 'data-drop="trash"')}
@@ -920,7 +924,7 @@ function renderSide() {
       </button>
     </div>
     <div class="me">
-      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}">${meAv('s32', (S.me.name.trim()[0] || '?').toUpperCase())}<span class="who"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></span></button>
+      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}">${meAv('s32', (S.me.name.trim()[0] || '?').toUpperCase())}<span class="who"><b>${esc(S.me.name)}</b></span></button>
       <button class="icon-btn sm tip" data-act="settings" data-sec="general" aria-label="Settings" title="Settings" data-tip="Settings">${ic('gear')}</button>
     </div>`;
 }
@@ -3021,6 +3025,8 @@ async function maybeConsent() {
 }
 
 // ---------- Global events ----------
+// A hover action counts as clicked only once it is actually showing
+function shownEnough(el) { let o = 1; for (let n = el; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === 'hidden') return false; o *= parseFloat(cs.opacity); } return o > .85; }
 const ACT = {
   side: () => document.body.classList.toggle('side-open'),
   layout: (b) => { UI.layout = b.dataset.v; renderContent(); },
@@ -3075,7 +3081,8 @@ document.addEventListener('click', (e) => {
     if (onTrigger) { e.preventDefault(); e.stopPropagation(); return; } // second click on the trigger just closes it
   }
   if (e.target.closest('#layer, .menu, #uploads')) return;
-  const a = e.target.closest('[data-act]');
+  let a = e.target.closest('[data-act]');
+  if (a && a.matches('.star-btn') && !shownEnough(a)) a = null;
   if (a && ACT[a.dataset.act]) { e.preventDefault(); e.stopPropagation(); return ACT[a.dataset.act](a, e); }
   const g = e.target.closest('[data-go]');
   if (g) { if (UI.q) { UI.q = ''; $('#q').value = ''; } return go(g.dataset.go); }
@@ -3226,6 +3233,7 @@ function warmStart() {
 // After fresh data replaces the copy from this device: same place, same scroll, only what changed
 function softRoute() {
   let r = parseHash(); if (r.view === 'link' || r.view === 'item') return route();
+  if (r.view === 'shared' && !hasSharedWithMe()) { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; }
   if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
   UI.route = r; pruneSel(); refreshAvatar();
   const c = $('#content'), keep = c.scrollTop; render(); c.scrollTop = keep;
