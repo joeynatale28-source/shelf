@@ -39,7 +39,7 @@ function kindFor(x) {
 let W = null, wSeq = 0; const wWait = new Map();
 function worker() {
   if (W) return W;
-  W = new Worker(new URL('smart-worker.js?v=3', location.href), { type: 'module' });
+  W = new Worker(new URL('smart-worker.js?v=4', location.href), { type: 'module' });
   W.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'progress') { st.model = { what: d.what, pct: Math.round(d.loaded / d.total * 100) }; note(); return; }
@@ -50,6 +50,7 @@ function worker() {
   return W;
 }
 function call(type, data = {}, transfer) {
+  if (type !== 'rest') quiet(); // searches keep the worker open; it closes after a few quiet minutes
   return new Promise((res, rej) => { const id = ++wSeq; wWait.set(id, { res, rej }); worker().postMessage({ id, type, ...data }, transfer || []); });
 }
 
@@ -226,7 +227,20 @@ async function run() {
       }
       blobs.delete(id); st.finished++; note();
     }
-  } finally { st.running = false; st.current = null; if (!st.queue.length) { st.total = st.finished = 0; st.model = null; } note(); }
+  } finally { st.running = false; st.current = null; if (!st.queue.length) { st.total = st.finished = 0; st.model = null; rest(); } note(); }
+}
+// Nothing left to read: give back the memory the readers hold. The OCR engine and the picture model are only needed
+// while indexing (the next upload loads them again); the small text model stays for searches, and the whole model
+// worker closes after a few quiet minutes (the next "looks like" search reopens it from the browser's cache).
+let restT = null;
+function rest() {
+  if (tessP) { const p = tessP; tessP = null; p.then((w) => w.terminate()).catch(() => {}); }
+  if (W) call('rest').catch(() => {});
+  quiet();
+}
+function quiet() {
+  clearTimeout(restT);
+  restT = setTimeout(() => { restT = null; if (st.running || st.queue.length || wWait.size || !W) return; W.terminate(); W = null; }, 5 * 60e3);
 }
 async function backfill() {
   if (!C || st.off) return;
