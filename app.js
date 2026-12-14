@@ -278,7 +278,7 @@ function snapLoad(uid) {
 }
 function snapClear() { clearTimeout(snapT); DATA.sig = ''; DATA.gen = -1; if ('indexedDB' in window) try { indexedDB.deleteDatabase('shelf-data'); } catch (e) {} }
 // Public links load alongside, without holding up the page; badges and Settings fill in when they arrive.
-function refreshPub() { loadPub().then((ch) => { if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } }); }
+function refreshPub() { loadPub().then((ch) => { ensureLinkThumbs(); if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } }); }
 function applyData([folders, files, shares, swm, profiles, usage, albums, aphotos]) {
   const items = {};
   folders.forEach((r) => { items[r.id] = fromFolder(r); });
@@ -1155,8 +1155,8 @@ function folderCard(f) {
 }
 function fileCard(x, sub) {
   return `<div class="card" data-open="${x.id}" data-ctx="${x.id}" ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''} tabindex="0" role="button" aria-label="${esc(x.name)}">
-    <div class="thumb">${thumbHtml(x)}</div>
-    <div class="card-b"><div class="t"><b title="${esc(x.name)}">${esc(displayName(x))}</b><span>${sub || (fmtDate(x.modified) + ' · ' + fmtSize(x.size))}</span></div>${marks(x)}
+    <div class="thumb">${thumbHtml(x)}${mine(x) ? `<div class="tile-acts">${shareBtn(x.id, x.name, 'share-item', 'below')}${starBtn(x.id, x.starred, x.name, 'star', 'below')}</div>` : ''}</div>
+    <div class="card-b"><div class="t"><b title="${esc(x.name)}">${esc(displayName(x))}</b><span>${sub || (fmtDate(x.modified) + ' · ' + fmtSize(x.size))}</span></div>${marks(x, true)}
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div></div>`;
 }
 function listRow(x, opts = {}) {
@@ -2265,15 +2265,18 @@ function shareDialog(id) {
   const x = typeof id === 'object' ? id : it(id); if (!x) return;
   const own = x.type === 'album' ? ownAlbum(x) : mine(x);
   if (!own) return toast('Only the owner can share this');
-  const pub = { draft: { dl: false, copy: false, print: false, exp: '' }, creating: false };
-  openDialog({ title: `Share “${x.name}”`, cls: 'share', body: '<div id="sh-body"></div>', foot: '<span class="note">No account is needed to open a link.</span><button class="btn primary" data-cancel>Done</button>',
-    onMount: (d) => {
-      const host = d.querySelector('#sh-body');
-      const draw = () => { if (!host.isConnected) return; const sc = host.parentNode.scrollTop; host.innerHTML = pubBlock(x, pub); host.parentNode.scrollTop = sc; };
-      host.addEventListener('change', (ev) => { const t = ev.target.closest('[data-pl]'); if (t) pubAction(x, pub, t, draw); });
-      host.addEventListener('click', (ev) => { const t = ev.target.closest('button[data-pl]'); if (t) pubAction(x, pub, t, draw); });
+  const pub = { draft: { dl: false, copy: false, print: false, days: 0 }, creating: false, confirm: false };
+  openDialog({ title: `Share “${x.name}”`, cls: 'share', body: '<div id="sh-body"></div>', foot: '',
+    onMount: (d, close) => {
+      const host = d.querySelector('#sh-body'), foot = d.querySelector('.dlg-f');
+      const draw = () => {
+        if (!host.isConnected) return;
+        host.innerHTML = pubBlock(x, pub); foot.innerHTML = pubFoot(x, pub);
+        host.style.minHeight = Math.max(parseInt(host.style.minHeight || '0', 10), host.offsetHeight) + 'px'; // the dialog never changes size between its states
+      };
+      d.addEventListener('click', (ev) => { const t = ev.target.closest('button[data-pl]'); if (!t) return; if (t.dataset.pl === 'close') close(); else pubAction(x, pub, t, draw); });
       draw();
-      if (!PUB.list) loadPub().then(() => draw());
+      loadPub().then(() => draw());
     } });
 }
 
@@ -2292,11 +2295,23 @@ function loadPub() {
     const g = PUB.gen;
     PUB.loading = q(sb.rpc('public_link_list')).then((r) => {
       if (g !== PUB.gen) return 'again';
-      const before = JSON.stringify(PUB.list); PUB.list = r || []; return before !== JSON.stringify(PUB.list);
+      const strip = (k, v) => (k === '_days' ? undefined : v), before = JSON.stringify(PUB.list, strip), keep = new Map((PUB.list || []).map((l) => [l.id, l._days]));
+      PUB.list = (r || []).map((l) => (keep.get(l.id) != null ? { ...l, _days: keep.get(l.id) } : l)); return before !== JSON.stringify(PUB.list, strip);
     }, (e) => { console.warn('public links', e); PUB.list = PUB.list || []; return false; }).finally(() => { PUB.loading = null; });
     PUB.loading = PUB.loading.then((v) => v === 'again' ? loadPub() : v);
   }
   return PUB.loading;
+}
+// Everything a public link shows gets its small server picture first in the thumbnail backfill, so link pages open sharp
+function shareFiles(x) {
+  if (!x) return [];
+  if (x.type === 'album') return x.photos.map(it).filter((f) => f && live(f) && !isCompanion(f));
+  if (x.type === 'folder') { const out = []; const walk = (id) => kids(id).forEach((c) => { if (c.trashed) return; if (c.type === 'folder') walk(c.id); else out.push(c); }); walk(x.id); return out; }
+  return [x];
+}
+function ensureLinkThumbs() {
+  const ids = []; (PUB.list || []).forEach((l) => shareFiles(l.item_type === 'album' ? albumOf(l.item_id) : it(l.item_id)).forEach((f) => { if (f.type === 'file' && mine(f) && (f.kind === 'image' || f.kind === 'video')) ids.push(f.id); }));
+  if (ids.length && typeof ensureThumbs === 'function') ensureThumbs(ids.slice(0, 400));
 }
 const pubOf = (x) => (PUB.list || []).find((l) => l.item_id === x.id && l.kind === 'view') || null;
 const linkBase = () => String(window.SHELF_LINK_DOMAIN || appUrl().replace(/index\.html$/, '')).replace(/\/+$/, '');
@@ -2318,62 +2333,75 @@ function pubSummary(l) {
   return (lims.length ? lims.join(' · ') : 'View and download') + (l.expires_at ? ` · Expires ${fmtDay(l.expires_at)}` : '');
 }
 const shareHint = (x) => pubOf(x) ? 'Link on' : '';
+const EXP = [[0, 'Never'], [1, '1 day'], [7, '7 days'], [30, '30 days']];
+const expIn = (n) => dayEnd(dayVal(new Date(Date.now() + n * 864e5).toISOString()));
 function pubBlock(x, pub) {
   const what = x.type === 'album' ? 'this album and every photo in it' : x.type === 'folder' ? 'this folder and everything in it' : 'this file';
   const l = pubOf(x);
-  const head = (on) => `<div class="sh-h"><b>Public link</b><span class="sh-state ${on ? 'on' : ''}">${on ? 'On' : 'Off'}</span></div>`;
-  if (!PUB.list) return `<section class="sh-sec">${head(false)}<div class="sh-row"><span class="spin sm" role="progressbar" aria-label="Loading"></span><div class="k"><span>Loading…</span></div></div></section>`;
-  const sw = (k, on, label) => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-pl="${k}"></button>`;
-  const opts = (v, pre) => `<div class="pl-opts">
-      <div class="pl-opt"><span>Block downloads</span>${sw(pre + 'dl', v.dl, 'Block downloads')}</div>
-      <div class="pl-opt"><span>Block copying</span>${sw(pre + 'copy', v.copy, 'Block copying')}</div>
-      <div class="pl-opt"><span>Block printing</span>${sw(pre + 'print', v.print, 'Block printing')}</div>
-      <div class="pl-opt"><span>Expires</span><span class="pl-exp">${v.exp ? `<button class="btn sm ghost" data-pl="${pre}noexp">Never</button>` : ''}<input type="date" class="inp pl-date" data-pl="${pre}exp" min="${todayVal()}" value="${esc(v.exp || '')}" aria-label="Expiry date"></span></div></div>`;
-  if (l) {
-    const v = { dl: !l.allow_download, copy: !l.allow_copy, print: !l.allow_print, exp: dayVal(l.expires_at) };
-    return `<section class="sh-sec">${head(true)}<p class="sh-note">Anyone with the link can open ${what}, no account needed.${l.item_trashed ? ' <b class="pl-warn">It’s in Trash, so the link shows “not available” until you restore it.</b>' : ''}</p>
-      <div class="copy-line"><code title="${esc(pubUrl(l))}">${esc(pubUrl(l))}</code><button class="btn" data-pl="copy-view">${ic('copy')}Copy</button><button class="btn ghost danger" data-pl="revoke-view">Turn off</button></div>
-      ${opts(v, 'lim-')}</section>`;
-  }
-  const c = pub.creating;
-  return `<section class="sh-sec">${head(false)}<p class="sh-note">Make a link anyone can open to view and download ${what}, no account needed. Choose any limits now; you can change them later.</p>
-    ${opts(pub.draft, 'd-')}
-    <div class="pl-acts"><button class="btn primary" data-pl="create-view" ${c ? 'disabled' : ''}>${c ? 'Creating…' : 'Create link'}</button></div></section>`;
+  if (!PUB.list) return `<div class="sh-load"><span class="spin sm" role="progressbar" aria-label="Loading"></span></div>`;
+  if (pub.confirm && l) return `<div class="sh-confirm"><b>Turn off this link?</b><p>Anyone with the link loses access right away, even if they have it open. A new link would have a new address.</p></div>`;
+  const sw = (k, on, label, note) => `<div class="pl-opt"><span class="pl-t"><b>${label}</b><small>${note}</small></span><button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-pl="${k}"></button></div>`;
+  const v = l ? { dl: !l.allow_download, copy: !l.allow_copy, print: !l.allow_print, days: l._days != null ? l._days : l.expires_at ? -1 : 0 } : pub.draft;
+  const pre = l ? 'lim-' : 'd-';
+  const chips = EXP.map(([n, lbl]) => `<button class="${v.days === n ? 'on' : ''}" data-pl="${pre}days-${n}" aria-pressed="${v.days === n}">${lbl}</button>`).join('')
+    + (v.days === -1 && l ? `<button class="on" disabled>Until ${fmtDay(l.expires_at)}</button>` : '');
+  const status = l ? `<div class="sh-status on"><i></i><b>Link is on</b><span>Created ${fmtDay(l.created_at)} · ${l.expires_at ? 'Expires ' + fmtDay(l.expires_at) : 'Never expires'}</span></div>` : '<div class="sh-status"><i></i><b>Link is off</b><span>Nothing is shared yet</span></div>';
+  return `<p class="sh-lede">Anyone with the link can view and download ${what}. No account needed.</p>
+    ${status}
+    <div class="sh-link ${l ? '' : 'off'}"><span class="url" ${l ? `title="${esc(pubUrl(l))}"` : ''}>${l ? esc(pubUrl(l).replace(/^https?:\/\//, '')) : 'Your link will appear here'}</span>${l ? `<button class="btn primary sm" data-pl="copy-view">${ic('copy')}Copy link</button>` : ''}</div>
+    ${l && l.item_trashed ? '<p class="pl-warn">It’s in Trash, so the link shows “not available” until you restore it.</p>' : ''}
+    <div class="sh-group">Limits<span>${l ? 'Saved as you change them' : 'Applied when you create the link'}</span></div>
+    <div class="pl-opts">${sw(pre + 'dl', v.dl, 'Block downloads', 'People can view it but can’t download it.')}${sw(pre + 'copy', v.copy, 'Block copying', 'Turns off selecting and copying on the page.')}${sw(pre + 'print', v.print, 'Block printing', 'Turns off printing from the page.')}
+      <div class="pl-opt"><span class="pl-t"><b>Link expires</b><small>${l ? 'The link stops working after this.' : 'Optional. You can change it later.'}</small></span><div class="seg chips" role="group" aria-label="Link expires">${chips}</div></div></div>`;
+}
+function pubFoot(x, pub) {
+  const l = pubOf(x);
+  if (!PUB.list) return '<button class="btn" data-pl="close">Close</button>';
+  if (pub.confirm && l) return '<button class="btn ghost" data-pl="keep">Keep link</button><button class="btn danger solid" data-pl="revoke-yes">Turn off link</button>';
+  if (l) return '<button class="btn ghost danger" data-pl="revoke-view">Turn off link</button><span class="grow"></span><button class="btn" data-pl="close">Done</button>';
+  return `<button class="btn ghost" data-pl="close">Cancel</button><button class="btn primary" data-pl="create-view" ${pub.creating ? 'disabled' : ''}>${pub.creating ? 'Creating…' : 'Create link'}</button>`;
 }
 // After a change: show it now, then let the server's list confirm it (badges, Settings) in the background.
 function pubSettle(redraw) { redraw(); render(); if (SET) drawSettings(); loadPub().then((changed) => { if (changed) { redraw(); render(); if (SET) drawSettings(); } }); }
 async function pubAction(x, pub, t, redraw) {
   const k = t.dataset.pl, l = pubOf(x);
   const LIM = { dl: 'allow_download', copy: 'allow_copy', print: 'allow_print' };
+  if (k === 'keep') { pub.confirm = false; return redraw(); }
+  if (k === 'revoke-view' && l) { pub.confirm = true; return redraw(); }
+  if (k === 'revoke-yes' && l) {
+    pub.confirm = false;
+    PUB.gen++; const i = (PUB.list || []).indexOf(l); if (i > -1) PUB.list.splice(i, 1);
+    redraw(); render(); if (SET) drawSettings();
+    try { await q(sb.rpc('public_link_revoke', { p_id: l.id })); toast('Link turned off'); }
+    catch (e) { fail(e, 'Couldn’t turn off the link'); }
+    return pubSettle(redraw);
+  }
   if (k.startsWith('d-')) {
     const f = k.slice(2);
-    if (f === 'exp') { if (t.tagName === 'INPUT' && t.value !== pub.draft.exp) { pub.draft.exp = t.value; redraw(); } return; }
-    if (f === 'noexp') { pub.draft.exp = ''; return redraw(); }
-    pub.draft[f] = !pub.draft[f]; return redraw();
+    if (f.startsWith('days-')) pub.draft.days = +f.slice(5); else pub.draft[f] = !pub.draft[f];
+    return redraw();
   }
   if (k === 'create-view') {
     if (pub.creating || l) return;
     pub.creating = true; redraw();
     try {
-      const d = pub.draft, exp = dayEnd(d.exp);
+      const d = pub.draft, exp = d.days ? expIn(d.days) : null;
       const r = await q(sb.rpc('public_link_create', { p_type: pubType(x), p_id: x.id, p_kind: 'view', p_expires_at: exp }));
       const lim = { allow_download: !d.dl, allow_copy: !d.copy, allow_print: !d.print };
       if (d.dl || d.copy || d.print) await q(sb.rpc('public_link_update', { p_id: r.id, p_patch: lim }));
-      PUB.gen++; (PUB.list = PUB.list || []).unshift({ id: r.id, kind: 'view', item_type: pubType(x), item_id: x.id, item_name: x.name, item_kind: x.mime || '', item_trashed: false, token: r.token, ...lim, expires_at: exp, created_at: new Date().toISOString() });
+      PUB.gen++; (PUB.list = PUB.list || []).unshift({ id: r.id, kind: 'view', item_type: pubType(x), item_id: x.id, item_name: x.name, item_kind: x.mime || '', item_trashed: false, token: r.token, ...lim, expires_at: exp, _days: d.days, created_at: new Date().toISOString() });
       copy(pubUrl({ token: r.token }), 'Link created and copied');
     } catch (e) { fail(e, 'Couldn’t create the link'); }
     pub.creating = false; return pubSettle(redraw);
   }
   if (k === 'copy-view' && l) return copy(pubUrl(l), 'Link copied');
-  if (k === 'revoke-view' && l) return pubRevoke(l, redraw);
   if (!l || !k.startsWith('lim-')) return;
   const f = k.slice(4);
-  let patch;
+  let patch, days = null;
   if (LIM[f]) patch = { [LIM[f]]: !l[LIM[f]] };
-  else if (f === 'exp') { if (t.tagName !== 'INPUT' || !t.value || t.value === dayVal(l.expires_at)) return; patch = { expires_at: dayEnd(t.value) }; }
-  else if (f === 'noexp') patch = { expires_at: null };
+  else if (f.startsWith('days-')) { days = +f.slice(5); patch = { expires_at: days ? expIn(days) : null }; }
   else return;
-  const old = { ...l }; PUB.gen++; Object.assign(l, patch); redraw(); // show it now
+  const old = { ...l }; PUB.gen++; Object.assign(l, patch); if (days != null) l._days = days; redraw(); // show it now
   try {
     await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: patch }));
     if (LIM[f]) toast(`${{ dl: 'Downloads', copy: 'Copying', print: 'Printing' }[f]} ${l[LIM[f]] ? 'allowed' : 'blocked'} for this link`);
@@ -2645,7 +2673,7 @@ function drawSettings() {
   const same = pane.dataset.sec === sec, keep = same ? pane.scrollTop : 0;
   pane.dataset.sec = sec;
   // Switching sections: the new one eases in from the top; redrawing the same section keeps its place with no motion
-  pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, about: setAbout })[sec]()}</div>${saveBar()}`;
+  pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, about: setAbout })[sec]()}</div>${sec === 'sharing' ? '' : saveBar()}`;
   pane.scrollTop = keep;
   if (sec === 'connections' && !CONN.loaded && !CONN.loading) loadConnections();
 }

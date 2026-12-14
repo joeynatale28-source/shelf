@@ -167,10 +167,11 @@ function draw() {
   hydrate(root);
   if (item.type === 'file') mountPreview($('#single'), d.files[0], false);
 }
+// One placeholder style (the file's icon on a plain tile); the small picture fades in over it
 function thumb(f) {
   const k = kindOf(f.name, f.mime);
-  if (k === 'image') return `<img data-fid="${f.id}" alt="" draggable="false">`;
-  if (k === 'video') return `<video data-vid="${f.id}" muted playsinline preload="metadata"></video><span class="pub-play">${ic('play', 'filled')}</span>`;
+  if (k === 'image') return `<span class="pub-fb">${ic('image', 'big')}</span><img data-fid="${f.id}" alt="" draggable="false" decoding="async">`;
+  if (k === 'video') return `<span class="pub-fb">${ic('video', 'big')}</span><img data-fid="${f.id}" alt="" draggable="false" decoding="async"><span class="pub-play">${ic('play', 'filled')}</span>`;
   return `${ic(k, 'big')}<span class="ext">${esc((f.name.split('.').pop() || '').slice(0, 5))}</span>`;
 }
 function guard(el) { el.setAttribute('draggable', 'false'); if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') el.setAttribute('controlslist', 'nodownload noplaybackrate'); }
@@ -201,12 +202,20 @@ function imageUrl(f) {
   pending.set(f.id, p); return p;
 }
 const byId = (id) => S.data && S.data.files && S.data.files.find((f) => f.id === id);
-const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); fill(e.target); } }), { rootMargin: '300px' }) : null;
+// Tiles load a small picture (kept by the owner's Shelf), starting well before they scroll into view
+const thumbSrc = (id) => `${FN}/thumb?c=${encodeURIComponent(S.code)}&f=${id}`;
+const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); fill(e.target); } }), { rootMargin: '900px' }) : null;
 function fill(el) {
-  if (el.dataset.fid) { const f = byId(el.dataset.fid); if (f) imageUrl(f).then((u) => { el.src = u; el.classList.add('loaded'); }, () => el.replaceWith(Object.assign(document.createElement('span'), { innerHTML: ic('image', 'big') }))); }
-  else if (el.dataset.vid) el.src = fileUrl(el.dataset.vid) + '#t=0.1';
+  const f = byId(el.dataset.fid); if (!f) return;
+  el.onload = () => el.classList.add('loaded');
+  el.onerror = () => {
+    el.onerror = null;
+    // No small picture yet: ordinary photos fall back to the original; HEIC and video keep the plain tile (no heavy work for a grid)
+    if (kindOf(f.name, f.mime) === 'image' && !isHeic(f) && f.size < 8e6) imageUrl(f).then((u) => { el.src = u; }, () => {});
+  };
+  el.src = thumbSrc(f.id);
 }
-function hydrate(r) { r.querySelectorAll('img[data-fid], video[data-vid]').forEach((el) => (io ? io.observe(el) : fill(el))); }
+function hydrate(r) { r.querySelectorAll('img[data-fid]').forEach((el) => (io ? io.observe(el) : fill(el))); }
 
 // ---------- viewer ----------
 let V = null;
@@ -236,7 +245,10 @@ async function mountPreview(host, f, inViewer) {
   const none = (msg) => { host.innerHTML = `<div class="empty"><span class="ring">${ic(k, 'lg')}</span><b>${esc(msg)}</b><span>${dl ? 'Use Download to open it on your device.' : 'Downloads are turned off for this link.'}</span></div>`; };
   host.innerHTML = `<div class="pub-loading" role="progressbar" aria-label="Loading preview"><span class="ring sk"></span><span class="sk sk-line" style="width:140px"></span></div>`;
   try {
-    if (k === 'image') { const u = await imageUrl(f); if (!host.isConnected) return; host.innerHTML = `<img class="pub-img" src="${u}" alt="${esc(f.name)}" draggable="false">`; }
+    if (k === 'image') {
+      let full = false; const th = new Image(); th.onload = () => { if (!full && host.isConnected) host.innerHTML = `<img class="pub-img soft" src="${thumbSrc(f.id)}" alt="${esc(f.name)}" draggable="false">`; }; th.src = thumbSrc(f.id);
+      const u = await imageUrl(f); full = true; if (!host.isConnected) return; host.innerHTML = `<img class="pub-img" src="${u}" alt="${esc(f.name)}" draggable="false">`;
+    }
     else if (k === 'video') host.innerHTML = `<video class="pub-vid" src="${fileUrl(f.id)}" controls playsinline ${inViewer ? 'autoplay' : ''}></video>`;
     else if (k === 'audio') host.innerHTML = `<div class="pub-audio">${ic('audio', 'lg')}<audio src="${fileUrl(f.id)}" controls></audio></div>`;
     else if (k === 'text' && f.size <= 1_000_000) {

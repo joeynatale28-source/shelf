@@ -1,6 +1,7 @@
 // Shelf public links. Anyone with a link can call this function; nothing else about Shelf is public.
 //   POST /share                 {code, folder?}                 -> what a view link shares
 //   GET  /share/file?c=&f=&dl=1                                 -> one file's bytes (Range supported)
+//   GET  /share/thumb?c=&f=                                     -> the file's small picture (thumbs bucket: <owner>/<file id>.webp, filled by the owner's Shelf)
 // Every request looks the link up again (exists, not expired, item not in Trash), so revoking or expiring a link, or
 // changing its limits, applies to the very next request. The page never gets a storage URL for reading: bytes are
 // streamed through here. With downloads blocked, download requests (dl=1) are refused.
@@ -58,6 +59,23 @@ Deno.serve(async (req: Request) => {
       h.set('content-security-policy', "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox")
       h.set('referrer-policy', 'no-referrer')
       return new Response(up.body, { status: up.status, headers: h })
+    }
+    if (req.method === 'GET' && /^\/thumb\/?$/.test(route)) {
+      const code = url.searchParams.get('c') || '', fid = url.searchParams.get('f') || ''
+      if (!CODE_RE.test(code) || !UUID_RE.test(fid)) return json({ error: 'not_found' }, 404)
+      const f = await rpc('public_link_file', { p_token: code, p_file: fid })
+      if (f.error) return json({ error: f.error }, 404)
+      const up = await fetch(`${SB_URL}/storage/v1/object/authenticated/thumbs/${objPath(String(f.path).split('/')[0] + '/' + fid + '.webp')}`, { headers: SVC })
+      if (!up.ok) return json({ error: 'no_thumb' }, 404)
+      const h = new Headers(CORS)
+      h.set('content-type', up.headers.get('content-type') || 'image/webp')
+      const len = up.headers.get('content-length'); if (len) h.set('content-length', len)
+      // Small and short-lived: a turned-off link stops showing pictures within a couple of minutes at most
+      h.set('cache-control', 'private, max-age=120')
+      h.set('x-content-type-options', 'nosniff')
+      h.set('content-security-policy', "default-src 'none'; img-src 'self' data:; sandbox")
+      h.set('referrer-policy', 'no-referrer')
+      return new Response(up.body, { status: 200, headers: h })
     }
     if (req.method !== 'POST') return json({ error: 'not_found' }, 404)
     let b: any
