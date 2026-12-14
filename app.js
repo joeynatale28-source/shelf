@@ -2526,13 +2526,14 @@ function breakdown() {
 function setStorage() {
   const u = used(); const b = breakdown();
   const trashSize = all().filter((x) => x.trashed && mine(x)).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0);
-  const big = all().filter((x) => mine(x) && x.type === 'file' && live(x)).sort((a, c) => c.size - a.size).slice(0, 5);
+  // Drive and Photos both count toward storage, so both can be among the largest (a Live Photo's motion part rides with its still)
+  const big = every().filter((x) => mine(x) && x.type === 'file' && live(x) && !isCompanion(x)).sort((a, c) => (c.size || 0) - (a.size || 0)).slice(0, 5);
   return `<h2>Storage</h2><p class="lede">Everything you own counts, including Trash and files other people add to folders you own.</p>
   <div class="set-group"><div class="storage-num"><b>${fmtSize(u)}</b><span>of 15 GB used · ${Math.min(100, u / QUOTA * 100).toFixed(0)}%</span></div>
     <div class="big-meter">${b.filter((x) => x.s).map((x) => `<i style="width:${(x.s / QUOTA * 100).toFixed(2)}%;background:${x.c}" title="${x.n}: ${fmtSize(x.s)}"></i>`).join('')}</div>
     <div class="legend">${b.map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
   <div class="set-group"><div class="set-group-title">Largest files</div>
-    ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${esc(whereLabel(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
+    ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${x.lib === 'photos' ? 'Photos library' : esc(whereLabel(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
   <div class="set-group"><div class="set-row"><div class="k"><b>Trash</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashSize || all().some((x) => x.trashed && mine(x)) ? '' : 'disabled'}>Empty trash</button></div></div>`;
 }
 function setSharing() {
@@ -2749,7 +2750,11 @@ function settingsClick(e) {
   else if (a === 'avatar') pickAvatar();
   else if (a === 'avatar-remove') removeAvatar();
   else if (a === 'discard') discardSettings();
-  else if (a === 'show') { SET.close(); if (!SET) { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); } }
+  else if (a === 'show') {
+    SET.close(); if (SET || !x) return;
+    if (x.lib === 'photos') { go('#/photos/library'); setTimeout(() => { const list = photos(); const i = list.indexOf(x); openViewer(i >= 0 ? list.map((y) => y.id) : [x.id], Math.max(0, i)); }, 60); }
+    else { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); }
+  }
   else if (a === 'trash') { trash(x.id); drawSettings(); }
   else if (a === 'empty') emptyTrash(() => SET && drawSettings());
   else if (a === 'share') shareDialog(x.id);
