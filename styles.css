@@ -1324,3 +1324,11 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 @media (hover: none) { .album .tile-acts .star-btn, .fcard .star-btn { pointer-events: auto; } }
 /* Profile row: name only, vertically centered with the avatar and the gear */
 .me .who b { font-size: 14px; }
+/* File cards: the same hover star + share as folders and albums, on the preview's top right corner */
+.card .thumb .tile-acts { position: absolute; top: 6px; right: 6px; z-index: 4; display: flex; gap: 6px; }
+.card .tile-acts .star-btn { width: 30px; height: 30px; background: rgba(18, 18, 18, .7); color: #EDEDED; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.card .tile-acts .star-btn:hover { background: rgba(18, 18, 18, .92); color: #fff; }
+.card .tile-acts .star-btn.on { color: var(--star); }
+.card .tile-acts .star-btn:not(.on) { pointer-events: none; }
+.card:hover .tile-acts .star-btn, .card:focus-within .tile-acts .star-btn { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .card .tile-acts .star-btn { opacity: 1; pointer-events: auto; } }
