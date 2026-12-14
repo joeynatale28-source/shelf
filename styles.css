@@ -1304,10 +1304,15 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 .pgrid > .ph { content-visibility: auto; contain-intrinsic-size: auto 160px; }
 /* The thumbnail standing in for a preview while the full picture loads */
 .v-stage > img.pv-thumb { object-fit: contain; animation: none; }
-/* While a picture loads, its tile shows the file type and name (never a blank box); it fades out when the picture lands */
-.m-fb small { max-width: 86%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; color: var(--ink3); }
-.ph > .m-fb, .thumb > .m-fb, .ct > .m-fb { display: flex; background: transparent; opacity: .75; }
+/* One placeholder everywhere: the tile's panel with a quiet shimmer and the file-type icon. Once the picture lands the
+   icon goes. A file this browser can't show keeps the same tile, with its type under the icon. */
+.ph > .m-fb, .thumb > .m-fb, .ct > .m-fb { display: flex; background: transparent; opacity: .55; }
+.m-fb b { display: none; }
 :is(img, video).loaded ~ .m-fb { display: none; }
-:is(img, video).broken ~ .m-fb, .nofmt > .m-fb { display: flex; opacity: 1; background: var(--wash); }
-body.compact .m-fb small, .cover .m-fb small { display: none; }
+:is(img, video).broken ~ .m-fb, .nofmt > .m-fb { display: flex; opacity: .8; background: transparent; }
+:is(img, video).broken ~ .m-fb b, .nofmt > .m-fb b { display: block; }
+.ph.nofmt, .thumb.nofmt, .ct.nofmt, :is(.ph, .thumb, .ct):has(img.broken) { background: var(--panel); }
+/* File cards: names stay on one line, so every row of cards is the same height */
+.card-b .t b { display: block; height: auto; min-height: 0; -webkit-line-clamp: unset; line-clamp: unset; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; line-height: 1.35; }
+.card.sk-card .card-b .t b { display: flex; height: 1.35em; padding-top: 0; align-items: center; }
 .dupbadge { position: absolute; left: 6px; bottom: 6px; z-index: 1; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; border-radius: var(--pill); background: rgba(0, 0, 0, .58); color: #fff; font-size: 11px; font-weight: 600; pointer-events: none; }

@@ -122,7 +122,7 @@ const fail = (e, what) => { console.warn(what, e); toast(`${what ? what + ': ' :
 // Every database write bumps WGEN when it starts and when it ends. A background refresh that overlapped a write is
 // thrown away (and retried), so it can never paint the page from data read before your change landed.
 let WGEN = 0, INFLIGHT = 0;
-const isWrite = (p) => !!p && typeof p.method === 'string' && !/^(GET|HEAD)$/.test(p.method) && !(p.url && /\/(rpc\/|user_settings)/.test(String(p.url)));
+const isWrite = (p) => !!p && typeof p.method === 'string' && !/^(GET|HEAD)$/.test(p.method) && !(p.url && /\/(rpc\/|user_settings|file_thumbs)/.test(String(p.url)));
 async function q(p) {
   const w = isWrite(p); if (w) { WGEN++; INFLIGHT++; }
   try { const { data, error } = await p; if (error) throw error; return data; }
@@ -234,7 +234,7 @@ function fromFile(r) {
 let loadSeq = 0;
 async function loadAll() {
   const seq = ++loadSeq, g0 = WGEN, guard = UI.loaded;
-  const [folders, files, shares, swm, profiles, usage, albums, aphotos] = await Promise.all([
+  const [folders, files, shares, swm, profiles, usage, albums, aphotos, thumbs] = await Promise.all([
     q(sb.from('folders').select('*')),
     q(sb.from('files').select('*').eq('ready', true)),
     q(sb.from('shares').select('id,file_id,folder_id,album_id,kind,grantee_email,grantee_id,permission,token,created_at').eq('owner', S.me.id)),
@@ -243,8 +243,11 @@ async function loadAll() {
     q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()),
     q(sb.from('albums').select('id,name,created_at,owner,starred').order('created_at', { ascending: false })),
     q(sb.from('album_photos').select('album_id,file_id,added_at').order('added_at')),
+    // Which files have a thumbnail on the server (null until the server has the table)
+    thumbsOn ? q(sb.from('file_thumbs').select('file_id,width,height,duration')).catch((e) => { if (/file_thumbs|PGRST2|42P01|schema cache/i.test(String(e && (e.message || e.code)))) thumbsOn = false; return null; }) : null,
   ]);
   if (seq !== loadSeq) return false;
+  if (thumbs) { applyThumbs(thumbs); thumbsReady = true; kickBackfill(); }
   if (guard && (WGEN !== g0 || INFLIGHT)) { setTimeout(sync, 1500); return false; } // a change of yours landed meanwhile: read again
   // Nothing changed on the server since the last read (and nothing was written from here): keep the page exactly as it is
   const sig = JSON.stringify([folders, files, shares, swm, profiles, usage, albums, aphotos]);
@@ -252,6 +255,13 @@ async function loadAll() {
   applyData([folders, files, shares, swm, profiles, usage, albums, aphotos]);
   DATA.sig = sig; DATA.gen = WGEN; snapSave(sig);
   return true;
+}
+// Server thumbnails never redraw the page: tiles pick them up as they load. Video lengths saved with them make the
+// duration badges (and short-clip checks) right from the first paint on every device.
+function applyThumbs(rows) {
+  const seen = new Set();
+  rows.forEach((r) => { seen.add(r.file_id); TH.set(r.file_id, { w: r.width, h: r.height, dur: r.duration }); if (r.duration > 0 && !DUR.has(r.file_id)) DUR.set(r.file_id, r.duration); });
+  [...TH.keys()].forEach((id) => { if (!seen.has(id) && !TUP.some((u) => u.file_id === id)) TH.delete(id); });
 }
 // Everything the last read returned, kept on this device (IndexedDB) so the next visit paints your real files at once
 // while fresh data loads. Cleared on sign-out.
@@ -526,9 +536,61 @@ async function shrink(blob) {
 // Small pictures and formats that can't be resized here (SVG) are kept as they are
 async function makeThumb(x, src) {
   const b = src || await imageBlob(x);
-  if (b.size <= THUMB_SMALL || /svg/i.test(b.type || x.mime || '')) return b;
-  try { return (await shrink(b)).blob; } catch (e) { return b; }
+  if (b.size <= THUMB_SMALL || /svg/i.test(b.type || x.mime || '')) return { blob: b };
+  try { return await shrink(b); } catch (e) { return { blob: b }; }
 }
+// ---------- Thumbnails on the server ----------
+// Once a thumbnail exists (made by any of your devices, at upload or the first time a picture is shown), it's kept in
+// the private "thumbs" bucket at <owner>/<file id>.webp, with a row in file_thumbs. Every other device, and the public
+// link pages, then load that ~40 KB picture instead of the original, so there's no download-and-convert step at all.
+// Video stills (and lengths) are kept the same way, so a video your browser can't decode still gets its picture.
+// Works before the server has the bucket too: then thumbnails just stay on each device.
+const TH = new Map(); // file id -> { w, h, dur } of its server thumbnail
+let thumbsOn = true, thumbsReady = false; // ready: the server has the thumbnails table
+const thumbObj = (x) => `${x.owner}/${x.id}.webp`;
+async function fetchServerThumb(x) {
+  const r = await fetch(`${SB_URL}/storage/v1/object/authenticated/thumbs/${thumbObj(x)}`, { headers: await authHeaders() });
+  if (!r.ok) throw new Error('no server thumbnail');
+  return r.blob();
+}
+const TUP = []; let tupT = 0;
+async function storeThumb(x, t, dur) {
+  if (!thumbsOn || !x || !mine(x) || TH.has(x.id) || !t || !t.blob) return;
+  const b = t.blob; if (b.size > 900 * KB || !/^image\/(webp|jpeg|png)$/.test(b.type || '')) return;
+  TH.set(x.id, { w: t.w || null, h: t.h || null, dur: dur || null });
+  try {
+    const r = await fetch(`${SB_URL}/storage/v1/object/thumbs/${thumbObj(x)}`, { method: 'POST', headers: { ...(await authHeaders()), 'x-upsert': 'true', 'content-type': b.type, 'cache-control': 'max-age=31536000' }, body: b });
+    if (!r.ok) { TH.delete(x.id); if (r.status === 400 || r.status === 404) thumbsOn = false; return; }
+    TUP.push({ file_id: x.id, width: t.w || null, height: t.h || null, duration: dur && isFinite(dur) ? Math.round(dur * 10) / 10 : null });
+    clearTimeout(tupT); tupT = setTimeout(flushThumbRows, 1500);
+  } catch (e) { TH.delete(x.id); }
+}
+// Backfill: on a computer, your browser quietly makes the missing thumbnails for your whole library (one file at a
+// time, only while nothing on screen is waiting and nothing is uploading), so every device and every public link has
+// them, even for pictures nobody has scrolled to yet. ensureThumbs(ids) puts the given files first (a link's items).
+const BF = { on: false, first: [], tried: new Set(), t: 0 };
+const canBackfill = () => thumbsReady && !!S.me.id && HEIC_LANES > 1;
+const needsThumb = (x) => x && x.type === 'file' && mine(x) && !x.trashed && !TH.has(x.id) && !BF.tried.has(x.id) && (x.kind === 'image' || (x.kind === 'video' && !isCompanion(x)));
+function ensureThumbs(ids) { (ids || []).forEach((id) => { if (!BF.first.includes(id)) BF.first.push(id); }); kickBackfill(0); }
+function kickBackfill(ms = 4000) { clearTimeout(BF.t); BF.t = setTimeout(backfillOne, ms); }
+async function backfillOne() {
+  if (!canBackfill() || BF.on) return;
+  if (tActive || TQ.length || UI.uploads.some((u) => u.state === 'up') || document.hidden) return kickBackfill(3000);
+  let x = null;
+  while (BF.first.length && !x) { const y = it(BF.first.shift()); if (needsThumb(y)) x = y; }
+  if (!x) x = every().find(needsThumb);
+  if (!x) return; // all done; a new upload or load starts it again
+  BF.on = true; BF.tried.add(x.id);
+  try {
+    if (x.kind === 'video') { const t = await posterFromUrl(x); noteDur(x.id, t.dur); cachePut(thumbKey(x), t.blob); await storeThumb(x, t, t.dur); }
+    else { const hit = await cacheGet(thumbKey(x)); const t = hit ? { blob: hit } : await makeThumb(x); if (!hit) cachePut(thumbKey(x), t.blob); await storeThumb(x, t); }
+  } catch (e) { /* this browser can't read it (an HEVC video in Chrome): another device will */ }
+  finally { BF.on = false; }
+  kickBackfill(150);
+}
+// A video's still and length from its stream, without downloading the whole file
+async function posterFromUrl(x) { return posterFromFile(null, await videoUrl(x)); }
+async function flushThumbRows() { const rows = TUP.splice(0); if (!rows.length) return; try { await q(sb.from('file_thumbs').upsert(rows)); } catch (e) { console.warn('thumbnails', e); } }
 function setThumb(x, blob) {
   const old = THUMBS.get(x.id); const u = URL.createObjectURL(blob); THUMBS.set(x.id, u); if (old) URL.revokeObjectURL(old);
   document.querySelectorAll(`img[data-fid="${x.id}"]:not([data-full])`).forEach((im) => { if (im.src !== u) im.src = u; });
@@ -539,26 +601,36 @@ function thumbUrl(x, img) {
   if (THUMBS.has(x.id)) return Promise.resolve(THUMBS.get(x.id));
   const had = tPending.get(x.id); if (had) { if (img) had.imgs.add(img); return had.p; }
   const job = { x, imgs: new Set(img ? [img] : []) };
-  job.p = cacheGet(thumbKey(x)).then((hit) => hit || new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); }))
-    .then((b) => { tPending.delete(x.id); return THUMBS.get(x.id) || setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
+  const local = () => x.kind === 'video' ? Promise.reject(new Error('no still yet')) : new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); });
+  job.p = cacheGet(thumbKey(x)).then((hit) => {
+    if (hit) { if (!TH.has(x.id) && mine(x) && x.kind === 'image') storeThumb(x, { blob: hit }); return hit; } // made here before: share it with your other devices
+    if (TH.has(x.id)) return fetchServerThumb(x).then((b) => { cachePut(thumbKey(x), b); return b; }, local);
+    return local();
+  }).then((b) => { tPending.delete(x.id); return THUMBS.get(x.id) || setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
   tPending.set(x.id, job); return job.p;
 }
 const tracked = (im) => { const t = im.closest('.ph, .thumb, .ct'); return t && t._v ? t : null; };
 const inView = (j) => !j.imgs.size || [...j.imgs].some((im) => { if (!im.isConnected) return false; const t = tracked(im); return !t || t.classList.contains('vis'); });
+// How far a job's tile is from the visible area (0 = on screen); tiles below the fold load before the ones far down
+function dist(j) {
+  let d = Infinity; const vh = innerHeight;
+  j.imgs.forEach((im) => { if (!im.isConnected) return; const t = tracked(im) || im; const r = t.getBoundingClientRect(); d = Math.min(d, r.bottom < 0 ? -r.bottom : r.top > vh ? r.top - vh : 0); });
+  return j.imgs.size ? d : 0;
+}
 function tPump() {
   for (let k = TQ.length - 1; k >= 0; k--) { const j = TQ[k]; if (j.imgs.size && ![...j.imgs].some((im) => im.isConnected)) { TQ.splice(k, 1); tPending.delete(j.x.id); j.rej(new Error('gone')); } } // its tile left the page: asked again if it comes back
   while (tActive < 4 && TQ.length) {
-    let i = -1; for (let k = TQ.length - 1; k >= 0; k--) if (inView(TQ[k])) { i = k; break; }
+    let i = -1, best = Infinity; for (let k = TQ.length - 1; k >= 0; k--) if (inView(TQ[k])) { const d = dist(TQ[k]); if (d < best) { best = d; i = k; if (!d) break; } }
     if (i < 0) return; // nothing on screen is waiting; tiles you scrolled past load when they come back into view
     const j = TQ.splice(i, 1)[0];
     tActive++;
-    makeThumb(j.x).then((b) => { cachePut(thumbKey(j.x), b); j.res(b); }, j.rej).finally(() => { tActive--; tPump(); });
+    makeThumb(j.x).then((t) => { cachePut(thumbKey(j.x), t.blob); storeThumb(j.x, t); j.res(t.blob); }, j.rej).finally(() => { tActive--; tPump(); });
   }
 }
 // A picture you just uploaded: its thumbnail is made from the file on this device, so the new tile shows without a download
 function thumbFromFile(x, file) {
   const job = { x, imgs: new Set() };
-  job.p = makeThumb(x, file).then((b) => { cachePut(thumbKey(x), b); tPending.delete(x.id); return setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
+  job.p = makeThumb(x, file).then((t) => { cachePut(thumbKey(x), t.blob); storeThumb(x, t); tPending.delete(x.id); return setThumb(x, t.blob); }, (e) => { tPending.delete(x.id); throw e; });
   tPending.set(x.id, job); job.p.catch(() => {});
 }
 // ---------- HEIC / HEIF (iPhone photos) ----------
@@ -572,22 +644,26 @@ async function isHeicBlob(b) { try { const t = await b.slice(4, 12).text(); retu
 const heicKey = (x) => `https://shelf.cache/heic/${encodeURIComponent(x.path)}?s=${x.size}`;
 async function heicCached(x) { try { if (!('caches' in window)) return null; const c = await caches.open(HEIC_CACHE); const r = await c.match(heicKey(x)); return r ? await r.blob() : null; } catch (e) { return null; } }
 async function heicStore(x, jpg) { try { if ('caches' in window) await (await caches.open(HEIC_CACHE)).put(heicKey(x), new Response(jpg, { headers: { 'Content-Type': 'image/jpeg' } })); } catch (e) {} }
-let heicLib = null, heicChain = Promise.resolve();
-function heicDecoder() { if (!heicLib) heicLib = import(new URL('vendor/heic-to/heic-to.min.js', location.href).href).catch((e) => { heicLib = null; throw e; }); return heicLib; }
+// Computers decode two photos at once (each decoder is its own copy of the module, so its own worker); phones one.
+const HEIC_LANES = (navigator.hardwareConcurrency || 2) >= 4 && (navigator.deviceMemory || 8) >= 4 && !matchMedia('(pointer: coarse)').matches ? 2 : 1;
+const heicLibs = [], heicLanes = Array.from({ length: HEIC_LANES }, () => Promise.resolve());
+let heicNext = 0;
+function heicDecoder(n = 0) { if (!heicLibs[n]) heicLibs[n] = import(new URL(`vendor/heic-to/heic-to.min.js${n ? '?lane=' + n : ''}`, location.href).href).catch((e) => { heicLibs[n] = null; throw e; }); return heicLibs[n]; }
 async function toJpeg(bmp) {
   const k = Math.min(1, HEIC_MAX / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(bmp, 0, 0, w, h); if (bmp.close) bmp.close();
   return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('Couldn’t convert the photo'))), 'image/jpeg', 0.86));
 }
-// One conversion at a time (the decoder has a single worker); thumbnails on screen ask first, so they go first.
+// One conversion at a time per decoder; thumbnails on screen ask first, so they go first.
 function heicToJpeg(blob) {
+  const lane = heicNext++ % HEIC_LANES;
   const run = async () => {
     let bmp = null;
     try { bmp = await createImageBitmap(blob); } catch (e) {} // Safari can draw HEIC on its own
-    if (!bmp) { const m = await heicDecoder(); bmp = await m.heicTo({ blob, type: 'bitmap' }); }
+    if (!bmp) { const m = await heicDecoder(lane); bmp = await m.heicTo({ blob, type: 'bitmap' }); }
     return toJpeg(bmp);
   };
-  const p = heicChain.then(run, run); heicChain = p.catch(() => {}); return p;
+  const p = heicLanes[lane].then(run, run); heicLanes[lane] = p.catch(() => {}); return p;
 }
 async function imageBlob(x) {
   const named = isHeicName(x);
@@ -675,6 +751,25 @@ const CLIP_MAX = 3;
 const isClip = (x) => !!x && x.kind === 'video' && x.lib === 'photos' && DUR.has(x.id) && DUR.get(x.id) < CLIP_MAX;
 const asPhoto = (x) => x.kind === 'image' || isClip(x);
 let clipT = null;
+function posterFromFile(file, url) {
+  return new Promise((res, rej) => {
+    const v = document.createElement('video'), u = url || URL.createObjectURL(file); let done = false;
+    const end = (f, val) => { if (done) return; done = true; if (!url) URL.revokeObjectURL(u); v.removeAttribute('src'); v.load(); f(val); };
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; if (url) v.crossOrigin = 'anonymous';
+    v.onloadedmetadata = () => { try { v.currentTime = Math.min(0.1, (v.duration || 1) / 2); } catch (e) {} };
+    v.onseeked = () => {
+      try {
+        const k = Math.min(1, THUMB_EDGE / Math.min(v.videoWidth, v.videoHeight)), cv = document.createElement('canvas');
+        cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k); if (!cv.width) throw new Error('no frame');
+        cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+        cv.toBlob((b) => b ? end(res, { blob: b, w: cv.width, h: cv.height, dur: v.duration }) : end(rej, new Error('no frame')), 'image/webp', 0.8);
+      } catch (e) { end(rej, e); }
+    };
+    v.onerror = () => end(rej, new Error('unreadable'));
+    setTimeout(() => end(rej, new Error('timeout')), 20000);
+    v.src = u;
+  });
+}
 function readDur(file) { return new Promise((res, rej) => { const v = document.createElement('video'), u = URL.createObjectURL(file); const end = (f, val) => { URL.revokeObjectURL(u); v.removeAttribute('src'); f(val); }; v.preload = 'metadata'; v.muted = true; v.onloadedmetadata = () => end(res, v.duration); v.onerror = () => end(rej, new Error('unreadable')); setTimeout(() => end(rej, new Error('timeout')), 15000); v.src = u; }); }
 function noteDur(id, d) {
   if (!isFinite(d) || d <= 0 || DUR.get(id) === Math.round(d * 10) / 10) return;
@@ -701,7 +796,7 @@ function loadVid(v) {
       const cv = document.createElement('canvas'); const sc = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
       cv.width = Math.round(v.videoWidth * sc); cv.height = Math.round(v.videoHeight * sc); if (!cv.width) throw new Error('no frame');
       cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
-      cv.toBlob((b) => { if (!b) return v.classList.add('loaded'); cachePut(thumbKey(x, 'p'), b); const u = URL.createObjectURL(b); POSTER.set(x.id, u); const im = document.createElement('img'); im.src = u; im.alt = ''; im.className = 'loaded'; im.draggable = false; if (v.isConnected) v.replaceWith(im); }, 'image/jpeg', 0.82);
+      cv.toBlob((b) => { if (!b) return v.classList.add('loaded'); cachePut(thumbKey(x, 'p'), b); storeThumb(x, { blob: b, w: cv.width, h: cv.height }, v.duration); const u = URL.createObjectURL(b); POSTER.set(x.id, u); const im = document.createElement('img'); im.src = u; im.alt = ''; im.className = 'loaded'; im.draggable = false; if (v.isConnected) v.replaceWith(im); }, 'image/jpeg', 0.82);
     } catch (e) { v.classList.add('loaded'); } // the browser blocked reading the frame: keep the paused video as the thumbnail
   }, { once: true });
   // A still made on an earlier visit is used as is (with the length it remembered): no video download at all
@@ -710,8 +805,8 @@ function loadVid(v) {
     videoUrl(x).then((u) => { v.src = u + '#t=0.1'; }, bad);
   });
 }
-const vthumb = (x) => POSTER.has(x.id) ? `<img src="${POSTER.get(x.id)}" class="loaded" alt="" draggable="false">` : `<video data-vid="${x.id}" muted playsinline preload="metadata" crossorigin="anonymous" disablepictureinpicture></video>`;
-const fbTile = (x) => `<span class="m-fb">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}<b>${esc((x.name.split('.').pop() || '').toUpperCase())}</b><small>${esc(x.name)}</small></span>`;
+const vthumb = (x) => (TH.has(x.id) || THUMBS.has(x.id)) && !POSTER.has(x.id) ? `<img ${isrc(x)} alt="" decoding="async" draggable="false">` : POSTER.has(x.id) ? `<img src="${POSTER.get(x.id)}" class="loaded" alt="" draggable="false">` : `<video data-vid="${x.id}" muted playsinline preload="metadata" crossorigin="anonymous" disablepictureinpicture></video>`;
+const fbTile = (x) => `<span class="m-fb">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}<b>${esc((x.name.split('.').pop() || '').toUpperCase())}</b></span>`;
 new MutationObserver((ms) => { if (ms.some((m) => m.addedNodes.length)) hydrate(); }).observe(document.body, { childList: true, subtree: true });
 const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); if (e.target.tagName === 'VIDEO') loadVid(e.target); else loadImg(e.target); } }), { rootMargin: '400px' }) : null;
 function loadImg(img) {
@@ -730,7 +825,7 @@ function loadFull(img, x) {
   }, () => { if (img.isConnected && !img.getAttribute('src')) { img.classList.add('broken', 'loaded'); viewerFallback(img); } });
 }
 // Which tiles are on screen (or about to be): only those shimmer, and their thumbnails are made first
-const vio = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { es.forEach((e) => { e.target.classList.toggle('vis', e.isIntersecting); if (e.isIntersecting) wake(e.target); }); tPump(); }, { rootMargin: '400px' }) : null;
+const vio = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { es.forEach((e) => { e.target.classList.toggle('vis', e.isIntersecting); if (e.isIntersecting) wake(e.target); }); tPump(); }, { rootMargin: '1200px 0px' }) : null; // well ahead of the scroll, so tiles are sharp when they arrive
 
 // ---------- Routing ----------
 function parseHash() {
@@ -1145,7 +1240,6 @@ function searchStatus() {
   const s = SM.status(); if (s.off || !s.left) return '';
   return s.model && s.model.pct < 100 ? ` · Getting smart search ready (${s.model.pct}%)` : ` · Indexing ${s.left} more`;
 }
-const smartSkeleton = () => skelBlock(UI.layout === 'list' ? ['list', 3] : ['cgrid', 4]);
 function searchView() {
   const q = UI.q.toLowerCase();
   const pool = searchPool();
@@ -1167,9 +1261,9 @@ function searchView() {
   const sub = (x) => `${esc(where(x))} · ${why.get(x.id) || fmtDate(x.modified)}`;
   const head = `<div class="page-head"><div class="grow"><h1>Results for “${esc(UI.q)}”</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${n} ${n === 1 ? 'item' : 'items'} in Drive, Photos and Shared with me`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>`;
   if (!n && !loading) return head + emptyHtml('search', 'No matches', 'Try a different word, or check the spelling.');
-  const named = byName.length ? `${hits.length || loading ? '<div class="sec-h">Name matches</div>' : ''}${itemsBlock(byName, { where: true, noHeads: !!(hits.length || loading), sub, whyList: (x) => why.get(x.id) })}` : '';
-  const inside = loading ? `<div class="sec-h">Inside files and photos</div>${smartSkeleton()}`
-    : hits.length ? `<div class="sec-h">Inside files and photos</div>${itemsBlock(hits.map((h) => h.x), { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
+  const named = byName.length ? `${!ent.off ? '<div class="sec-h">Name matches</div>' : ''}${itemsBlock(byName, { where: true, noHeads: !ent.off, sub, whyList: (x) => why.get(x.id) })}` : '';
+  // Content matches appear below the name matches only once there are some: nothing above them moves
+  const inside = hits.length ? `<div class="sec-h">Inside files and photos</div>${itemsBlock(hits.map((h) => h.x), { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
   return head + `<div id="smart-res">${named}${inside}</div>`;
 }
 function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Indexing \d+ more).*$/, '') + searchStatus(); }
@@ -1437,6 +1531,7 @@ async function purgeMany(list) {
   if (fids.length) extra = await q(sb.from('files').select('id,storage_path').in('folder_id', fids));
   const paths = [...new Set([...files.map((f) => f.path), ...extra.map((f) => f.storage_path)])].filter(Boolean);
   for (let i = 0; i < paths.length; i += 100) await q(sb.storage.from(BUCKET).remove(paths.slice(i, i + 100)));
+  if (thumbsOn) for (let i = 0; i < paths.length; i += 100) sb.storage.from('thumbs').remove(paths.slice(i, i + 100).map((p) => p + '.webp')).catch(() => {}); // their thumbnails too (rows go with the files)
   const topFolders = list.filter((x) => x.type === 'folder').map((x) => x.id), topFiles = files.map((x) => x.id);
   for (let i = 0; i < topFiles.length; i += 100) await q(sb.from('files').delete().in('id', topFiles.slice(i, i + 100)));
   if (topFolders.length) await q(sb.from('folders').delete().in('id', topFolders));
@@ -2368,7 +2463,8 @@ async function uploadOne(u) {
     const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
     const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
     if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else thumbFromFile(x, u.file); }
-    if (kind === 'video') readDur(u.file).then((d) => noteDur(x.id, d), () => {}); // knows right away whether it's a short clip
+    // Videos: the still and length are read from the file on this device and saved with it, so every browser shows them
+    if (kind === 'video') posterFromFile(u.file).then((t) => { noteDur(x.id, t.dur); if (isCompanion(x)) return; cachePut(thumbKey(x), t.blob); setThumb(x, t.blob); storeThumb(x, t, t.dur); }, () => readDur(u.file).then((d) => noteDur(x.id, d), () => {}));
     if (window.ShelfSmart) ShelfSmart.enqueue(x, u.file);
     // Uploaded from inside an album: it lands in Photos and in that album, in one step
     if (u.album && x.lib === 'photos') {
@@ -3096,7 +3192,7 @@ async function signOut() {
 }
 function clearData() {
   stopLive();
-  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
