@@ -56,9 +56,6 @@ body.pub { --accent: var(--ink); --on-accent: var(--bg); --accent-soft: var(--fi
 .pub-vbody .empty { padding: 40px 20px; }
 .pub-audio { display: grid; justify-items: center; gap: 18px; color: var(--ink2); }
 .pub-text { margin: 0; width: min(900px, 100%); align-self: start; padding: 20px 24px; border-radius: var(--r); background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
-.pub-pdf { display: grid; justify-items: center; gap: 12px; align-self: start; padding: 4px 0 24px; }
-.pub-page { background: #fff; border-radius: 4px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
-.pub-single .pub-pdf { max-height: 80vh; overflow: auto; width: 100%; }
 .pub-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--badge); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
 .pub-nav:hover { background: var(--panel); }
 .pub-nav.l { left: 12px; } .pub-nav.r { right: 12px; }
@@ -88,3 +85,13 @@ body.no-save .pub-main img, body.no-save .pub-viewer img { -webkit-touch-callout
 @keyframes pubSkel { to { opacity: 1; } }
 .pub-skel .pgrid { margin-top: 8px; }
 body.pub a.btn { text-decoration: none; }
+
+/* PDFs fill their box: the viewer docks its own toolbar and scrolls its own pages */
+.pub-wrap.is-file:has(.pub-single.is-pdf) { height: 100dvh; min-height: 0; }
+.pub-single.is-pdf { display: block; padding: 0; flex: 1; min-height: 0; }
+.is-pdf { width: 100%; }
+.pub-single.is-pdf > .pdfv { height: 100%; }
+.pub-wrap.is-file:has(.pub-single.is-pdf) .pub-foot { padding-top: 12px; }
+.pub-vbody.is-pdf { display: block; padding: 0 0 calc(8px + var(--sab)); overflow: hidden; }
+.pub-vbody.is-pdf > .pdfv { height: 100%; }
+.pub-spin { opacity: 0; animation: pubSkel 200ms var(--ease) 300ms forwards; }
