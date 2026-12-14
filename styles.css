@@ -766,6 +766,9 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 .ftile .ft-l { font-size: 11px; font-weight: 650; letter-spacing: .07em; color: var(--ink3); }
 .ftile.k-pdf { --ft: #E5534B; } .ftile.k-doc { --ft: #4C8DFF; } .ftile.k-sheet { --ft: #4FAE5B; } .ftile.k-slides { --ft: #E0A23A; }
 .ftile.k-video { --ft: #A58BEF; } .ftile.k-audio { --ft: #E5679C; } .ftile.k-zip { --ft: #B08A5A; } .ftile.k-text { --ft: var(--ink2); }
+/* Document cards: a picture of the first page sits on the file-type tile like a sheet of paper (top of the page shown) */
+.thumb img.doc-th { inset: 12px 14px 0; width: calc(100% - 28px); height: calc(100% - 12px); object-fit: cover; object-position: top center; border-radius: 6px 6px 0 0; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.10), 0 6px 18px rgba(0,0,0,.28); z-index: 1; }
+.card:hover .thumb img.doc-th.loaded { transform: translateY(-2px); }
 :root[data-theme="light"] .ftile.k-pdf { --ft: #C5362B; } :root[data-theme="light"] .ftile.k-doc { --ft: #2F6FDB; } :root[data-theme="light"] .ftile.k-sheet { --ft: #2E8540; } :root[data-theme="light"] .ftile.k-slides { --ft: #B37A12; }
 
 /* ---------- File cards: every card in a row lines up exactly ---------- */
