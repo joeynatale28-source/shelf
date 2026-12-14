@@ -1673,268 +1673,10 @@ async function downloadZip(f) {
   } catch (e) { fail(e, 'Couldn’t make the zip'); }
 }
 
-// ---------- PDF viewer (Shelf's own, on pdf.js vendored in vendor/pdfjs: no browser PDF UI) ----------
-const PDFJS_DIR = 'vendor/pdfjs/';
-const pdfAbs = (p) => new URL(PDFJS_DIR + p, location.href).href;
-let pdfjsP = null;
-function loadPdfjs() {
-  if (!pdfjsP) pdfjsP = import(pdfAbs('pdf.min.mjs')).then((m) => { m.GlobalWorkerOptions.workerSrc = pdfAbs('pdf.worker.min.mjs'); return m; }).catch((e) => { pdfjsP = null; throw e; });
-  return pdfjsP;
-}
+// ---------- Document viewer: viewer.js (ShelfViewer), shared with the public link page ----------
 const calmMotion = () => document.body.classList.contains('calm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-const CSS_PX = 96 / 72; // 100% zoom = the page's real size on screen
-async function mountPdf(x, buf, { onDownload }) {
-  const lib = await loadPdfjs();
-  const task = lib.getDocument({ data: buf, cMapUrl: pdfAbs('cmaps/'), cMapPacked: true, standardFontDataUrl: pdfAbs('standard_fonts/'), wasmUrl: pdfAbs('wasm/'), iccUrl: pdfAbs('iccs/'), isEvalSupported: false, enableXfa: false });
-  const doc = await task.promise;
-  const N = doc.numPages;
-  const pages = [];
-  for (let i = 1; i <= N; i += 12) {
-    const batch = await Promise.all(Array.from({ length: Math.min(12, N - i + 1) }, (_, k) => doc.getPage(i + k)));
-    batch.forEach((pg) => { const vp = pg.getViewport({ scale: 1 }); pages.push({ n: pg.pageNumber, w: vp.width, h: vp.height, pg, rz: 0, task: null, thumb: false }); });
-  }
-  const small = () => innerWidth < 720;
-  const root = document.createElement('div');
-  root.className = 'pdfv' + (N > 1 && !small() ? ' thumbs-on' : '');
-  const B = (p, icon, label, extra = '') => `<button class="icon-btn sm" data-p="${p}" aria-label="${label}" title="${label}" ${extra}>${ic(icon)}</button>`;
-  root.innerHTML = `
-    <div class="pdfv-bar" role="toolbar" aria-label="PDF">
-      ${N > 1 ? B('thumbs', 'sidebar', 'Page thumbnails', 'aria-pressed="false"') + '<span class="pdfv-sep"></span>' : ''}
-      ${B('prev', 'chevU', 'Previous page')}
-      <span class="pdfv-pg"><input class="pdfv-pin" value="1" inputmode="numeric" autocomplete="off" aria-label="Page number"><span>of ${N}</span></span>
-      ${B('next', 'chevD', 'Next page')}
-      <span class="pdfv-sep"></span>
-      ${B('out', 'minus', 'Zoom out')}<button class="pdfv-zl" data-p="actual" title="Actual size">100%</button>${B('in', 'plus', 'Zoom in')}
-      <span class="pdfv-fits">${B('fitw', 'fitW', 'Fit to width', 'aria-pressed="false"')}${B('fitp', 'fitP', 'Fit to page', 'aria-pressed="false"')}</span>
-      <span class="pdfv-grow"></span>
-      <span class="pdfv-find">${B('find', 'search', 'Search in PDF')}<input class="pdfv-q" type="search" placeholder="Search in PDF" aria-label="Search in PDF" autocomplete="off"><span class="pdfv-cnt" aria-live="polite"></span>${B('fprev', 'chevU', 'Previous match')}${B('fnext', 'chevD', 'Next match')}</span>
-      <span class="pdfv-sep"></span>
-      ${B('download', 'download', 'Download')}${B('print', 'print', 'Print')}
-    </div>
-    <div class="pdfv-body">
-      ${N > 1 ? '<aside class="pdfv-thumbs" aria-label="Pages"></aside>' : ''}
-      <div class="pdfv-scroll" tabindex="-1"><div class="pdfv-pages"></div></div>
-    </div>`;
-  const $p = (s) => root.querySelector(s);
-  const sc = $p('.pdfv-scroll'), wrap = $p('.pdfv-pages'), thumbsEl = $p('.pdfv-thumbs'), pin = $p('.pdfv-pin'), zl = $p('.pdfv-zl'), qIn = $p('.pdfv-q'), cnt = $p('.pdfv-cnt');
-  wrap.innerHTML = pages.map((p) => `<div class="pdfv-page" data-n="${p.n}"><div class="pdfv-hls"></div></div>`).join('');
-  pages.forEach((p) => { p.el = wrap.children[p.n - 1]; p.hls = p.el.firstChild; });
-  if (thumbsEl) {
-    thumbsEl.innerHTML = pages.map((p) => `<button class="pdfv-th" data-p="page" data-n="${p.n}" aria-label="Page ${p.n}"><span class="pdfv-thc" style="aspect-ratio:${p.w} / ${p.h}"></span><small>${p.n}</small></button>`).join('');
-    pages.forEach((p) => { p.th = thumbsEl.children[p.n - 1]; });
-  }
-  const st = { z: 1, fit: 'page', cur: 1, dead: false, lastTop: 0, lastLeft: 0, zt: null, near: new Set(), nearTh: new Set(), queue: false };
-  const clampZ = (z) => Math.min(5, Math.max(0.25, z));
-  const fitZ = (mode) => {
-    const p = pages[st.cur - 1] || pages[0];
-    const aw = Math.max(120, sc.clientWidth - 48), ah = Math.max(120, sc.clientHeight - 32);
-    const zw = aw / (p.w * CSS_PX), zp = Math.min(zw, ah / (p.h * CSS_PX));
-    if (mode === 'width') return zw; if (mode === 'page') return zp;
-    return Math.min(zw, 880 / (p.w * CSS_PX)); // auto: fit width, but not wider than a comfortable reading size
-  };
-  function layout() {
-    pages.forEach((p) => { p.el.style.width = Math.round(p.w * CSS_PX * st.z) + 'px'; p.el.style.height = Math.round(p.h * CSS_PX * st.z) + 'px'; });
-    zl.textContent = Math.round(st.z * 100) + '%';
-    root.querySelector('[data-p="fitw"]').setAttribute('aria-pressed', st.fit === 'width');
-    root.querySelector('[data-p="fitp"]').setAttribute('aria-pressed', st.fit === 'page');
-  }
-  // Rendering: pages near the screen, current page first; the old picture stays until the sharper one is ready
-  async function renderPage(p) {
-    if (st.dead || p.rz === st.z) return;
-    const z = st.z, dpr = Math.min(window.devicePixelRatio || 1, 3);
-    let s = z * CSS_PX * dpr; const max = 4096 * 4096; if (p.w * p.h * s * s > max) s = Math.sqrt(max / (p.w * p.h));
-    const vp = p.pg.getViewport({ scale: s });
-    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-    if (p.task) { try { p.task.cancel(); } catch (e) {} }
-    p.task = p.pg.render({ canvasContext: c.getContext('2d'), viewport: vp });
-    try { await p.task.promise; } catch (e) { if (z === st.z) p.rz = z; return; } finally { p.task = null; }
-    if (st.dead || z !== st.z) return;
-    const old = p.el.querySelector('canvas');
-    p.el.insertBefore(c, p.hls); p.rz = z;
-    if (old) old.remove(); else { requestAnimationFrame(() => c.classList.add('on')); }
-    if (old) c.classList.add('on');
-  }
-  async function renderThumb(p) {
-    if (st.dead || p.thumb) return; p.thumb = true;
-    const s = (112 * Math.min(window.devicePixelRatio || 1, 2)) / p.w;
-    const vp = p.pg.getViewport({ scale: s });
-    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-    try { await p.pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; } catch (e) { return; }
-    if (st.dead) return; p.th.firstChild.appendChild(c); requestAnimationFrame(() => c.classList.add('on'));
-  }
-  async function pump() {
-    if (st.queue || st.dead) return; st.queue = true;
-    try {
-      for (;;) {
-        // Pages on screen first (nearest to the current page), then thumbnails
-        const pg = [...st.near].map((n) => pages[n - 1]).filter((p) => p.rz !== st.z).sort((a, b) => Math.abs(a.n - st.cur) - Math.abs(b.n - st.cur))[0];
-        if (pg) { await renderPage(pg); if (st.dead) return; continue; }
-        const th = thumbsEl && root.classList.contains('thumbs-on') && [...st.nearTh].map((n) => pages[n - 1]).find((p) => !p.thumb);
-        if (th) { await renderThumb(th); if (st.dead) return; continue; }
-        break;
-      }
-    } finally { st.queue = false; }
-  }
-  const io = new IntersectionObserver((es) => { es.forEach((e) => { const n = +e.target.dataset.n; e.isIntersecting ? st.near.add(n) : st.near.delete(n); }); pump(); }, { root: sc, rootMargin: '900px 200px' });
-  pages.forEach((p) => io.observe(p.el));
-  const ioT = thumbsEl && new IntersectionObserver((es) => { es.forEach((e) => { const n = +e.target.dataset.n; e.isIntersecting ? st.nearTh.add(n) : st.nearTh.delete(n); }); pump(); }, { root: thumbsEl, rootMargin: '400px 0px' });
-  if (ioT) pages.forEach((p) => ioT.observe(p.th));
-  // Which page is in view
-  function track() {
-    st.lastTop = sc.scrollTop; st.lastLeft = sc.scrollLeft;
-    const mid = sc.scrollTop + sc.clientHeight * 0.4;
-    let n = 1; for (const p of pages) { if (p.el.offsetTop <= mid) n = p.n; else break; }
-    if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2) n = N;
-    if (n !== st.cur) { st.cur = n; showCur(); }
-  }
-  function showCur() {
-    if (document.activeElement !== pin) pin.value = st.cur;
-    root.querySelector('[data-p="prev"]').disabled = st.cur <= 1; root.querySelector('[data-p="next"]').disabled = st.cur >= N;
-    if (thumbsEl) { thumbsEl.querySelectorAll('.pdfv-th.on').forEach((t) => t.classList.remove('on')); const t = pages[st.cur - 1].th; t.classList.add('on'); if (root.classList.contains('thumbs-on')) { const r = t.offsetTop - thumbsEl.scrollTop; if (r < 0 || r + t.offsetHeight > thumbsEl.clientHeight) thumbsEl.scrollTo({ top: t.offsetTop - thumbsEl.clientHeight / 2 + t.offsetHeight / 2, behavior: calmMotion() ? 'auto' : 'smooth' }); } }
-  }
-  let raf = 0; sc.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; track(); }); }, { passive: true });
-  const centerX = () => { const p = pages[st.cur - 1]; sc.scrollLeft = p.el.offsetLeft + p.el.offsetWidth / 2 - sc.clientWidth / 2; };
-  function goPage(n, smooth = true) {
-    n = Math.min(N, Math.max(1, n | 0)); const p = pages[n - 1];
-    st.cur = n; showCur();
-    sc.scrollTo({ top: p.el.offsetTop - 16, behavior: smooth && !calmMotion() ? 'smooth' : 'auto' });
-  }
-  // Zoom: scale the pages smoothly around a point, then lay them out at the new size and keep that point still
-  function setZoom(nz, fit = null, anchor = null, animate = true) {
-    nz = clampZ(nz);
-    if (st.zt) { clearTimeout(st.zt); st.zfin(); }
-    st.fit = fit;
-    if (Math.abs(nz - st.z) < 0.001) { layout(); return; }
-    const ratio = nz / st.z;
-    const cx = anchor ? anchor.x : sc.clientWidth / 2, cy = anchor ? anchor.y : sc.clientHeight / 2;
-    const px = sc.scrollLeft + cx, py = sc.scrollTop + cy;
-    const fin = () => { st.zt = null; wrap.style.transition = 'none'; wrap.style.transform = ''; st.z = nz; layout(); sc.scrollLeft = px * ratio - cx; sc.scrollTop = py * ratio - cy; track(); pump(); };
-    if (!animate || calmMotion()) return fin();
-    wrap.style.transformOrigin = `${px}px ${py}px`; wrap.style.transition = 'transform 180ms cubic-bezier(.2,.7,.2,1)'; wrap.style.transform = `scale(${ratio})`;
-    st.zfin = fin; st.zt = setTimeout(fin, 185);
-  }
-  const stepZoom = (dir) => { const steps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]; const z = st.z; const nz = dir > 0 ? steps.find((s) => s > z + 0.01) || 5 : [...steps].reverse().find((s) => s < z - 0.01) || 0.25; setZoom(nz); };
-  sc.addEventListener('wheel', (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const r = sc.getBoundingClientRect(); setZoom(st.z * Math.exp(-e.deltaY * 0.0025), null, { x: e.clientX - r.left, y: e.clientY - r.top }, false); }, { passive: false });
-  const ro = new ResizeObserver(() => { if (st.dead || !root.isConnected) return; if (st.fit) { const p = pages[st.cur - 1]; const off = sc.scrollTop - p.el.offsetTop; const z0 = st.z; setZoom(fitZ(st.fit), st.fit, null, false); sc.scrollTop = p.el.offsetTop + off * (st.z / z0); centerX(); } });
-  ro.observe(sc);
-  // Search: page text from pdf.js, matches drawn as highlights placed in % of the page, so zoom never moves them
-  const texts = new Map(); let matches = [], mi = -1, seq = 0, qT = null;
-  const pageText = (p) => { if (!texts.has(p.n)) texts.set(p.n, p.pg.getTextContent().then((tc) => { let str = ''; const map = []; tc.items.forEach((t, i) => { if (typeof t.str !== 'string') return; for (let k = 0; k < t.str.length; k++) map.push([i, k]); str += t.str; if (t.hasEOL) { str += ' '; map.push(null); } }); return { items: tc.items, styles: tc.styles || {}, str: str.toLowerCase(), map }; })); return texts.get(p.n); };
-  const meas = document.createElement('canvas').getContext('2d');
-  // Where a character sits inside a text run, measured with a matching font (proportional fonts make counting characters drift)
-  const frac = (t, it2, k) => { if (k <= 0) return 0; if (k >= it2.str.length) return 1; const f = (t.styles[it2.fontName] || {}).fontFamily || 'sans-serif'; meas.font = `100px ${f}`; const all = meas.measureText(it2.str).width; return all ? meas.measureText(it2.str.slice(0, k)).width / all : k / it2.str.length; };
-  function rectsFor(p, t, at, len) {
-    const segs = new Map();
-    for (let k = at; k < at + len; k++) { const m = t.map[k]; if (!m) continue; const s = segs.get(m[0]); if (s) s[1] = m[1] + 1; else segs.set(m[0], [m[1], m[1] + 1]); }
-    const vp = p.pg.getViewport({ scale: 1 });
-    return [...segs].map(([i, [a, b]]) => {
-      const it2 = t.items[i], tr = it2.transform, fh = Math.hypot(tr[2], tr[3]) || it2.height || 10;
-      const x0 = tr[4] + it2.width * frac(t, it2, a), x1 = tr[4] + it2.width * frac(t, it2, b);
-      const p0 = vp.convertToViewportPoint(x0, tr[5] - fh * 0.22), p1 = vp.convertToViewportPoint(x1, tr[5] + fh * 0.84); const r = [p0[0], p0[1], p1[0], p1[1]];
-      const l = Math.min(r[0], r[2]), tp = Math.min(r[1], r[3]);
-      return [l / vp.width * 100, tp / vp.height * 100, Math.abs(r[2] - r[0]) / vp.width * 100, Math.abs(r[3] - r[1]) / vp.height * 100];
-    });
-  }
-  async function runSearch(term) {
-    st.qRan = term; const my = ++seq; term = term.trim().toLowerCase();
-    pages.forEach((p) => { p.hls.innerHTML = ''; }); matches = []; mi = -1; root.classList.toggle('has-q', !!term);
-    if (!term) { cnt.textContent = ''; return; }
-    cnt.textContent = 'Searching…';
-    for (const p of pages) {
-      const t = await pageText(p); if (my !== seq || st.dead) return;
-      let at = t.str.indexOf(term); const html = [];
-      while (at >= 0) { const rs = rectsFor(p, t, at, term.length); const idx = matches.length; matches.push({ n: p.n }); html.push(rs.map((r) => `<i class="pdfv-hl" data-m="${idx}" style="left:${r[0]}%;top:${r[1]}%;width:${r[2]}%;height:${r[3]}%"></i>`).join('')); at = t.str.indexOf(term, at + term.length); }
-      if (html.length) p.hls.insertAdjacentHTML('beforeend', html.join(''));
-    }
-    if (!matches.length) { cnt.textContent = 'No matches'; return; }
-    const first = matches.findIndex((m) => m.n >= st.cur); showMatch(first < 0 ? 0 : first);
-  }
-  function showMatch(i) {
-    if (!matches.length) return;
-    mi = (i + matches.length) % matches.length;
-    root.querySelectorAll('.pdfv-hl.cur').forEach((h) => h.classList.remove('cur'));
-    const hs = root.querySelectorAll(`.pdfv-hl[data-m="${mi}"]`); hs.forEach((h) => h.classList.add('cur'));
-    cnt.textContent = `${mi + 1} of ${matches.length}`;
-    const p = pages[matches[mi].n - 1], h = hs[0]; if (!h) return;
-    const top = p.el.offsetTop + h.offsetTop, left = p.el.offsetLeft + h.offsetLeft;
-    const smooth = calmMotion() ? 'auto' : 'smooth';
-    if (top < sc.scrollTop + 40 || top > sc.scrollTop + sc.clientHeight - 60) sc.scrollTo({ top: top - sc.clientHeight / 3, behavior: smooth });
-    if (left < sc.scrollLeft || left > sc.scrollLeft + sc.clientWidth - 40) sc.scrollTo({ left: left - sc.clientWidth / 3, behavior: smooth });
-  }
-  qIn.addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => { qT = null; runSearch(qIn.value); }, 250); });
-  // Print: render each page to an image in a hidden frame, so the browser's PDF viewer never shows
-  async function printDoc() {
-    toast('Getting the pages ready to print…');
-    const urls = [];
-    try {
-      for (const p of pages) {
-        const vp = p.pg.getViewport({ scale: 2 }); const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
-        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-        await p.pg.render({ canvasContext: g, viewport: vp, intent: 'print' }).promise;
-        urls.push(URL.createObjectURL(await new Promise((r) => c.toBlob(r, 'image/png'))));
-      }
-    } catch (e) { urls.forEach((u) => URL.revokeObjectURL(u)); return fail(e, 'Couldn’t print'); }
-    const fr = document.createElement('iframe'); fr.setAttribute('aria-hidden', 'true'); fr.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
-    fr.srcdoc = `<!doctype html><html><head><title>${esc(x.name)}</title><style>@page{margin:0}html,body{margin:0;background:#fff}img{display:block;width:100%;break-after:page}img:last-child{break-after:auto}</style></head><body>${urls.map((u) => `<img src="${u}" alt="">`).join('')}</body></html>`;
-    fr.onload = async () => { const ims = [...fr.contentDocument.images]; await Promise.all(ims.map((i) => (i.complete ? 0 : new Promise((r) => { i.onload = i.onerror = r; })))); fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => { fr.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); }, 60000); };
-    document.body.appendChild(fr);
-  }
-  function toggleThumbs(on) {
-    if (!thumbsEl) return;
-    on = on == null ? !root.classList.contains('thumbs-on') : on;
-    root.classList.toggle('thumbs-on', on); root.querySelector('[data-p="thumbs"]').setAttribute('aria-pressed', on);
-    if (on) { showCur(); pump(); }
-  }
-  root.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-p]'); if (!b || b.disabled) return;
-    const a = b.dataset.p;
-    if (a === 'prev') goPage(st.cur - 1); else if (a === 'next') goPage(st.cur + 1);
-    else if (a === 'page') { goPage(+b.dataset.n); if (small()) toggleThumbs(false); }
-    else if (a === 'thumbs') toggleThumbs();
-    else if (a === 'in') stepZoom(1); else if (a === 'out') stepZoom(-1); else if (a === 'actual') setZoom(1);
-    else if (a === 'fitw') { setZoom(fitZ('width'), 'width'); setTimeout(centerX, 200); } else if (a === 'fitp') { setZoom(fitZ('page'), 'page'); setTimeout(() => { centerX(); goPage(st.cur); }, 200); }
-    else if (a === 'find') { root.classList.add('find-open'); qIn.focus(); qIn.select(); }
-    else if (a === 'fnext') showMatch(mi + 1); else if (a === 'fprev') showMatch(mi - 1);
-    else if (a === 'download') onDownload();
-    else if (a === 'print') printDoc();
-  });
-  pin.addEventListener('focus', () => pin.select());
-  pin.addEventListener('blur', () => { pin.value = st.cur; });
-  const ctl = {
-    id: x.id, root,
-    start() { layout(); setZoom(fitZ('page'), 'page', null, false); /* opens with the whole first page on screen */ layout(); centerX(); showCur(); track(); toggleThumbs(root.classList.contains('thumbs-on')); },
-    reattach() { requestAnimationFrame(() => { sc.scrollTop = st.lastTop; sc.scrollLeft = st.lastLeft; }); },
-    destroy() { st.dead = true; io.disconnect(); if (ioT) ioT.disconnect(); ro.disconnect(); clearTimeout(qT); pages.forEach((p) => { if (p.task) try { p.task.cancel(); } catch (e) {} }); task.destroy(); },
-    // Keys while the PDF is open. Returns true when the PDF handled it.
-    key(e) {
-      const t = e.target;
-      if (t === qIn) {
-        if (e.key === 'Enter') { e.preventDefault(); if (qT || st.qRan !== qIn.value) { clearTimeout(qT); qT = null; runSearch(qIn.value); } else showMatch(mi + (e.shiftKey ? -1 : 1)); }
-        else if (e.key === 'Escape') { e.preventDefault(); if (qIn.value) { qIn.value = ''; runSearch(''); } else { qIn.blur(); root.classList.remove('find-open'); } }
-        return true;
-      }
-      if (t === pin) {
-        if (e.key === 'Enter') { e.preventDefault(); const n = parseInt(pin.value, 10); if (n >= 1 && n <= N) goPage(n); pin.blur(); }
-        else if (e.key === 'Escape') { e.preventDefault(); pin.blur(); }
-        return true;
-      }
-      if (t.closest && t.closest('input, textarea')) return false;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); root.classList.add('find-open'); qIn.focus(); qIn.select(); return true; }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') { e.preventDefault(); printDoc(); return true; }
-      if (e.ctrlKey || e.metaKey || e.altKey) return false;
-      const k = e.key;
-      if (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp') { e.preventDefault(); goPage(st.cur - 1); return true; }
-      if (k === 'ArrowRight' || k === 'ArrowDown' || k === 'PageDown') { e.preventDefault(); goPage(st.cur + 1); return true; }
-      if (k === 'Home') { e.preventDefault(); goPage(1); return true; }
-      if (k === 'End') { e.preventDefault(); goPage(N); return true; }
-      if (k === '+' || k === '=') { e.preventDefault(); stepZoom(1); return true; }
-      if (k === '-') { e.preventDefault(); stepZoom(-1); return true; }
-      if (k === '0') { e.preventDefault(); setZoom(1); return true; }
-      return false;
-    },
-  };
-  return ctl;
-}
+const loadPdfjs = () => window.ShelfViewer.loadPdfjs();
+const pdfAbs = (p) => window.ShelfViewer.pdfAbs(p);
 
 // ---------- Viewer / lightbox ----------
 let V = null;
@@ -1970,7 +1712,7 @@ async function fillStage(x) {
       if (V.pdf && V.pdf.id === id) { el.replaceWith(V.pdf.root); V.pdf.reattach(); return; } // same PDF, viewer redrawn (star, info…)
       const u = await blobUrl(x); const buf = await (await fetch(u)).arrayBuffer(); if (!still()) return;
       let ctl;
-      try { ctl = await mountPdf(x, buf, { onDownload: () => download(id) }); }
+      try { ctl = await window.ShelfViewer.mountPdf(buf, { name: x.name, toast }); ctl.id = id; }
       catch (e) { console.warn('pdf', e); if (still()) el.innerHTML = `<div class="ring">${ic('pdf', 'lg')}</div><b>${esc(x.name)}</b><span>Shelf couldn’t open this PDF. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button>`; return; }
       if (!still()) return ctl.destroy();
       if (V.pdf) V.pdf.destroy();
@@ -2088,6 +1830,11 @@ function viewerFallback(el) {
   box.innerHTML = `<div class="ring">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}</div><b>${esc(x.name)}</b><span>${fmtSize(x.size)} · ${what}. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button>`;
   el.replaceWith(box);
 }
+// Arrows at the screen edges switch FILES (the toolbar's up/down arrows switch pages): each says which file it opens
+function navBtns() {
+  const nb = (d, cls, icon) => { const y = it(V.ids[V.index + d]); const lbl = `${d < 0 ? 'Previous' : 'Next'} file`; return `<button class="v-nav ${cls} tip" data-v="${cls}" aria-label="${y ? `${lbl}: ${esc(y.name)}` : lbl}" data-tip="${y ? `${lbl} · ${esc(y.name.length > 40 ? y.name.slice(0, 38) + '…' : y.name)}` : lbl}" ${y ? '' : 'disabled'}>${ic(icon)}</button>`; };
+  return nb(-1, 'prev', 'chevL') + nb(1, 'next', 'chevR');
+}
 function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
   if (V.pdf && V.pdf.id !== x.id) { V.pdf.destroy(); V.pdf = null; }
@@ -2098,18 +1845,21 @@ function drawViewer() {
   V.el.classList.toggle('with-info', V.info);
   V.el.innerHTML = `
     <div class="v-top">
-      <button class="icon-btn" data-v="close" aria-label="Close">${ic('x')}</button>
-      <div class="t"><b>${esc(x.name)}</b><span>${fmtLong(x.modified)} · ${fmtSize(x.size)}${V.ids.length > 1 ? ` · ${V.index + 1} of ${V.ids.length}` : ''}</span></div>
-      ${own ? `<button class="icon-btn ${x.starred ? 'on' : ''}" data-v="star" aria-label="${x.starred ? 'Remove from Starred' : 'Add to Starred'}" title="${x.starred ? 'Starred' : 'Star'}">${ic('star', x.starred ? 'filled' : '')}</button>` : ''}
-      ${isPhoto && own ? `<button class="icon-btn" data-v="album" aria-label="Add to album" title="Add to album">${ic('album')}</button>` : ''}
-      ${own ? `<button class="icon-btn" data-v="share" aria-label="Share" title="Share">${ic('share')}</button>` : ''}
-      <button class="icon-btn hide-sm" data-v="download" aria-label="Download" title="Download">${ic('download')}</button>
-      <button class="icon-btn ${V.info ? 'on' : ''}" data-v="info" aria-label="Info" title="Info">${ic('info')}</button>
-      ${own ? `<button class="icon-btn" data-v="delete" aria-label="Delete" title="Move to Trash">${ic('trash')}</button>` : ''}
-      <button class="icon-btn" data-v="more" aria-label="More">${ic('more')}</button>
+      <button class="icon-btn tip below start" data-v="close" aria-label="Close" data-tip="Close">${ic('x')}</button>
+      <div class="t"><b>${esc(x.name)}</b><span>${fmtLong(x.modified)} · ${fmtSize(x.size)}${V.ids.length > 1 ? ` · File ${V.index + 1} of ${V.ids.length}` : ''}</span></div>
+      <span class="v-acts">
+        ${own ? `<button class="icon-btn tip below ${x.starred ? 'on' : ''}" data-v="star" aria-label="${x.starred ? 'Remove from Starred' : 'Add to Starred'}" data-tip="${x.starred ? 'Remove from Starred' : 'Add to Starred'}">${ic('star', x.starred ? 'filled' : '')}</button>` : ''}
+        ${own ? `<button class="icon-btn tip below" data-v="share" aria-label="Share" data-tip="Share">${ic('share')}</button>` : ''}
+        ${isPhoto && own ? `<button class="icon-btn tip below" data-v="album" aria-label="Add to album" data-tip="Add to album">${ic('album')}</button>` : ''}
+        ${own ? '<span class="v-sep" aria-hidden="true"></span>' : ''}
+        <button class="icon-btn tip below hide-sm" data-v="download" aria-label="Download" data-tip="Download">${ic('download')}</button>
+        <button class="icon-btn tip below ${V.info ? 'on' : ''}" data-v="info" aria-label="${V.info ? 'Hide info' : 'Show info'}" aria-pressed="${V.info}" data-tip="${V.info ? 'Hide info' : 'Info'}">${ic('info')}</button>
+        <button class="icon-btn tip below ${own ? '' : 'end'}" data-v="more" aria-label="More actions" data-tip="More">${ic('more')}</button>
+        ${own ? `<span class="v-sep" aria-hidden="true"></span><button class="icon-btn tip below end v-del" data-v="delete" aria-label="Move to Trash" data-tip="Move to Trash">${ic('trash')}</button>` : ''}
+      </span>
     </div>
     <div class="v-stage">${stageHtml(x)}
-      ${V.ids.length > 1 ? `<button class="v-nav prev" data-v="prev" aria-label="Previous" ${V.index === 0 ? 'disabled' : ''}>${ic('chevL')}</button><button class="v-nav next" data-v="next" aria-label="Next" ${V.index === V.ids.length - 1 ? 'disabled' : ''}>${ic('chevR')}</button>` : ''}
+      ${V.ids.length > 1 ? navBtns() : ''}
     </div>
     ${V.info ? `<aside class="v-info"><h3>Info</h3><dl class="kv">
       <dt>Name</dt><dd>${esc(x.name)}</dd>

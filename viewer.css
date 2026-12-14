@@ -1,0 +1,70 @@
+/* ---------- Document viewer (viewer.js): the app's preview and the public link page ----------
+   The toolbar is docked above the pages, in its own row: pages scroll in the box below it, so nothing ever renders under it. */
+.pdfv { container-type: inline-size; width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; animation: pdfIn var(--slow) var(--ease); }
+@keyframes pdfIn { from { opacity: 0; transform: translateY(8px) scale(.99); } }
+.pdfv-bar { position: relative; z-index: 3; display: flex; align-items: center; gap: 2px; min-height: 44px; padding: 4px 6px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2); }
+.pdfv-bar > * { flex: none; }
+.pdfv-bar > .pdfv-grow { flex: 1; min-width: 8px; }
+.pdfv-grp { display: inline-flex; align-items: center; gap: 2px; }
+.pdfv-bar .icon-btn[aria-pressed="true"] { color: var(--ink); background: var(--sel-bg, var(--hover)); box-shadow: inset 0 0 0 1px var(--sel-edge, var(--line2)); }
+.pdfv-bar .icon-btn[disabled] { opacity: .35; pointer-events: none; }
+.pdfv-bar .tip.below::after { z-index: 8; }
+.pdfv-sep { width: 1px; height: 20px; background: var(--line2); margin: 0 6px; flex: none; }
+.pdfv-pg { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink3); white-space: nowrap; padding: 0 4px 0 2px; }
+.pdfv-pgw { color: var(--ink2); }
+.pdfv-pin { width: 44px; height: 28px; border: 0; border-radius: var(--r-sm); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 13px; text-align: center; outline: none; transition: box-shadow var(--fast) var(--ease); }
+.pdfv-pin:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pdfv-zl { min-width: 52px; height: 32px; border-radius: var(--pill); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink2); transition: background var(--fast) var(--ease); }
+.pdfv-zl:hover { background: var(--hover); color: var(--ink); }
+.pdfv-fits { display: inline-flex; gap: 2px; margin-left: 4px; }
+/* Search opens in place: the field and its count slide open (the rest of the bar stays put) */
+.pdfv-find { display: inline-flex; align-items: center; gap: 2px; }
+.pdfv-fx { display: inline-flex; align-items: center; gap: 2px; max-width: 0; opacity: 0; overflow: hidden; pointer-events: none; transition: max-width 240ms var(--ease), opacity 180ms var(--ease); }
+.pdfv.find-open .pdfv-fx { max-width: 440px; opacity: 1; pointer-events: auto; }
+.pdfv.find-open .pdfv-find [data-p="find"] { color: var(--ink); }
+.pdfv-q { width: 200px; height: 30px; margin: 0 2px; border: 0; border-radius: var(--pill); padding: 0 12px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 13px; outline: none; transition: box-shadow var(--fast) var(--ease); }
+.pdfv-q:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.pdfv-q::-webkit-search-cancel-button { display: none; }
+.pdfv-cnt { font-size: 12px; color: var(--ink3); white-space: nowrap; padding: 0 4px; font-variant-numeric: tabular-nums; min-width: 0; }
+.pdfv:not(.has-q) .pdfv-fx [data-p="fprev"], .pdfv:not(.has-q) .pdfv-fx [data-p="fnext"] { opacity: .35; pointer-events: none; }
+.pdfv-body { position: relative; min-height: 0; display: flex; align-items: flex-start; gap: 8px; }
+/* Page thumbnails: as tall as the pages they hold (a short document gets a short list), never taller than the space */
+.pdfv-thumbs { flex: none; width: 0; max-height: 100%; opacity: 0; overflow-y: auto; overflow-x: hidden; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); transition: width var(--mid) var(--ease), opacity var(--mid) var(--ease); scrollbar-width: thin; }
+.pdfv-thl { padding: 4px 0 6px; }
+.pdfv.thumbs-on .pdfv-thumbs { width: 152px; opacity: 1; }
+.pdfv-th { display: grid; justify-items: center; gap: 6px; width: 152px; padding: 10px 0 4px; color: var(--ink3); font-size: 11.5px; }
+.pdfv-thc { width: 112px; display: block; position: relative; overflow: hidden; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px var(--line2); transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.pdfv-thc canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity var(--mid) var(--ease); }
+.pdfv-thc canvas.on { opacity: 1; }
+.pdfv-th:hover .pdfv-thc { transform: translateY(-1px); }
+.pdfv-th.on { color: var(--ink); }
+.pdfv-th.on .pdfv-thc { box-shadow: 0 0 0 2px var(--ink); }
+.pdfv-scroll { flex: 1; align-self: stretch; min-width: 0; overflow: auto; overscroll-behavior: contain; outline: none; scrollbar-width: thin; border-radius: 12px; }
+.pdfv-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 12px 24px 32px; width: max-content; min-width: 100%; box-sizing: border-box; will-change: transform; }
+.pdfv-page { position: relative; flex: none; background: #fff; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 28px rgba(0,0,0,.28); overflow: hidden; }
+.pdfv-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity var(--mid) var(--ease); }
+.pdfv-page canvas.on { opacity: 1; }
+.pdfv-hls { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+/* Search matches: a marker-yellow you can spot at a glance on any page (not the accent, which can be white); the current one is orange and outlined */
+.pdfv-hl { position: absolute; border-radius: 2px; background: rgba(255, 213, 0, .55); mix-blend-mode: multiply; transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.pdfv-hl.cur { background: rgba(255, 140, 0, .75); box-shadow: 0 0 0 2px #E26A00; }
+.v-stage:has(.pdfv) { padding-top: 0; }
+/* The bar fits its own width (the preview pane can be narrow on a big screen): less-used controls step aside first */
+@container (max-width: 940px) {
+  .pdfv.find-open .pdfv-zoom, .pdfv.find-open .pdfv-nav + .pdfv-sep { display: none; }
+}
+@container (max-width: 620px) {
+  .pdfv-fits, .pdfv-zl, .pdfv-sep, .pdfv-pgw { display: none; }
+  .pdfv.find-open .pdfv-nav [data-p] { display: none; }
+  .pdfv-q { width: 132px; }
+}
+@media (max-width: 720px) {
+  .pdfv-bar { overflow-x: auto; scrollbar-width: none; }
+  .pdfv-bar::-webkit-scrollbar { display: none; }
+  .pdfv-bar .tip::after { display: none; }
+  .pdfv-thumbs { position: absolute; z-index: 2; left: 0; top: 0; box-shadow: inset 0 0 0 1px var(--line2), var(--shadow-lg); }
+  .pdfv.thumbs-on .pdfv-thumbs { width: 132px; }
+  .pdfv-th { width: 132px; } .pdfv-thc { width: 96px; }
+  .pdfv-pages { padding: 8px 8px 24px; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .pdfv-fx, .pdfv-thumbs { transition: none; } }
