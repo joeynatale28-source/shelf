@@ -10,6 +10,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 const SB_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
 const BUCKET = 'files'
+const CHUNK = 8 * 1024 * 1024
 const SVC = { apikey: SERVICE, authorization: `Bearer ${SERVICE}` }
 
 const CORS = {
@@ -45,11 +46,19 @@ Deno.serve(async (req: Request) => {
       const f = await rpc('public_link_file', { p_token: code, p_file: fid })
       if (f.error) return json({ error: f.error }, 404)
       if (dl && !f.downloads) return json({ error: 'downloads_off' }, 403)
-      const range = req.headers.get('range')
+      // Players ask for "bytes=N-" (everything from N on). Streaming a whole long video through one function call can
+      // run into the function's time limit and cut playback off, so open-ended ranges are answered in 8 MB pieces;
+      // every browser then simply asks for the next piece (that's how 206 Partial Content works).
+      let range = req.headers.get('range')
+      const open = range && /^bytes=(\d+)-$/.exec(range.trim())
+      if (open && !dl) range = `bytes=${open[1]}-${Number(open[1]) + CHUNK - 1}`
       const up = await fetch(`${SB_URL}/storage/v1/object/authenticated/${BUCKET}/${objPath(f.path)}`, { headers: { ...SVC, ...(range ? { range } : {}) } })
       if (!up.ok && up.status !== 206) return json({ error: 'not_found' }, up.status === 416 ? 416 : 404)
       const h = new Headers(CORS)
-      h.set('content-type', f.mime || up.headers.get('content-type') || 'application/octet-stream')
+      // An iPhone .MOV is the same container as MP4; labelled as MP4 for playing, so browsers that refuse the
+      // "video/quicktime" label (Firefox) still try it. Downloads keep the file's own type.
+      const type = f.mime || up.headers.get('content-type') || 'application/octet-stream'
+      h.set('content-type', !dl && type === 'video/quicktime' ? 'video/mp4' : type)
       for (const k of ['content-length', 'content-range', 'accept-ranges', 'etag']) { const v = up.headers.get(k); if (v) h.set(k, v) }
       if (!h.has('accept-ranges')) h.set('accept-ranges', 'bytes')
       h.set('content-disposition', `${dl ? 'attachment' : 'inline'}; filename="${asciiName(f.name)}"; filename*=UTF-8''${encodeURIComponent(f.name)}`)
