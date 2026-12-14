@@ -255,21 +255,23 @@ async function mountPreview(host, f, inViewer) {
       const r = await fetch(fileUrl(f.id)); if (!r.ok) throw new Error(String(r.status));
       const t = await r.text(); if (!host.isConnected) return; host.innerHTML = `<pre class="pub-text">${esc(t)}</pre>`;
     } else if (k === 'pdf' && f.size <= 60_000_000) await mountPdf(host, f);
+    else if (ShelfViewer.docFormat(f.name, f.mime) && f.size <= 30_000_000) await mountPdf(host, f, ShelfViewer.docFormat(f.name, f.mime));
     else return none('No preview for this file');
     if (!dl) host.querySelectorAll('img, video, audio').forEach(guard);
   } catch (e) { console.warn(e); if (host.isConnected) none('Couldn’t show this file'); recheck(); }
 }
-// PDFs open in the same viewer as inside Shelf (viewer.js): zoom, fit, page navigation, search. The link's limits apply:
+// PDFs and Office files open in the same viewer as inside Shelf (viewer.js): zoom, fit, page navigation, search. The link's limits apply:
 // no Print when printing is blocked, and no Download in the viewer (the page header and viewer bar already have the one Download).
 let PDFC = null;
 function killPdf() { if (PDFC) { document.removeEventListener('keydown', PDFC.k, true); try { PDFC.ctl.destroy(); } catch (e) {} PDFC = null; } }
-async function mountPdf(host, f) {
+async function mountPdf(host, f, format) {
   killPdf();
   const buf = await fetch(fileUrl(f.id)).then((r) => { if (!r.ok) { if (r.status === 404) recheck(); throw new Error(String(r.status)); } return r.arrayBuffer(); });
   if (!host.isConnected) return;
-  const ctl = await ShelfViewer.mountPdf(buf, { name: f.name, allowPrint: S.lim.print, toast: note });
+  const opts = { name: f.name, allowPrint: S.lim.print, toast: note };
+  const ctl = format ? await ShelfViewer.mountDoc(buf, { ...opts, format, allowCopy: S.lim.copy }) : await ShelfViewer.mountPdf(buf, opts);
   if (!host.isConnected) { ctl.destroy(); return; }
-  host.classList.add('is-pdf'); host.replaceChildren(ctl.root); ctl.start();
+  host.classList.add('is-pdf'); host.replaceChildren(ctl.root); await ctl.start();
   const k = (e) => { if (host.isConnected && ctl.key(e)) e.preventDefault(); };
   document.addEventListener('keydown', k, true); PDFC = { ctl, k };
 }
