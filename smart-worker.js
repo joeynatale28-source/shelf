@@ -147,6 +147,11 @@ self.onmessage = async (e) => {
     if (type === 'image') res = await indexImage(e.data.blob);
     else if (type === 'text') res = Array.from((await embedTexts([`a photo of ${e.data.q}`]))[0]);
     else if (type === 'warm') { await loadText(); res = true; }
+    else if (type === 'rest') { // indexing is done: free the picture model (the text model stays for searches)
+      const v = visionP; visionP = null;
+      if (v) { try { const [, model] = await v; await model.dispose(); } catch (err) { /* it never loaded */ } }
+      res = true;
+    }
     postMessage({ id, ok: true, res });
   } catch (err) {
     postMessage({ id, ok: false, err: String((err && err.message) || err) });

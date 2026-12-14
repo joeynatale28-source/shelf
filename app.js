@@ -485,16 +485,33 @@ async function fetchObject(x) {
 function blobUrl(x) {
   if (BLOBS.has(x.id)) { const u = BLOBS.get(x.id); BLOBS.delete(x.id); BLOBS.set(x.id, u); return Promise.resolve(u); } // most recent last
   if (pending.has(x.id)) return pending.get(x.id);
-  const p = (x.kind === 'image' ? imageBlob(x) : fetchObject(x)).then((b) => { const u = URL.createObjectURL(b); BLOBS.set(x.id, u); pending.delete(x.id); trimBlobs(); return u; }, (e) => { pending.delete(x.id); throw e; });
+  const p = (x.kind === 'image' ? imageBlob(x).then(screenSized) : fetchObject(x)).then((b) => keepBlob(x, b), (e) => { pending.delete(x.id); throw e; });
   pending.set(x.id, p); return p;
 }
-// Full-size files stay in memory only for the last few opened (previews), so a long session never piles up gigabytes.
-// Grid tiles use small thumbnails instead (below).
-const BLOBS_MAX = 24;
+function keepBlob(x, b) { const u = URL.createObjectURL(b); BLOBS.set(x.id, u); BSIZE.set(x.id, b.size); pending.delete(x.id); trimBlobs(); return u; }
+// Files stay in memory only for the last few opened (previews), so a long session never piles up gigabytes: at most
+// 24 of them and 150 MB together. Grid tiles use small thumbnails instead (below).
+const BLOBS_MAX = 24, BLOBS_BYTES = 150 * MB, BSIZE = new Map();
 function trimBlobs() {
-  if (BLOBS.size <= BLOBS_MAX) return;
-  const open = V ? V.ids[V.index] : null;
-  for (const [id, u] of BLOBS) { if (BLOBS.size <= BLOBS_MAX) break; if (id === open) continue; URL.revokeObjectURL(u); BLOBS.delete(id); }
+  const open = V ? V.ids[V.index] : null; let bytes = 0; BSIZE.forEach((n) => { bytes += n; });
+  for (const [id, u] of BLOBS) {
+    if (BLOBS.size <= BLOBS_MAX && bytes <= BLOBS_BYTES) break; if (id === open) continue;
+    URL.revokeObjectURL(u); BLOBS.delete(id); bytes -= BSIZE.get(id) || 0; BSIZE.delete(id);
+  }
+}
+// The preview shows a photo at your screen's full sharpness, not at the camera's: a 12-megapixel original is resized
+// (off the main thread) to the screen's own pixels before it's shown. Every photo you open then takes a fraction of
+// the memory, and nothing you can see changes (wide-color photos keep their colors); Download still gives you the
+// original. Only JPEGs (camera photos and converted HEICs) are resized: PNGs, GIFs and other formats can have
+// transparency or animation, so they stay as they are.
+const SCREEN_PX = Math.ceil(Math.max(screen.width || 0, screen.height || 0, innerWidth, innerHeight) * Math.min(devicePixelRatio || 1, 3));
+async function screenSized(b) {
+  if (b.size < 600 * KB || !/^image\/jpe?g$/i.test(b.type || '')) return b;
+  const w = thumbWorker(); if (!w) return b;
+  try {
+    const id = ++tSeq; const t = await new Promise((res, rej) => { tWait.set(id, { res, rej }); w.postMessage({ id, blob: b, edge: Infinity, max: SCREEN_PX, jpeg: 0.9, min: 0.8 }); });
+    return t.same || !t.blob || t.blob.size >= b.size ? b : t.blob; // already about screen size (or no smaller): keep the original
+  } catch (e) { return b; }
 }
 // ---------- Thumbnails ----------
 // Grid tiles, covers and list icons show a small copy of each picture (WebP, about 640 px on the short side) instead
@@ -506,13 +523,17 @@ const THUMBS = new Map(), RATIO = new Map(); // file id -> object URL of its thu
 const tPending = new Map(), TQ = []; let tActive = 0;
 const thumbKey = (x, k = 't') => `https://shelf.cache/${k}/${encodeURIComponent(x.path)}?s=${x.size}`;
 async function cacheGet(key) { try { if (!('caches' in window)) return null; const r = await (await caches.open(THUMB_CACHE)).match(key); return r ? await r.blob() : null; } catch (e) { return null; } }
-function cachePut(key, blob) { try { if ('caches' in window) caches.open(THUMB_CACHE).then((c) => c.put(key, new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }))).catch(() => {}); } catch (e) {} }
+function cachePut(key, blob) { try { if ('caches' in window) return caches.open(THUMB_CACHE).then((c) => c.put(key, new Response(blob, { headers: { 'Content-Type': blob.type || 'image/jpeg' } }))).catch(() => {}); } catch (e) {} return Promise.resolve(); }
+// A thumbnail that was just downloaded or made is shown from its saved copy: that copy lives on disk, so a library of
+// thousands of pictures doesn't keep every thumbnail in memory as well. (If saving fails, the picture in hand is used.)
+const keepThumb = (key, blob) => cachePut(key, blob).then(() => cacheGet(key)).then((d) => d || blob, () => blob);
 // Resizing runs in a worker (decode, scale and encode never block scrolling); browsers without OffscreenCanvas do it here.
-const THUMB_JS = `self.onmessage = async (e) => { const { id, blob, edge, max } = e.data; try {
+const THUMB_JS = `self.onmessage = async (e) => { const { id, blob, edge, max, jpeg, min } = e.data; try {
   const bmp = await createImageBitmap(blob); const k = Math.min(1, edge / Math.min(bmp.width, bmp.height), max / Math.max(bmp.width, bmp.height));
+  if (min && k > min) { const W = bmp.width, H = bmp.height; bmp.close(); return self.postMessage({ id, same: true, w: W, h: H }); }
   const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
-  const cv = new OffscreenCanvas(w, h), g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, w, h); bmp.close();
-  let out = await cv.convertToBlob({ type: 'image/webp', quality: 0.8 }); if (out.type !== 'image/webp') out = await cv.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
+  const cv = new OffscreenCanvas(w, h), g = cv.getContext('2d', jpeg ? { colorSpace: 'display-p3' } : undefined); g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, w, h); bmp.close();
+  let out = jpeg ? null : await cv.convertToBlob({ type: 'image/webp', quality: 0.8 }); if (!out || out.type !== 'image/webp') out = await cv.convertToBlob({ type: 'image/jpeg', quality: jpeg || 0.82 });
   self.postMessage({ id, blob: out, w, h }); } catch (err) { self.postMessage({ id, error: String(err && err.message || err) }); } };`;
 let tWorker = null, tSeq = 0; const tWait = new Map();
 function thumbWorker() {
@@ -611,7 +632,7 @@ function thumbUrl(x, img) {
   const local = () => x.kind === 'video' ? cacheGet(thumbKey(x, 'p')).then((p) => p || posterFromUrl(x).then((t) => { noteDur(x.id, t.dur); cachePut(thumbKey(x), t.blob); storeThumb(x, t, t.dur); return t.blob; })) : new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); });
   job.p = cacheGet(thumbKey(x)).then((hit) => {
     if (hit) { if (!TH.has(x.id) && mine(x) && x.kind !== 'video') storeThumb(x, { blob: hit }); return hit; } // made here before: share it with your other devices
-    if (TH.has(x.id)) return fetchServerThumb(x).then((b) => { cachePut(thumbKey(x), b); return b; }, local);
+    if (TH.has(x.id)) return fetchServerThumb(x).then((b) => keepThumb(thumbKey(x), b), local);
     return local();
   }).then((b) => { tPending.delete(x.id); return THUMBS.get(x.id) || setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
   tPending.set(x.id, job); return job.p;
@@ -631,7 +652,7 @@ function tPump() {
     if (i < 0) return; // nothing on screen is waiting; tiles you scrolled past load when they come back into view
     const j = TQ.splice(i, 1)[0];
     tActive++;
-    makeThumb(j.x).then((t) => { cachePut(thumbKey(j.x), t.blob); storeThumb(j.x, t); j.res(t.blob); }, j.rej).finally(() => { tActive--; tPump(); });
+    makeThumb(j.x).then((t) => { storeThumb(j.x, t); return keepThumb(thumbKey(j.x), t.blob).then(j.res); }, j.rej).finally(() => { tActive--; tPump(); });
   }
 }
 // A picture you just uploaded: its thumbnail is made from the file on this device, so the new tile shows without a download
@@ -681,7 +702,7 @@ async function imageBlob(x) {
 }
 // A HEIC you just uploaded: convert it from the local file right away, so the new tile shows without a download.
 function heicFromUpload(x, file) {
-  const p = heicToJpeg(file).then((jpg) => { heicStore(x, jpg); const u = URL.createObjectURL(jpg); BLOBS.set(x.id, u); pending.delete(x.id); trimBlobs(); thumbFromFile(x, jpg); return u; }, (e) => { pending.delete(x.id); throw e; });
+  const p = heicToJpeg(file).then(async (jpg) => { heicStore(x, jpg); thumbFromFile(x, jpg); return keepBlob(x, await screenSized(jpg)); }, (e) => { pending.delete(x.id); throw e; });
   pending.set(x.id, p);
 }
 // Short-lived signed link for streaming (video, audio, PDF) and for downloads
@@ -1558,7 +1579,7 @@ async function purgeMany(list) {
   const topFolders = list.filter((x) => x.type === 'folder').map((x) => x.id), topFiles = files.map((x) => x.id);
   for (let i = 0; i < topFiles.length; i += 100) await q(sb.from('files').delete().in('id', topFiles.slice(i, i + 100)));
   if (topFolders.length) await q(sb.from('folders').delete().in('id', topFolders));
-  [...files, ...folders].forEach((x) => { if (BLOBS.has(x.id)) { URL.revokeObjectURL(BLOBS.get(x.id)); BLOBS.delete(x.id); } delete S.items[x.id]; S.albums.forEach((a) => { a.photos = a.photos.filter((p) => p !== x.id); }); });
+  [...files, ...folders].forEach((x) => { if (BLOBS.has(x.id)) { URL.revokeObjectURL(BLOBS.get(x.id)); BLOBS.delete(x.id); BSIZE.delete(x.id); } delete S.items[x.id]; S.albums.forEach((a) => { a.photos = a.photos.filter((p) => p !== x.id); }); });
 }
 function forever(id) {
   const x = it(id);
@@ -3019,7 +3040,7 @@ async function signOut() {
 }
 function clearData() {
   stopLive();
-  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); BSIZE.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
