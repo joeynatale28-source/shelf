@@ -372,61 +372,7 @@ img.broken { opacity: 0; }
 /* ---------- PDF viewer (Shelf's own, on pdf.js) ---------- */
 .viewer.closing { animation: fadeOut 160ms var(--ease) forwards; }
 @keyframes fadeOut { to { opacity: 0; } }
-.pdfv { width: 100%; height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; animation: pdfIn var(--slow) var(--ease); }
-@keyframes pdfIn { from { opacity: 0; transform: translateY(8px) scale(.99); } }
-.pdfv-bar { justify-self: center; max-width: 100%; display: flex; align-items: center; gap: 2px; padding: 4px 6px; border-radius: 14px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2), var(--shadow-lg); overflow-x: auto; scrollbar-width: none; }
-.pdfv-bar::-webkit-scrollbar { display: none; }
-.pdfv-bar > * { flex: none; }
-.pdfv-bar > .pdfv-grow { flex: 1; }
-.pdfv-bar .icon-btn[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); }
-.pdfv-bar .icon-btn[disabled] { opacity: .35; pointer-events: none; }
-.pdfv-sep { width: 1px; height: 20px; background: var(--line2); margin: 0 6px; flex: none; }
-.pdfv-grow { flex: 1; min-width: 8px; }
-.pdfv-pg { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink3); white-space: nowrap; padding: 0 2px; }
-.pdfv-pin { width: 44px; height: 28px; border: 0; border-radius: var(--r-sm); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 13px; text-align: center; outline: none; transition: box-shadow var(--fast) var(--ease); }
-.pdfv-pin:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.pdfv-zl { min-width: 52px; height: 32px; border-radius: var(--pill); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--ink2); transition: background var(--fast) var(--ease); }
-.pdfv-zl:hover { background: var(--hover); color: var(--ink); }
-.pdfv-fits { display: inline-flex; gap: 2px; margin-left: 4px; }
-.pdfv-find { display: inline-flex; align-items: center; gap: 2px; }
-.pdfv-q { width: 180px; height: 30px; border: 0; border-radius: var(--pill); padding: 0 12px; background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 13px; outline: none; transition: box-shadow var(--fast) var(--ease), width var(--mid) var(--ease); }
-.pdfv-q:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.pdfv-q::-webkit-search-cancel-button { display: none; }
-.pdfv-find [data-p="find"] { display: none; }
-.pdfv-cnt { font-size: 12px; color: var(--ink3); white-space: nowrap; padding: 0 4px; font-variant-numeric: tabular-nums; }
-.pdfv:not(.has-q) .pdfv-find [data-p="fprev"], .pdfv:not(.has-q) .pdfv-find [data-p="fnext"] { display: none; }
-.pdfv-body { position: relative; min-height: 0; display: flex; gap: 10px; }
-.pdfv-thumbs { flex: none; width: 0; opacity: 0; overflow-y: auto; overflow-x: hidden; border-radius: 14px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); transition: width var(--mid) var(--ease), opacity var(--mid) var(--ease); scrollbar-width: thin; }
-.pdfv.thumbs-on .pdfv-thumbs { width: 152px; opacity: 1; }
-.pdfv-th { display: grid; justify-items: center; gap: 6px; width: 152px; padding: 10px 0 4px; color: var(--ink3); font-size: 11.5px; }
-.pdfv-thc { width: 112px; display: block; position: relative; overflow: hidden; border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px var(--line2); transition: box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
-.pdfv-thc canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity var(--mid) var(--ease); }
-.pdfv-thc canvas.on { opacity: 1; }
-.pdfv-th:hover .pdfv-thc { transform: translateY(-1px); }
-.pdfv-th.on { color: var(--ink); }
-.pdfv-th.on .pdfv-thc { box-shadow: 0 0 0 2px var(--accent); }
-.pdfv-scroll { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; outline: none; scrollbar-width: thin; }
-.pdfv-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 4px 24px 32px; width: max-content; min-width: 100%; box-sizing: border-box; will-change: transform; }
-.pdfv-page { position: relative; flex: none; background: #fff; border-radius: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 28px rgba(0,0,0,.28); overflow: hidden; }
-.pdfv-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity var(--mid) var(--ease); }
-.pdfv-page canvas.on { opacity: 1; }
-.pdfv-hls { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
-.pdfv-hl { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--accent) 30%, transparent); mix-blend-mode: multiply; transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
-.pdfv-hl.cur { background: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 0 0 2px var(--accent); }
-.v-stage:has(.pdfv) { padding-top: 0; }
-@media (max-width: 720px) {
-  .pdfv-bar { justify-self: stretch; border-radius: 12px; }
-  .pdfv-fits, .pdfv-zl, .pdfv-sep { display: none; }
-  .pdfv.find-open [data-p="in"], .pdfv.find-open [data-p="out"] { display: none; }
-  .pdfv-find [data-p="find"] { display: inline-grid; }
-  .pdfv-q { width: 0; padding: 0; box-shadow: none; }
-  .pdfv.find-open .pdfv-q { width: 132px; padding: 0 10px; box-shadow: inset 0 0 0 1px var(--line); }
-  .pdfv:not(.find-open) .pdfv-cnt, .pdfv:not(.find-open) [data-p="fprev"], .pdfv:not(.find-open) [data-p="fnext"] { display: none; }
-  .pdfv-thumbs { position: absolute; z-index: 2; left: 0; top: 0; bottom: 0; box-shadow: inset 0 0 0 1px var(--line2), var(--shadow-lg); }
-  .pdfv.thumbs-on .pdfv-thumbs { width: 132px; }
-  .pdfv-th { width: 132px; } .pdfv-thc { width: 96px; }
-  .pdfv-pages { padding: 4px 8px 24px; gap: 10px; }
-}
+/* The document viewer itself (.pdfv) lives in viewer.css, shared with the public link page */
 
 /* ---------- Upload panel ---------- */
 .uploads { position: fixed; z-index: 70; right: 20px; bottom: calc(20px + var(--sab)); width: 380px; max-width: calc(100vw - 24px); border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2), var(--shadow-lg); overflow: hidden; animation: dlgUp var(--slow) var(--ease); }
@@ -875,7 +821,7 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 /* ---------- Preview: always fits the window, nothing shows through, arrows beside the file ---------- */
 .viewer { background: var(--viewer); isolation: isolate; animation: fadeIn var(--mid) var(--ease); }
 .viewer.closing { animation: fadeOut 160ms var(--ease) forwards; }
-.v-top { position: relative; z-index: 2; background: var(--viewer); }
+.v-top { position: relative; z-index: 4; background: var(--viewer); }
 .v-stage { grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 8px 80px 24px; }
 .v-stage > * { min-width: 0; min-height: 0; }
 .v-stage > img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; animation: pvIn var(--mid) var(--ease); }
@@ -883,6 +829,17 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 .v-stage > .no-prev, .v-stage > .text-view { animation: pvIn var(--mid) var(--ease); }
 .v-nav { z-index: 2; box-shadow: inset 0 0 0 1px var(--line2), 0 4px 16px rgba(0,0,0,.25); }
 .v-nav:hover { background: var(--panel); }
+/* Header actions: everyday ones (star, share) | file ones (download, info, more) | Move to Trash on its own, red on hover */
+.v-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.v-sep { width: 1px; height: 20px; margin: 0 6px; background: var(--line2); flex: none; }
+.v-top .v-del:hover { color: #FF6B6B; background: rgba(255, 107, 107, .12); }
+.tip.below.start::after { left: 0; transform: none; }
+.tip.below.end::after { left: auto; right: 0; transform: none; }
+/* File arrows: their label shows beside them, pointing into the screen */
+.v-nav.tip::after { bottom: auto; top: 50%; transform: translateY(-50%); }
+.v-nav.prev.tip::after { left: calc(100% + 8px); }
+.v-nav.next.tip::after { left: auto; right: calc(100% + 8px); }
+.v-nav[disabled] { opacity: 0; }
 @media (max-width: 860px) {
   .v-stage { padding: 4px 8px 68px; }
   .v-nav { top: auto; bottom: 12px; transform: none; }
