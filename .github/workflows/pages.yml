@@ -26,10 +26,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site
-          cp index.html 404.html share.html share.js share.css styles.css app.js data.js smart.js smart-worker.js smart-vocab.js viewer.js viewer.css viewer-office.js .nojekyll _site/
+          cp index.html 404.html share.html share.js share.css styles.css app.js data.js smart.js smart-worker.js smart-vocab.js viewer.js viewer.css viewer-office.js media.js .nojekyll _site/
           cp -r vendor _site/vendor
           cp -r assets _site/assets
-          for f in index.html 404.html share.html share.js share.css styles.css app.js data.js smart.js smart-worker.js smart-vocab.js viewer.js viewer.css viewer-office.js vendor/office/jszip.min.js vendor/office/docx-preview.min.js vendor/supabase-2.120.0.js vendor/tesseract/tesseract.min.js; do test -s "_site/$f"; done
+          for f in index.html 404.html share.html share.js share.css styles.css app.js data.js smart.js smart-worker.js smart-vocab.js viewer.js viewer.css viewer-office.js media.js vendor/office/jszip.min.js vendor/office/docx-preview.min.js vendor/supabase-2.120.0.js vendor/tesseract/tesseract.min.js; do test -s "_site/$f"; done
       - uses: actions/configure-pages@v5
         with:
           enablement: true

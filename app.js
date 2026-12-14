@@ -64,6 +64,7 @@ const P = {
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z"/>',
   pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
+  live: '<circle cx="12" cy="12" r="2.6"/><circle cx="12" cy="12" r="5.6"/><circle cx="12" cy="12" r="8.6" stroke-dasharray="1.4 2.1"/>',
   vol: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
   mute: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
   full: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
@@ -214,11 +215,14 @@ function photoMeta() {
   const ps = allPhotos(), key = 'ok';
   const stills = new Set(), seen = new Map(), dups = new Set();
   ps.forEach((x) => { if (x.kind === 'image' && live(x)) stills.add(x.owner + '/' + baseOf(x.name)); });
+  const motion = new Map(); ps.forEach((x) => { if (x.kind === 'video' && live(x)) { const k = x.owner + '/' + baseOf(x.name); if (stills.has(k) && !motion.has(k)) motion.set(k, x.id); } });
   ps.filter((x) => live(x)).sort((a, b) => a.modified - b.modified || (a.id < b.id ? -1 : 1)).forEach((x) => { const k = x.owner + '/' + x.name.toLowerCase() + '/' + x.size; if (seen.has(k)) dups.add(x.id); else seen.set(k, x.id); });
-  PMEMO = { key, items: S.items, stills, dups }; return PMEMO;
+  PMEMO = { key, items: S.items, stills, dups, motion }; return PMEMO;
 }
 const isCompanion = (x) => !!x && x.kind === 'video' && x.lib === 'photos' && photoMeta().stills.has(x.owner + '/' + baseOf(x.name));
 const isDup = (x) => photoMeta().dups.has(x.id);
+// A Live Photo's motion: the .MOV that belongs to this still (or null)
+const liveMotion = (x) => { if (!x || x.kind !== 'image' || x.lib !== 'photos') return null; const id = photoMeta().motion.get(x.owner + '/' + baseOf(x.name)); return id ? it(id) : null; };
 const photos = () => allPhotos().filter((x) => mine(x) && live(x) && !isCompanion(x)).sort((a, b) => b.modified - a.modified);
 const used = () => S.usage.bytes || 0;
 function canEdit(x) { if (mine(x)) return true; let c = x, g = 0; while (c && g++ < 64) { if (c.myPerm) return c.myPerm === 'edit'; c = it(c.parent); } return false; }
@@ -706,7 +710,7 @@ function heicFromUpload(x, file) {
   pending.set(x.id, p);
 }
 // Short-lived signed link for streaming (video, audio, PDF) and for downloads
-async function signedUrl(x, opts) { const d = await q(sb.storage.from(BUCKET).createSignedUrl(x.path, 600, opts)); return d.signedUrl; }
+async function signedUrl(x, opts, life = 600) { const d = await q(sb.storage.from(BUCKET).createSignedUrl(x.path, life, opts)); return d.signedUrl; }
 // Thumbnails: an image already shown once is marked loaded in the markup, so redraws (view switch, sync) never blink.
 // FIT remembers how each picture is framed: logos and flat-background graphics are shown whole on their own
 // background color, photos are cropped around their busiest area (the subject).
@@ -811,13 +815,27 @@ function noteDur(id, d) {
 }
 const vbadgeIn = (id) => `${ic('play', 'xs filled')}${DUR.get(id) ? `<i>${fmtDur(DUR.get(id))}</i>` : ''}`;
 const vbadge = (x) => `<span class="vbadge" data-vb="${x.id}" ${!DUR.has(x.id) || isClip(x) ? 'hidden' : ''}>${vbadgeIn(x.id)}</span>`; // shown once the length is known and it's a real video
-async function videoUrl(x) { const c = VURL.get(x.id); if (c && c.t > Date.now() - 8 * 60e3) return c.u; const u = await signedUrl(x); VURL.set(x.id, { u, t: Date.now() }); return u; }
+// Video links last 6 hours and are reused while at least an hour is left, so a paused video can still seek or resume
+// (a 10-minute link used to run out mid-video, and the browser then reported the video as unplayable).
+const VURL_LIFE = 6 * 3600;
+async function videoUrl(x, fresh) {
+  const c = VURL.get(x.id); if (!fresh && c && c.t > Date.now() - (VURL_LIFE - 3600) * 1000) return c.u;
+  const u = await signedUrl(x, undefined, VURL_LIFE); VURL.set(x.id, { u, t: Date.now() }); return u;
+}
+// What format a video that won't play really is (read from its first few hundred KB, see media.js)
+async function videoInfo(x) {
+  const u = await videoUrl(x);
+  const read = async (a, b) => { const r = await fetch(u, { headers: { Range: `bytes=${a}-${b}` } }); if (!r.ok) throw new Error('read ' + r.status); return r.arrayBuffer(); };
+  return ShelfMedia.explain(await ShelfMedia.sniff(read, x.size));
+}
 function loadVid(v) {
   const x = it(v.dataset.vid); if (!x) return;
   const tile = v.closest('.ph, .thumb, .cover');
   const bad = () => { if (tile) tile.classList.add('nofmt'); v.remove(); };
   // If the storage server ever refuses the cross-origin frame grab, play it plainly (no still) before giving up
-  v.addEventListener('error', () => { if (v.hasAttribute('crossorigin') && v.src) { v.removeAttribute('crossorigin'); const u = v.src; v.removeAttribute('src'); v.load(); v.addEventListener('error', bad, { once: true }); v.src = u; } else bad(); }, { once: true });
+  // A failed load is tried once more with a fresh link and without the cross-origin frame grab (an expired link or a
+  // storage server that refuses it), before the tile says the format can't be shown
+  v.addEventListener('error', () => { if (!v.src) return bad(); v.removeAttribute('crossorigin'); v.removeAttribute('src'); v.load(); v.addEventListener('error', bad, { once: true }); videoUrl(x, true).then((u) => { v.src = u + '#t=0.1'; }, bad); }, { once: true });
   v.addEventListener('loadedmetadata', () => noteDur(x.id, v.duration), { once: true });
   v.addEventListener('loadeddata', () => {
     try {
@@ -1720,7 +1738,7 @@ function openViewer(ids, index, ctx = {}) {
 }
 function closeViewer() {
   if (!V) return;
-  const el = V.el; if (V.pdf) V.pdf.destroy(); if (V.video) V.video.destroy();
+  const el = V.el; if (V.pdf) V.pdf.destroy(); if (V.video) V.video.destroy(); if (V.live) V.live.destroy();
   const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null;
   // Fade out instead of vanishing
   if (calmMotion()) return el.remove();
@@ -1773,14 +1791,17 @@ async function fillStage(x) {
     }
     else if (x.kind === 'text') { const u = await blobUrl(x); const t = await (await fetch(u)).text(); if (still()) el.outerHTML = `<pre class="text-view">${esc(t)}</pre>`; }
     else if (isClip(x)) {
+      // A short clip with no still of its own (a Live Photo saved as video): its first frame, and it plays like a Live Photo
       if (V.video) { V.video.destroy(); V.video = null; }
       const u = await videoUrl(x); if (!still()) return;
-      el.outerHTML = `<video class="clip-still" src="${esc(u)}#t=0.1" muted playsinline preload="auto" disablepictureinpicture></video>`;
+      const pst = POSTER.get(x.id) || THUMBS.get(x.id);
+      const cv = document.createElement('video'); cv.className = 'clip-still'; cv.muted = true; cv.playsInline = true; cv.preload = 'auto'; cv.disablePictureInPicture = true; if (pst) cv.poster = pst;
+      cv.src = u; el.replaceWith(cv); mountLive(cv, x, true);
     }
     else if (x.kind === 'video') {
       if (V.video && V.video.id === id) { el.replaceWith(V.video.root); return; } // same video, viewer redrawn (star, info…): keep playing
       const u = await videoUrl(x); if (!still()) return;
-      const pl = mountVideo(x, u); el.replaceWith(pl.root); V.video = pl;
+      const pl = mountVideo(x, u); el.replaceWith(pl.root); V.video = pl; pl.start();
     }
     else if (x.kind === 'audio') { const u = await signedUrl(x); if (still()) el.innerHTML = `<div class="ring">${ic('audio', 'lg')}</div><b>${esc(x.name)}</b><audio src="${esc(u)}" controls style="margin-top:12px"></audio>`; }
   } catch (e) { if (still()) el.querySelector('span').textContent = errMsg(e); }
@@ -1788,7 +1809,8 @@ async function fillStage(x) {
 // ---------- Video player (Shelf's own controls: play/pause, scrub bar, time, volume, fullscreen) ----------
 function mountVideo(x, url) {
   const root = document.createElement('div'); root.className = 'vplayer paused'; root.tabIndex = -1;
-  root.innerHTML = `<video playsinline preload="metadata"${POSTER.has(x.id) ? ` poster="${POSTER.get(x.id)}"` : ''}></video>
+  const pst = POSTER.get(x.id) || THUMBS.get(x.id); // the tile's picture is the poster: no black box while the video loads
+  root.innerHTML = `<video playsinline preload="auto"${pst ? ` poster="${pst}"` : ''}></video>
     <button class="vp-big" data-p="toggle" aria-label="Play">${ic('play', 'filled')}</button>
     <div class="vp-ctl">
       <div class="vp-scrub" role="slider" aria-label="Seek" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span class="vp-track"><i class="vp-buf"></i><i class="vp-fill"></i></span><span class="vp-knob"></span><span class="vp-tip"></span></div>
@@ -1833,7 +1855,22 @@ function mountVideo(x, url) {
   v.addEventListener('play', () => { paintPlay(); wake(); }); v.addEventListener('pause', () => { paintPlay(); wake(); }); v.addEventListener('ended', () => { paintPlay(); root.classList.remove('idle'); });
   v.addEventListener('volumechange', () => { paintVol(); try { localStorage.setItem('shelf.vol', JSON.stringify({ v: v.volume, m: v.muted })); } catch (e) {} });
   v.addEventListener('waiting', () => root.classList.add('buffering')); v.addEventListener('playing', () => root.classList.remove('buffering'));
-  v.addEventListener('error', () => viewerFallback(root), { once: true });
+  // A failed load is retried once with a fresh link at the same spot (an expired link or a dropped connection);
+  // only then does the player say why, after reading what format the file really is.
+  let tries = 0, wantPlay = false;
+  v.addEventListener('error', async () => {
+    const at = v.currentTime, code = v.error && v.error.code;
+    if (tries++ < 1) {
+      try {
+        const u = await videoUrl(x, true); if (!root.isConnected) return;
+        if (at) v.addEventListener('loadedmetadata', () => { try { v.currentTime = at; } catch (e) {} }, { once: true });
+        v.src = u; if (wantPlay) v.play().catch(() => {}); return;
+      } catch (e) {}
+    }
+    videoFailed(root, x, code);
+  });
+  v.addEventListener('playing', () => { wantPlay = true; });
+  if (!pst && TH.has(x.id)) thumbUrl(x).then((u) => { if (!v.getAttribute('poster') && v.readyState < 2) v.poster = u; }, () => {});
   v.addEventListener('click', toggle);
   v.addEventListener('dblclick', () => root.querySelector('[data-p="full"]').click());
   root.addEventListener('pointermove', wake); root.addEventListener('pointerleave', () => { if (!v.paused) root.classList.add('idle'); });
@@ -1862,6 +1899,8 @@ function mountVideo(x, url) {
   v.src = url; paintVol(); paintPlay();
   return {
     root, id: x.id,
+    // Opening a video starts it, like other photo apps (with sound when the browser allows it, else paused on its poster)
+    start() { root.classList.add('buffering'); v.play().then(() => { wantPlay = true; }, () => { root.classList.remove('buffering'); paintPlay(); }); },
     // Space / K play-pause, J / L jump 10 s, M mute, F full screen (arrow keys keep moving between files)
     key(e) {
       if (e.target.closest && e.target.closest('input, textarea')) return false;
@@ -1883,6 +1922,63 @@ function viewerFallback(el) {
   box.innerHTML = `<div class="ring">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}</div><b>${esc(x.name)}</b><span>${fmtSize(x.size)} · ${what}. Download it to open it.</span><button class="btn" data-v="download">${ic('download')}Download</button>`;
   el.replaceWith(box);
 }
+// A video that didn't play after a retry: say what really happened. Unsupported formats name the format and where
+// it plays; a file that can't be read is called damaged; a connection problem offers Try again.
+async function videoFailed(el, x, code) {
+  if (!V || !el.isConnected) return;
+  if (V.video && V.video.root === el) { V.video.destroy(); V.video = null; }
+  const box = document.createElement('div'); box.className = 'no-prev';
+  const still = POSTER.get(x.id) || THUMBS.get(x.id); // its picture still shows when the browser can't play it
+  const show = (msg, retry) => { box.innerHTML = `${still && !retry ? `<img class="np-still" src="${still}" alt="" draggable="false">` : `<div class="ring">${ic('video', 'lg')}</div>`}<b>${esc(x.name)}</b><span>${fmtSize(x.size)} · ${esc(msg)}</span>${retry ? `<button class="btn" data-vretry>${ic('restore')}Try again</button>` : `<button class="btn" data-v="download">${ic('download')}Download</button>`}`; const b = box.querySelector('[data-vretry]'); if (b) b.onclick = (e) => { e.stopPropagation(); VURL.delete(x.id); drawViewer(); }; };
+  show('Checking this video…'); box.querySelector('.btn').hidden = true; el.replaceWith(box);
+  let why = null; try { why = await videoInfo(x); } catch (e) { why = null; }
+  if (!box.isConnected) return;
+  if (!why) return show('Couldn’t load this video. Check your connection, then try again.', true);
+  if (why.text) return show(why.text + ' Download it to watch it on your device.');
+  if (code === 2) return show('The connection dropped while loading this video. Try again.', true);
+  show(`Shelf couldn’t play this video${why.label ? ` (${why.label})` : ''}. The file may be damaged. Download it to open it in another app.`);
+}
+// ---------- Live Photos ----------
+// A still with its motion (or a short clip on its own) shows a Live button on the picture's corner, like on an iPhone:
+// point at it (or press and hold the photo on a phone) to play the motion muted; click it to play with sound.
+// The motion loads only when it is first played.
+function mountLive(el, mx, self) {
+  const stage = el.parentElement; if (!stage || !mx) return;
+  const chip = document.createElement('button'); chip.className = 'live-chip'; chip.type = 'button'; chip.setAttribute('aria-label', 'Play Live Photo'); chip.innerHTML = `${ic('live', 'sm')}<span>LIVE</span>`;
+  const mv = self ? el : Object.assign(document.createElement('video'), { className: 'live-motion', muted: true, playsInline: true, preload: 'none', disablePictureInPicture: true });
+  stage.appendChild(chip); if (!self) stage.appendChild(mv); el.classList.add('has-live');
+  const place = () => {
+    const sr = stage.getBoundingClientRect(), r = el.getBoundingClientRect(); if (!r.width) return;
+    let w = r.width, h = r.height, l = r.left - sr.left, t = r.top - sr.top;
+    if (self && el.videoWidth) { const k = Math.min(r.width / el.videoWidth, r.height / el.videoHeight); w = el.videoWidth * k; h = el.videoHeight * k; l += (r.width - w) / 2; t += (r.height - h) / 2; } // object-fit: contain
+    chip.style.left = Math.round(l + 10) + 'px'; chip.style.top = Math.round(t + 10) + 'px'; chip.classList.add('placed');
+    if (!self) Object.assign(mv.style, { left: l + 'px', top: t + 'px', width: w + 'px', height: h + 'px' });
+  };
+  let playing = false;
+  const stop = () => { playing = false; chip.classList.remove('on'); stage.classList.remove('live-on'); if (!self) mv.pause(); else { mv.pause(); try { mv.currentTime = 0; } catch (e) {} } };
+  const play = async (sound) => {
+    if (chip.disabled) return; place();
+    if (!mv.getAttribute('src')) { try { mv.src = await videoUrl(mx); } catch (e) { return; } }
+    try { mv.currentTime = 0; } catch (e) {}
+    mv.muted = !sound; playing = true; chip.classList.add('on'); stage.classList.add('live-on');
+    mv.play().catch(() => { if (sound) { mv.muted = true; mv.play().catch(stop); } else stop(); });
+  };
+  mv.addEventListener('ended', stop);
+  mv.addEventListener('error', () => { stop(); if (!self) { chip.disabled = true; chip.classList.add('off'); chip.setAttribute('aria-label', 'This browser can’t play this Live Photo’s motion'); chip.title = 'This browser can’t play this Live Photo’s motion'; } });
+  chip.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && !playing) play(false); });
+  chip.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && playing && mv.muted) stop(); });
+  chip.addEventListener('click', (e) => { e.stopPropagation(); if (playing && !mv.muted) stop(); else play(true); });
+  let holdT = 0;
+  el.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') return; clearTimeout(holdT); holdT = setTimeout(() => play(false), 300); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => el.addEventListener(n, () => { clearTimeout(holdT); if (playing && mv.muted && n !== 'pointerleave') stop(); }));
+  el.addEventListener('contextmenu', (e) => { if (playing) e.preventDefault(); });
+  if (self) { mv.addEventListener('loadedmetadata', place); mv.addEventListener('click', () => (playing ? stop() : play(true))); }
+  else el.addEventListener('load', place);
+  const ro = 'ResizeObserver' in window ? new ResizeObserver(place) : null; if (ro) ro.observe(stage);
+  requestAnimationFrame(place);
+  if (self) play(false); // a clip plays once when opened, so it's clear it moves
+  V.live = { destroy() { if (ro) ro.disconnect(); clearTimeout(holdT); try { mv.pause(); mv.removeAttribute('src'); mv.load(); } catch (e) {} } };
+}
 // Arrows at the screen edges switch FILES (the toolbar's up/down arrows switch pages): each says which file it opens
 function navBtns() {
   const nb = (d, cls, icon) => { const y = it(V.ids[V.index + d]); const lbl = `${d < 0 ? 'Previous' : 'Next'} file`; return `<button class="v-nav ${cls} tip" data-v="${cls}" aria-label="${y ? `${lbl}: ${esc(y.name)}` : lbl}" data-tip="${y ? `${lbl} · ${esc(y.name.length > 40 ? y.name.slice(0, 38) + '…' : y.name)}` : lbl}" ${y ? '' : 'disabled'}>${ic(icon)}</button>`; };
@@ -1892,6 +1988,7 @@ function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
   if (V.pdf && V.pdf.id !== x.id) { V.pdf.destroy(); V.pdf = null; }
   if (V.video && V.video.id !== x.id) { V.video.destroy(); V.video = null; }
+  if (V.live) { V.live.destroy(); V.live = null; }
   const own = mine(x), isPhoto = x.lib === 'photos';
   const album = V.ctx.album && S.albums.find((a) => a.id === V.ctx.album);
   const loc = isPhoto ? 'Photos' : x.sharedWithMe && !x.parent ? 'Shared with me' : (x.parent === 'root' ? 'My Drive' : chain(x.parent).map((f) => f.name).join(' › '));
@@ -1919,7 +2016,7 @@ function drawViewer() {
       <dt>${isPhoto ? 'Taken' : 'Modified'}</dt><dd>${fmtLong(x.modified)}</dd>
       <dt>Size</dt><dd>${fmtSize(x.size)}</dd>
       ${isPhoto && x.w ? `<dt>Dimensions</dt><dd>${x.w} × ${x.h}</dd>` : ''}
-      <dt>Type</dt><dd>${isClip(x) ? 'Photo (short clip)' : esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation', zip: 'Archive' }[x.kind] || 'File')}</dd>
+      <dt>Type</dt><dd>${liveMotion(x) || isClip(x) ? 'Live Photo' : esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation', zip: 'Archive' }[x.kind] || 'File')}</dd>
       <dt>Location</dt><dd>${esc(loc)}</dd>
       <dt>Owner</dt><dd>${esc(mine(x) ? S.me.name + ' (you)' : personName(x.owner))}</dd>
       <dt>Access</dt><dd>${mine(x) ? (pubOf(x) ? 'Public link' : 'Only you') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view')}</dd>
@@ -1949,6 +2046,7 @@ function drawViewer() {
   };
   const pv = V.el.querySelector('.v-stage > img[data-fid]');
   if (pv) { if (pv.classList.contains('pv-thumb')) sizeThumb(pv, x); if (pv.getAttribute('src')) loadFull(pv, x); }
+  if (pv && liveMotion(x)) mountLive(pv, liveMotion(x), false);
   fillStage(x); preloadNext();
 }
 // The thumbnail stands in at the size the full picture will have, so swapping it in moves nothing
