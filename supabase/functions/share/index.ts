@@ -52,7 +52,9 @@ Deno.serve(async (req: Request) => {
       h.set('content-type', f.mime || up.headers.get('content-type') || 'application/octet-stream')
       for (const k of ['content-length', 'content-range', 'accept-ranges', 'etag']) { const v = up.headers.get(k); if (v) h.set(k, v) }
       if (!h.has('accept-ranges')) h.set('accept-ranges', 'bytes')
-      h.set('content-disposition', `${dl ? 'attachment' : 'inline'}; filename="${asciiName(f.name)}"; filename*=UTF-8''${encodeURIComponent(f.name)}`)
+      // "/" is an ordinary character in a Shelf name, but a separator to the computer that saves it: "_" there (same as the app)
+      const saveAs = String(f.name).replace(/[\/\\]/g, '_') || 'download'
+      h.set('content-disposition', `${dl ? 'attachment' : 'inline'}; filename="${asciiName(saveAs)}"; filename*=UTF-8''${encodeURIComponent(saveAs)}`)
       h.set('cache-control', 'private, no-store')
       h.set('x-content-type-options', 'nosniff')
       // A shared HTML or SVG file must never run as a page on this domain.
