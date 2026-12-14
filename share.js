@@ -8,7 +8,9 @@
 (() => {
 'use strict';
 const FN = 'https://kludemjewcxntajkyvly.supabase.co/functions/v1/share';
-const BASE = new URL('.', location.href).href; // the site root, whatever address the page shows
+// The site root, whatever address the page shows. Served at /s/<code> directly (the link-preview Worker), the page
+// carries <base href="/">, so the root comes from the base, not from the address.
+const BASE = new URL('.', document.baseURI).href;
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const P = {
