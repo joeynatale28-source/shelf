@@ -2332,17 +2332,19 @@ function pubBlock(x, pub) {
   const l = pubOf(x);
   if (!PUB.list) return `<div class="sh-load"><span class="spin sm" role="progressbar" aria-label="Loading"></span></div>`;
   if (pub.confirm && l) return `<div class="sh-confirm"><b>Turn off this link?</b><p>Anyone with the link loses access right away, even if they have it open. A new link would have a new address.</p></div>`;
-  const sw = (k, on, label) => `<div class="pl-opt"><span>${label}</span><button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-pl="${k}"></button></div>`;
+  const sw = (k, on, label, note) => `<div class="pl-opt"><span class="pl-t"><b>${label}</b><small>${note}</small></span><button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${label}" data-pl="${k}"></button></div>`;
   const v = l ? { dl: !l.allow_download, copy: !l.allow_copy, print: !l.allow_print, days: l._days != null ? l._days : l.expires_at ? -1 : 0 } : pub.draft;
   const pre = l ? 'lim-' : 'd-';
   const chips = EXP.map(([n, lbl]) => `<button class="${v.days === n ? 'on' : ''}" data-pl="${pre}days-${n}" aria-pressed="${v.days === n}">${lbl}</button>`).join('')
     + (v.days === -1 && l ? `<button class="on" disabled>Until ${fmtDay(l.expires_at)}</button>` : '');
+  const status = l ? `<div class="sh-status on"><i></i><b>Link is on</b><span>Created ${fmtDay(l.created_at)} · ${l.expires_at ? 'Expires ' + fmtDay(l.expires_at) : 'Never expires'}</span></div>` : '<div class="sh-status"><i></i><b>Link is off</b><span>Nothing is shared yet</span></div>';
   return `<p class="sh-lede">Anyone with the link can view and download ${what}. No account needed.</p>
+    ${status}
     <div class="sh-link ${l ? '' : 'off'}"><span class="url" ${l ? `title="${esc(pubUrl(l))}"` : ''}>${l ? esc(pubUrl(l).replace(/^https?:\/\//, '')) : 'Your link will appear here'}</span>${l ? `<button class="btn primary sm" data-pl="copy-view">${ic('copy')}Copy link</button>` : ''}</div>
     ${l && l.item_trashed ? '<p class="pl-warn">It’s in Trash, so the link shows “not available” until you restore it.</p>' : ''}
-    <div class="sh-group">Limits</div>
-    <div class="pl-opts">${sw(pre + 'dl', v.dl, 'Block downloads')}${sw(pre + 'copy', v.copy, 'Block copying')}${sw(pre + 'print', v.print, 'Block printing')}
-      <div class="pl-opt"><span>Link expires</span><div class="seg chips" role="group" aria-label="Link expires">${chips}</div></div></div>`;
+    <div class="sh-group">Limits<span>${l ? 'Saved as you change them' : 'Applied when you create the link'}</span></div>
+    <div class="pl-opts">${sw(pre + 'dl', v.dl, 'Block downloads', 'People can view it but can’t download it.')}${sw(pre + 'copy', v.copy, 'Block copying', 'Turns off selecting and copying on the page.')}${sw(pre + 'print', v.print, 'Block printing', 'Turns off printing from the page.')}
+      <div class="pl-opt"><span class="pl-t"><b>Link expires</b><small>${l ? 'The link stops working after this.' : 'Optional. You can change it later.'}</small></span><div class="seg chips" role="group" aria-label="Link expires">${chips}</div></div></div>`;
 }
 function pubFoot(x, pub) {
   const l = pubOf(x);
