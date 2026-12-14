@@ -1311,3 +1311,11 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 :is(img, video).broken ~ .m-fb, .nofmt > .m-fb { display: flex; opacity: 1; background: var(--wash); }
 body.compact .m-fb small, .cover .m-fb small { display: none; }
 .dupbadge { position: absolute; left: 6px; bottom: 6px; z-index: 1; height: 20px; padding: 0 7px; display: inline-flex; align-items: center; border-radius: var(--pill); background: rgba(0, 0, 0, .58); color: #fff; font-size: 11px; font-weight: 600; pointer-events: none; }
+/* Hidden hover actions never catch a click (the click goes to the folder or album under them) */
+.album .tile-acts .star-btn:not(.on) { pointer-events: none; }
+.album:hover .tile-acts .star-btn, .album:focus-within .tile-acts .star-btn { pointer-events: auto; }
+.fcard .star-btn:not(.on) { pointer-events: none; }
+.fcard:hover .fc-acts .star-btn, .fcard:focus-within .fc-acts .star-btn { pointer-events: auto; }
+@media (hover: none) { .album .tile-acts .star-btn, .fcard .star-btn { pointer-events: auto; } }
+/* Profile row: name only, vertically centered with the avatar and the gear */
+.me .who b { font-size: 14px; }
