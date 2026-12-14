@@ -80,7 +80,7 @@ async function call(path, body) {
   let j = {}; try { j = await r.json(); } catch (e) { j = { error: 'server' }; }
   return j;
 }
-function wipe() { closeViewer(); S.urls.forEach((u) => URL.revokeObjectURL(u)); S.urls.clear(); S.data = null; applyLimits({ downloads: false, copy: false, print: false }); }
+function wipe() { killPdf(); closeViewer(); S.urls.forEach((u) => URL.revokeObjectURL(u)); S.urls.clear(); S.data = null; applyLimits({ downloads: false, copy: false, print: false }); }
 async function load() {
   if (!S.code) return gone();
   const j = await call('', S.folder ? { folder: S.folder } : {});
@@ -136,7 +136,7 @@ function gone() { document.title = 'Shelf'; card(`<h1>This link isn’t availabl
 function broken() { card(`<h1>Couldn’t open this link</h1><p>Something went wrong on our side. Try again in a moment.</p><button class="btn primary wide" data-retry>Try again</button>`); $('[data-retry]').onclick = () => load(); }
 
 function draw() {
-  const d = S.data; if (!d) return;
+  const d = S.data; if (!d) return; killPdf();
   const { item } = d, dl = S.lim.downloads;
   document.title = `${item.name} · Shelf`;
   const exp = d.link.expires_at ? ` · Link expires ${fmtDate(d.link.expires_at)}` : '';
@@ -219,7 +219,7 @@ function hydrate(r) { r.querySelectorAll('img[data-fid]').forEach((el) => (io ? 
 
 // ---------- viewer ----------
 let V = null;
-function closeViewer() { if (!V) return; V.el.remove(); document.removeEventListener('keydown', V.key); V = null; }
+function closeViewer() { if (!V) return; killPdf(); V.el.remove(); document.removeEventListener('keydown', V.key); V = null; }
 function openViewer(i) {
   const files = S.data.files; if (!files[i]) return;
   closeViewer();
@@ -243,7 +243,7 @@ function openViewer(i) {
 async function mountPreview(host, f, inViewer) {
   const k = kindOf(f.name, f.mime), dl = S.lim.downloads;
   const none = (msg) => { host.innerHTML = `<div class="empty"><span class="ring">${ic(k, 'lg')}</span><b>${esc(msg)}</b><span>${dl ? 'Use Download to open it on your device.' : 'Downloads are turned off for this link.'}</span></div>`; };
-  host.innerHTML = `<div class="pub-loading" role="progressbar" aria-label="Loading preview"><span class="ring sk"></span><span class="sk sk-line" style="width:140px"></span></div>`;
+  host.innerHTML = '<span class="spin pub-spin" role="progressbar" aria-label="Loading"></span>';
   try {
     if (k === 'image') {
       let full = false; const th = new Image(); th.onload = () => { if (!full && host.isConnected) host.innerHTML = `<img class="pub-img soft" src="${thumbSrc(f.id)}" alt="${esc(f.name)}" draggable="false">`; }; th.src = thumbSrc(f.id);
@@ -259,25 +259,19 @@ async function mountPreview(host, f, inViewer) {
     if (!dl) host.querySelectorAll('img, video, audio').forEach(guard);
   } catch (e) { console.warn(e); if (host.isConnected) none('Couldn’t show this file'); recheck(); }
 }
-let pdfjsP = null;
-const pdfAbs = (p) => BASE + 'vendor/pdfjs/' + p;
+// PDFs open in the same viewer as inside Shelf (viewer.js): zoom, fit, page navigation, search. The link's limits apply:
+// no Print when printing is blocked, and no Download in the viewer (the page header and viewer bar already have the one Download).
+let PDFC = null;
+function killPdf() { if (PDFC) { document.removeEventListener('keydown', PDFC.k, true); try { PDFC.ctl.destroy(); } catch (e) {} PDFC = null; } }
 async function mountPdf(host, f) {
-  if (!pdfjsP) pdfjsP = import(pdfAbs('pdf.min.mjs')).then((m) => { m.GlobalWorkerOptions.workerSrc = pdfAbs('pdf.worker.min.mjs'); return m; }).catch((e) => { pdfjsP = null; throw e; });
-  const [lib, buf] = await Promise.all([pdfjsP, fetch(fileUrl(f.id)).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.arrayBuffer(); })]);
-  const doc = await lib.getDocument({ data: buf, cMapUrl: pdfAbs('cmaps/'), cMapPacked: true, standardFontDataUrl: pdfAbs('standard_fonts/'), wasmUrl: pdfAbs('wasm/'), iccUrl: pdfAbs('iccs/'), isEvalSupported: false, enableXfa: false }).promise;
+  killPdf();
+  const buf = await fetch(fileUrl(f.id)).then((r) => { if (!r.ok) { if (r.status === 404) recheck(); throw new Error(String(r.status)); } return r.arrayBuffer(); });
   if (!host.isConnected) return;
-  host.innerHTML = '<div class="pub-pdf"></div>'; const wrap = host.firstChild;
-  const W = Math.min(900, host.clientWidth - 32), dpr = Math.min(2, devicePixelRatio || 1);
-  const pages = [];
-  for (let n = 1; n <= doc.numPages; n++) {
-    const pg = await doc.getPage(n), vp1 = pg.getViewport({ scale: 1 }), s = W / vp1.width;
-    const cv = document.createElement('canvas'); cv.width = Math.floor(vp1.width * s * dpr); cv.height = Math.floor(vp1.height * s * dpr);
-    cv.style.width = Math.floor(vp1.width * s) + 'px'; cv.style.height = Math.floor(vp1.height * s) + 'px'; cv.className = 'pub-page';
-    wrap.appendChild(cv); pages.push({ pg, cv, s, done: false });
-  }
-  const draw1 = (p) => { if (p.done) return; p.done = true; p.pg.render({ canvasContext: p.cv.getContext('2d'), viewport: p.pg.getViewport({ scale: p.s * dpr }) }); };
-  const pio = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { const p = pages.find((x) => x.cv === e.target); if (p) { draw1(p); pio.unobserve(e.target); } } }), { root: host.closest('.pub-vbody') || null, rootMargin: '600px' });
-  pages.forEach((p) => pio.observe(p.cv));
+  const ctl = await ShelfViewer.mountPdf(buf, { name: f.name, allowPrint: S.lim.print, toast: note });
+  if (!host.isConnected) { ctl.destroy(); return; }
+  host.classList.add('is-pdf'); host.replaceChildren(ctl.root); ctl.start();
+  const k = (e) => { if (host.isConnected && ctl.key(e)) e.preventDefault(); };
+  document.addEventListener('keydown', k, true); PDFC = { ctl, k };
 }
 
 load();
