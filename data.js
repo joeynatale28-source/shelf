@@ -11,7 +11,11 @@ window.SHELF_SETTINGS = () => ({
   reduceMotion: false,
   theme: 'dark',
   accent: '#4C8DFF',
+  trashDays: 0, // empty Trash automatically after this many days (0 = off)
 });
+
+/* Internal tools (the announcement editor) stay hidden from personal Settings unless this is true. The code is kept. */
+window.SHELF_ADMIN = false;
 
 /* The address public share links start with: <this>/s/<code>. Empty = the address Shelf is open at.
    When the custom domain is live, set it here (e.g. 'https://shelf.example.com'). Links only store the code,

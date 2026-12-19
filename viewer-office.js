@@ -637,7 +637,7 @@ async function mountDoc(buf, opts = {}) {
   root.innerHTML = `
     <div class="pdfv-bar" role="toolbar" aria-label="Document">
       ${!sheets ? `<span class="pdfv-grp pdfv-nav"><span class="pdfv-pg"><span class="pdfv-pgw">${model.label}</span><input class="pdfv-pin" value="1" inputmode="numeric" autocomplete="off" aria-label="${model.label} number"><span>of ${N}</span></span>${N > 1 ? B('prev', 'chevU', `Previous ${model.label.toLowerCase()}`) + B('next', 'chevD', `Next ${model.label.toLowerCase()}`) : ''}</span><span class="pdfv-sep"></span>` : ''}
-      <span class="pdfv-grp pdfv-zoom">${B('out', 'minus', 'Zoom out')}<button class="pdfv-zl tip below" data-p="actual" data-tip="Actual size" aria-label="Zoom level, click for actual size">100%</button>${B('in', 'plus', 'Zoom in')}<span class="pdfv-fits">${B('fitw', 'fitW', 'Fit to width', 'aria-pressed="false"')}</span></span>
+      <span class="pdfv-grp pdfv-zoom">${B('out', 'minus', 'Zoom out')}<button class="pdfv-zl tip below" data-p="actual" data-tip="Actual size" aria-label="Zoom level, click for actual size">100%</button>${B('in', 'plus', 'Zoom in')}<span class="pdfv-fits">${B('fitw', 'fitW', 'Fit to width', 'aria-pressed="false"')}${sheets ? '' : B('fitp', 'fitP', 'Fit to page', 'aria-pressed="false"')}</span></span>
       <span class="pdfv-grow">${model.textOnly ? '<span class="docv-note tip below" data-tip="Shelf shows this file’s words, not its full design">Text only</span>' : ''}</span>
       <span class="pdfv-find">${B('find', 'search', `Search in ${sheets ? 'sheet' : what}`)}<span class="pdfv-fx"><input class="pdfv-q" type="search" placeholder="Search in ${sheets ? 'this sheet' : what}" aria-label="Search" autocomplete="off" tabindex="-1"><span class="pdfv-cnt" aria-live="polite"></span>${B('fprev', 'chevU', 'Previous match')}${B('fnext', 'chevD', 'Next match')}${B('fclose', 'x', 'Close search')}</span></span>
       ${allowPrint || opts.onDownload ? '<span class="pdfv-sep"></span>' : ''}
@@ -662,8 +662,15 @@ async function mountDoc(buf, opts = {}) {
   }
   function $$(s) { return [...root.querySelectorAll(s)]; }
   const natW = () => Math.max(1, ...units.map((u) => { const z = u.style.zoom; u.style.zoom = ''; const w = u.offsetWidth; u.style.zoom = z; return w; }));
-  const fitZ = () => Math.min(model.maxFit || 2, Math.max(0.25, (sc.clientWidth - (innerWidth < 720 ? 16 : 48)) / natW()));
-  function applyZoom() { units.forEach((u) => { u.style.zoom = st.z; }); zl.textContent = Math.round(st.z * 100) + '%'; $p('[data-p="fitw"]').setAttribute('aria-pressed', st.fit === 'width'); }
+  // A Word page that runs long (the preview doesn't break pages) still fits by its paper size, not its full length
+  const natH = () => { const u = units[st.cur - 1] || units[0]; if (!u) return 1; const z = u.style.zoom; u.style.zoom = ''; const h = u.offsetHeight, mh = parseFloat(getComputedStyle(u).minHeight) || 0; u.style.zoom = z; return Math.max(1, mh > 0 ? Math.min(h, mh) : h); };
+  // Fit to width fills the column (capped, so short pages don't blow up); fit to page shows the whole page
+  const fitZ = (mode = 'width') => {
+    const zw = Math.max(0.25, (sc.clientWidth - (innerWidth < 720 ? 16 : 48)) / natW());
+    if (mode === 'page') return Math.max(0.25, Math.min(zw, (sc.clientHeight - 32) / natH()));
+    return Math.min(model.maxFit || 2, zw);
+  };
+  function applyZoom() { units.forEach((u) => { u.style.zoom = st.z; }); zl.textContent = Math.round(st.z * 100) + '%'; $p('[data-p="fitw"]').setAttribute('aria-pressed', st.fit === 'width'); const fp = $p('[data-p="fitp"]'); if (fp) fp.setAttribute('aria-pressed', st.fit === 'page'); }
   function setZoom(z, fit = null) {
     z = Math.min(4, Math.max(0.25, z)); const fy = sc.scrollHeight > sc.clientHeight ? (sc.scrollTop + sc.clientHeight / 2) / sc.scrollHeight : 0; const fx = sc.scrollWidth > sc.clientWidth ? (sc.scrollLeft + sc.clientWidth / 2) / sc.scrollWidth : 0.5;
     st.z = z; st.fit = fit; applyZoom();
@@ -671,7 +678,7 @@ async function mountDoc(buf, opts = {}) {
   }
   const stepZoom = (dir) => { const steps = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4]; const z = st.z; setZoom(dir > 0 ? steps.find((s) => s > z + 0.01) || 4 : [...steps].reverse().find((s) => s < z - 0.01) || 0.25); };
   sc.addEventListener('wheel', (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); setZoom(st.z * Math.exp(-e.deltaY * 0.0025)); }, { passive: false });
-  const ro = new ResizeObserver(() => { if (!st.dead && root.isConnected && st.fit) setZoom(fitZ(), st.fit); }); ro.observe(sc);
+  const ro = new ResizeObserver(() => { if (!st.dead && root.isConnected && st.fit) setZoom(fitZ(st.fit), st.fit); }); ro.observe(sc);
   function track() {
     st.lastTop = sc.scrollTop; st.lastLeft = sc.scrollLeft; if (sheets || !N) return;
     const top = sc.getBoundingClientRect().top + sc.clientHeight * 0.4; let n = 1;
@@ -726,7 +733,8 @@ async function mountDoc(buf, opts = {}) {
     const a = b.dataset.p;
     if (a === 'prev') goPage(st.cur - 1); else if (a === 'next') goPage(st.cur + 1);
     else if (a === 'in') stepZoom(1); else if (a === 'out') stepZoom(-1); else if (a === 'actual') setZoom(1);
-    else if (a === 'fitw') setZoom(fitZ(), 'width');
+    else if (a === 'fitw') setZoom(fitZ('width'), 'width');
+    else if (a === 'fitp') { setZoom(fitZ('page'), 'page'); goPage(st.cur); }
     else if (a === 'find') { root.classList.contains('find-open') ? qIn.focus() : openFind(); }
     else if (a === 'fclose') closeFind();
     else if (a === 'fnext') showMatch(mi + 1); else if (a === 'fprev') showMatch(mi - 1);
@@ -738,7 +746,7 @@ async function mountDoc(buf, opts = {}) {
   if (!sheets) showPages();
   return {
     root, pages: N,
-    async start() { if (sheets) { st.fit = null; await showSheet(0); } else { setZoom(st.fit === 'width' ? fitZ() : 1, st.fit); sc.scrollTop = 0; showCur(); } },
+    async start() { if (sheets) { st.fit = null; await showSheet(0); } else { st.fit = 'page'; setZoom(fitZ('page'), 'page'); sc.scrollTop = 0; showCur(); } }, // opens with the whole first page in view
     reattach() { requestAnimationFrame(() => { sc.scrollTop = st.lastTop; sc.scrollLeft = st.lastLeft; }); },
     destroy() { st.dead = true; ro.disconnect(); clearTimeout(qT); store.free(); },
     key(e) {

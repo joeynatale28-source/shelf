@@ -145,6 +145,7 @@ function cleanCfg(src) {
   if (!/^#[0-9A-Fa-f]{6}$/.test(def.accent || '')) def.accent = '#4C8DFF';
   if (!['grid', 'list'].includes(def.defaultLayout)) def.defaultLayout = 'grid';
   if (!['drive', 'photos'].includes(def.startPage)) def.startPage = 'drive';
+  if (![0, 30, 60, 90].includes(def.trashDays)) def.trashDays = 0;
   return def;
 }
 function loadSettings() { try { return cleanCfg(JSON.parse(localStorage.getItem(SET_KEY) || '{}')); } catch (e) { return cleanCfg({}); } }
@@ -249,6 +250,7 @@ async function loadAll() {
   ]);
   if (seq !== loadSeq) return false;
   if (thumbs) { applyThumbs(thumbs); thumbsReady = true; kickBackfill(); }
+  markThumbsKnown();
   if (guard && (WGEN !== g0 || INFLIGHT)) { setTimeout(sync, 1500); return false; } // a change of yours landed meanwhile: read again
   // Nothing changed on the server since the last read (and nothing was written from here): keep the page exactly as it is
   const sig = JSON.stringify([folders, files, shares, swm, profiles, usage, albums, aphotos]);
@@ -263,6 +265,19 @@ function applyThumbs(rows) {
   const seen = new Set();
   rows.forEach((r) => { seen.add(r.file_id); TH.set(r.file_id, { w: r.width, h: r.height, dur: r.duration }); if (r.duration > 0 && !DUR.has(r.file_id)) DUR.set(r.file_id, r.duration); });
   [...TH.keys()].forEach((id) => { if (!seen.has(id) && !TUP.some((u) => u.file_id === id)) TH.delete(id); });
+  retryTiles();
+}
+// Tiles that gave up (or showed a video that can't play here) before Shelf knew a server thumbnail exists get it now
+function retryTiles() {
+  $$('#content img[data-fid].broken, #layer .ph img[data-fid].broken').forEach((im) => { const id = im.dataset.fid; if (!TH.has(id) || im.hasAttribute('data-full')) return; TRIES.delete(id); im.classList.remove('broken', 'loaded'); im._h = 1; loadImg(im); });
+  $$('#content .nofmt, #content video[data-vid]').forEach((el) => {
+    const tile = el.matches('video') ? el.closest('.ph, .thumb, .cover') : el; const v = el.matches('video') ? el : null;
+    const id = v ? v.dataset.vid : (tile.querySelector('[data-vb]') || {}).dataset && tile.querySelector('[data-vb]').dataset.vb;
+    const x = id && it(id); if (!x || !TH.has(x.id) || POSTER.has(x.id)) return;
+    const im = document.createElement('img'); im.setAttribute('data-fid', x.id); im.alt = ''; im.decoding = 'async'; im.draggable = false; im._h = 1;
+    if (v) v.replaceWith(im); else { tile.classList.remove('nofmt'); tile.insertBefore(im, tile.firstChild); }
+    loadImg(im);
+  });
 }
 // Everything the last read returned, kept on this device (IndexedDB) so the next visit paints your real files at once
 // while fresh data loads. Cleared on sign-out.
@@ -574,6 +589,13 @@ async function makeThumb(x, src) {
 // Works before the server has the bucket too: then thumbnails just stay on each device.
 const TH = new Map(); // file id -> { w, h, dur } of its server thumbnail
 let thumbsOn = true, thumbsReady = false; // ready: the server has the thumbnails table
+// Tiles wait (briefly) until Shelf knows which pictures already have a server thumbnail, so a page painted from this
+// device's copy never starts converting HEIC photos or decoding videos it could simply download a thumbnail for.
+let thumbsKnown = null, thumbsKnownRes = null;
+function resetThumbsKnown() { thumbsKnown = new Promise((res) => { thumbsKnownRes = res; }); }
+resetThumbsKnown();
+function markThumbsKnown() { if (thumbsKnownRes) { thumbsKnownRes(); thumbsKnownRes = null; } }
+const waitThumbsKnown = () => thumbsKnownRes ? Promise.race([thumbsKnown, new Promise((r) => setTimeout(r, 10000))]) : Promise.resolve();
 const thumbObj = (x) => `${x.owner}/${x.id}.webp`;
 async function fetchServerThumb(x) {
   const r = await fetch(`${SB_URL}/storage/v1/object/authenticated/thumbs/${thumbObj(x)}`, { headers: await authHeaders() });
@@ -630,8 +652,9 @@ function thumbUrl(x, img) {
   const job = { x, imgs: new Set(img ? [img] : []) };
   // A video's still comes from the video itself (a still made by the tile player is kept under its own key)
   const local = () => x.kind === 'video' ? cacheGet(thumbKey(x, 'p')).then((p) => p || posterFromUrl(x).then((t) => { noteDur(x.id, t.dur); cachePut(thumbKey(x), t.blob); storeThumb(x, t, t.dur); return t.blob; })) : new Promise((res, rej) => { job.res = res; job.rej = rej; TQ.push(job); tPump(); });
-  job.p = cacheGet(thumbKey(x)).then((hit) => {
+  job.p = cacheGet(thumbKey(x)).then(async (hit) => {
     if (hit) { if (!TH.has(x.id) && mine(x) && x.kind !== 'video') storeThumb(x, { blob: hit }); return hit; } // made here before: share it with your other devices
+    if (!TH.has(x.id)) await waitThumbsKnown();
     if (TH.has(x.id)) return fetchServerThumb(x).then((b) => keepThumb(thumbKey(x), b), local);
     return local();
   }).then((b) => { tPending.delete(x.id); return THUMBS.get(x.id) || setThumb(x, b); }, (e) => { tPending.delete(x.id); throw e; });
@@ -833,7 +856,7 @@ function loadVid(v) {
     videoUrl(x).then((u) => { v.src = u + '#t=0.1'; }, bad);
   });
 }
-const vthumb = (x) => (TH.has(x.id) || THUMBS.has(x.id)) && !POSTER.has(x.id) ? `<img ${isrc(x)} alt="" decoding="async" draggable="false">` : POSTER.has(x.id) ? `<img src="${POSTER.get(x.id)}" class="loaded" alt="" draggable="false">` : `<video data-vid="${x.id}" muted playsinline preload="metadata" crossorigin="anonymous" disablepictureinpicture></video>`;
+const vthumb = (x) => (TH.has(x.id) || THUMBS.has(x.id) || !thumbsReady) && !POSTER.has(x.id) ? `<img ${isrc(x)} alt="" decoding="async" draggable="false">` : POSTER.has(x.id) ? `<img src="${POSTER.get(x.id)}" class="loaded" alt="" draggable="false">` : `<video data-vid="${x.id}" muted playsinline preload="metadata" crossorigin="anonymous" disablepictureinpicture></video>`;
 const fbTile = (x) => `<span class="m-fb">${ic(x.kind === 'video' ? 'video' : 'image', 'lg')}<b>${esc((x.name.split('.').pop() || '').toUpperCase())}</b></span>`;
 new MutationObserver((ms) => { if (ms.some((m) => m.addedNodes.length)) hydrate(); }).observe(document.body, { childList: true, subtree: true });
 const io = 'IntersectionObserver' in window ? new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); if (e.target.tagName === 'VIDEO') loadVid(e.target); else loadImg(e.target); } }), { rootMargin: '400px' }) : null;
@@ -863,28 +886,34 @@ function loadFull(img, x) {
 const vio = 'IntersectionObserver' in window ? new IntersectionObserver((es) => { es.forEach((e) => { e.target.classList.toggle('vis', e.isIntersecting); if (e.isIntersecting) wake(e.target); }); tPump(); }, { rootMargin: '1200px 0px' }) : null; // well ahead of the scroll, so tiles are sharp when they arrive
 
 // ---------- Routing ----------
+// A preview's address is its page plus ?view=<file id>, e.g. #/drive/<folder>?view=<file>: Back closes it, and a
+// copied address opens the same file again (for anyone signed in who can see it).
+const hashBase = () => location.hash.replace(/\?.*$/, '');
+const hashView = () => { const m = location.hash.match(/[?&]view=([^&]+)/); return m ? decodeURIComponent(m[1]) : null; };
+const ROUTES = ['drive', 'photos', 's', 'i', 'shared', 'starred', 'recent', 'trash'];
 function parseHash() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const parts = hashBase().replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   const [a, b, c] = parts;
   if (!a) return CFG.startPage === 'photos' ? { view: 'photos', tab: 'library' } : { view: 'drive', id: 'root' };
-  if (a === 'drive') return { view: 'drive', id: b && it(b) ? b : 'root' };
+  if (a === 'drive') { if (!b) return { view: 'drive', id: 'root' }; const f = it(b); return f && f.type === 'folder' && live(f) ? { view: 'drive', id: b } : { view: 'missing', what: 'folder' }; }
   if (a === 'photos') {
-    if (b === 'album' && S.albums.some((x) => x.id === c)) return { view: 'photos', tab: 'album', album: c };
-    return { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
+    if (b === 'album') return S.albums.some((x) => x.id === c) ? { view: 'photos', tab: 'album', album: c } : { view: 'missing', what: 'album' };
+    if (!b || ['starred', 'favorites', 'albums', 'library'].includes(b)) return { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
+    return { view: 'missing', what: 'page' };
   }
   if (a === 's' && b) return { view: 'link', token: b };
   if (a === 'i' && b) return { view: 'item', id: b };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
-  return { view: 'drive', id: 'root' };
+  return { view: 'missing', what: 'page' };
 }
 // The route from the address alone, before any data is here (for the first paint's skeletons)
 function rawRoute() {
-  const [a, b, c] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const [a, b, c] = hashBase().replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (!a) return CFG.startPage === 'photos' ? { view: 'photos', tab: 'library' } : { view: 'drive', id: 'root' };
   if (a === 'drive') return { view: 'drive', id: b || 'root' };
   if (a === 'photos') return b === 'album' && c ? { view: 'photos', tab: 'album', album: c } : { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
-  return { view: 'drive', id: 'root' };
+  return { view: 'missing', what: 'page' };
 }
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
 function openFound(x) {
@@ -914,11 +943,38 @@ function route() {
     else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('You don’t have access to that item, or it was deleted'), 60); }
   }
   if (r.view === 'shared' && !hasSharedWithMe()) { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; }
-  if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
   UI.route = r; UI.sel.clear(); dropMenus();
   if (UI.q) { UI.q = ''; const s = $('#q'); if (s) s.value = ''; }
   document.body.classList.remove('side-open');
   render(); $('#content').scrollTop = 0;
+  VIEW_BASE = hashBase(); syncViewerToHash();
+}
+// Back/forward between a page and a preview on it only opens or closes the preview: the page underneath stays put
+let VIEW_BASE = null;
+function onHash() {
+  if (UI.loaded && VIEW_BASE !== null && hashBase() === VIEW_BASE && !/^#\/(s|i)\//.test(location.hash)) return syncViewerToHash();
+  route();
+}
+function syncViewerToHash() {
+  if (!UI.loaded) return;
+  const id = hashView();
+  if (!id) { if (V) closeViewer(true); return; }
+  if (V && V.ids[V.index] === id) return;
+  const x = it(id);
+  if (!x || !live(x) || x.type !== 'file' || (x.lib === 'photos' && !mine(x))) { history.replaceState(null, '', hashBase()); if (V) closeViewer(true); setTimeout(() => toast('That file isn’t available. It may have been deleted, or you don’t have access.'), 60); return; }
+  if (x.lib === 'photos' && (UI.route.view === 'photos' || UI.route.view === 'starred')) { const list = UI.route.view === 'photos' ? photoList(UI.route) : starredPhotos(); const i = list.findIndex((y) => y.id === id); return openViewer(i > -1 ? list.map((y) => y.id) : [id], Math.max(0, i), { album: UI.route.tab === 'album' ? UI.route.album : null }); }
+  openFile(id);
+}
+// The browser tab says where you are: the page, or the open file's name
+function setTitle() {
+  const x = V && it(V.ids[V.index]); const r = UI.route;
+  if (x) { document.title = `${x.name} · Shelf`; return; }
+  if (!S.me.id || !UI.loaded) { document.title = 'Shelf'; return; }
+  if (UI.q) { document.title = `Search · Shelf`; return; }
+  const al = r.tab === 'album' && albumOf(r.album);
+  const t = r.view === 'drive' ? (r.id === 'root' ? 'My Drive' : (it(r.id) || {}).name || 'My Drive') : r.view === 'photos' ? (al ? al.name : r.tab === 'favorites' ? 'Starred photos' : r.tab === 'albums' ? 'Albums' : 'Photos')
+    : ({ shared: 'Shared with me', starred: 'Starred', recent: 'Recent', trash: 'Trash', missing: 'Not found' })[r.view] || 'Shelf';
+  document.title = `${t} · Shelf`;
 }
 function uploadTarget() {
   const r = UI.route;
@@ -959,7 +1015,7 @@ function renderSide() {
       </button>
     </div>
     <div class="me">
-      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}">${meAv('s32', (S.me.name.trim()[0] || '?').toUpperCase())}<span class="who"><b>${esc(S.me.name)}</b></span></button>
+      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}">${meAv('s32')}<span class="who"><b>${esc(S.me.name)}</b></span></button>
       <button class="icon-btn sm tip" data-act="settings" data-sec="general" aria-label="Settings" title="Settings" data-tip="Settings">${ic('gear')}</button>
     </div>`;
 }
@@ -984,14 +1040,18 @@ function buildToolbar() {
   q.addEventListener('input', () => {
     if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = !!UI.q; if (v === UI.q) return; UI.q = v; if (was !== !!v) renderSide(); renderContent(); });
   });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Escape') { q.value = ''; UI.q = ''; q.blur(); render(); } });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menuEl) { q.value = ''; UI.q = ''; SF = SF_DEF(); q.blur(); render(); } });
 }
 function updateToolbar() {
   const v = UI.route.view;
   const hideLayout = !UI.q && (v === 'photos' || v === 'trash');
   $('#layout-seg').hidden = hideLayout;
-  const photosV = !UI.q && v === 'photos', trashV = !UI.q && v === 'trash', sharedV = !UI.q && v === 'shared';
-  $('#tb-new').hidden = photosV || trashV || sharedV; $('#tb-up').hidden = photosV || trashV || sharedV; $('#tb-upp').hidden = !photosV;
+  // Only actions that apply here: New folder and Upload belong to a Drive folder you can add to; Upload photos to Photos
+  const photosV = !UI.q && v === 'photos', driveV = !UI.q && v === 'drive';
+  const canAdd = driveV && (UI.route.id === 'root' || canEdit(it(UI.route.id) || {}));
+  const al = photosV && UI.route.tab === 'album' ? albumOf(UI.route.album) : null;
+  $('#tb-new').hidden = !canAdd; $('#tb-up').hidden = !canAdd; $('#tb-upp').hidden = !photosV || (al && !canEditAlbum(al));
+  $('#layout-seg').hidden = hideLayout || (!UI.q && (v === 'missing' || (v === 'starred' && !starredDrive().length)));
   $$('#layout-seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === UI.layout));
 }
 
@@ -1036,14 +1096,15 @@ function renderContent() {
   lastView = vk;
   c.dataset.view = UI.q ? 'search' : r.view;
   if (!UI.loaded) return c.innerHTML = skeletonView();
-  if (UI.q) { c.innerHTML = searchView(); return pumpRest(); }
+  if (UI.q) { c.innerHTML = searchView(); setTitle(); return pumpRest(); }
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);
   else if (r.view === 'shared') c.innerHTML = sharedView();
-  else if (r.view === 'starred') c.innerHTML = listPage('Starred', all().filter((x) => x.starred && mine(x) && live(x)), { emptyIcon: 'star', empty: 'No starred items', emptySub: 'Tap the star on a folder, or star any file, to find it here quickly.' });
+  else if (r.view === 'starred') c.innerHTML = starredView();
   else if (r.view === 'recent') c.innerHTML = recentView();
   else if (r.view === 'trash') c.innerHTML = trashView();
-  rememberShape(); syncSel(); pumpRest();
+  else if (r.view === 'missing') c.innerHTML = missingView(r);
+  rememberShape(); syncSel(); pumpRest(); setTitle();
 }
 // ---------- Selection (Photos): toggles update the page in place, so nothing reloads or jumps ----------
 const selecting = () => UI.selMode || UI.sel.size > 0;
@@ -1180,13 +1241,19 @@ const shareBtn = (id, label, act = 'share-item', cls = '') => `<button class="st
 function marks(x, noStar) {
   return `${x.starred && mine(x) && !noStar ? ic('star', 'star-ic filled') : ''}${mine(x) ? shareBadge(x) : ''}`;
 }
+// Quiet second line on folder cards: what's inside, its size, when it last changed
+function folderMeta(f) {
+  const k = kids(f.id).filter(live), n = k.length, sz = folderSize(f.id);
+  const last = Math.max(f.modified || 0, ...k.map((x) => x.modified || 0));
+  return [n ? plural(n, 'item') : 'Empty', sz ? fmtSize(sz) : '', last ? fmtDate(last) : ''].filter(Boolean).join(' · ');
+}
 function folderCard(f) {
-  return `<div class="fcard ${mine(f) && f.starred ? 'starred' : ''}" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} tabindex="0" role="button" aria-label="Folder ${esc(f.name)}">
-    ${folderIc(f.color)}<span class="nm" title="${esc(f.name)}">${esc(f.name)}</span>${marks(f, true)}${mine(f) ? `<span class="fc-acts">${shareBtn(f.id, f.name)}${starBtn(f.id, f.starred, f.name)}</span>` : ''}
+  return `<div class="fcard ${mine(f) && f.starred ? 'starred' : ''}" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} aria-label="Folder ${esc(f.name)}"><button class="hit" aria-label="Open folder ${esc(f.name)}"></button>
+    ${folderIc(f.color)}<span class="nm-w"><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><small class="fmeta">${folderMeta(f)}</small></span>${marks(f, true)}${mine(f) ? `<span class="fc-acts">${shareBtn(f.id, f.name)}${starBtn(f.id, f.starred, f.name)}</span>` : ''}
     <button class="icon-btn sm" data-act="more" data-id="${f.id}" aria-label="More actions for ${esc(f.name)}">${ic('more')}</button></div>`;
 }
 function fileCard(x, sub) {
-  return `<div class="card" data-open="${x.id}" data-ctx="${x.id}" ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''} tabindex="0" role="button" aria-label="${esc(x.name)}">
+  return `<div class="card" data-open="${x.id}" data-ctx="${x.id}" ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''} aria-label="${esc(x.name)}"><button class="hit" aria-label="Open ${esc(x.name)}"></button>
     <div class="thumb">${thumbHtml(x)}${mine(x) ? `<div class="tile-acts">${shareBtn(x.id, x.name, 'share-item', 'below')}${starBtn(x.id, x.starred, x.name, 'star', 'below')}</div>` : ''}</div>
     <div class="card-b"><div class="t"><b title="${esc(x.name)}">${esc(displayName(x))}</b><span>${sub || (fmtDate(x.modified) + ' · ' + fmtSize(x.size))}</span></div>${marks(x, true)}
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div></div>`;
@@ -1195,11 +1262,20 @@ function listRow(x, opts = {}) {
   const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' ? `<img ${isrc(x, 'mini-img')} alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
   const n = x.type === 'folder' ? kids(x.id).filter(live).length : 0;
   const size = x.type === 'folder' ? (n === 1 ? '1 item' : `${n} items`) : fmtSize(x.size);
-  const where = (opts.where ? ` · ${esc(whereLabel(x))}` : '') + (opts.whyList && opts.whyList(x) ? ` · ${opts.whyList(x)}` : '');
-  return `<div class="lrow" data-open="${x.id}" data-ctx="${x.id}" ${x.type === 'folder' ? `data-drop="${x.id}"` : ''} ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''} tabindex="0" role="button">
+  const where = (opts.where ? ` · ${esc(pathOf(x, false))}` : '') + (opts.whyList && opts.whyList(x) ? ` · ${opts.whyList(x)}` : '');
+  return `<div class="lrow" data-open="${x.id}" data-ctx="${x.id}" ${x.type === 'folder' ? `data-drop="${x.id}"` : ''} ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''}><button class="hit" aria-label="Open ${esc(x.name)}"></button>
     <div class="n">${icon}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>${fmtDate(x.modified)} · ${size}${where}</small></span>${marks(x)}</div>
-    <div class="c">${esc(opts.where ? whereLabel(x) : ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div><div class="c">${size}</div>
+    <div class="c ell" ${opts.where ? `title="${esc(pathOf(x))}"` : ''}>${esc(opts.where ? pathOf(x) : ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div><div class="c">${size}</div>
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div>`;
+}
+// Where an item lives, as a path: "My Drive › Personal › JumpPlanet DMCA Evidence" (the folder holding it), or
+// "Photos" / "Photos › Albums" for the Photos library. withSelf adds the item's own name (for folders).
+function pathOf(x, withSelf) {
+  if (!x) return '';
+  if (x.lib === 'photos') { const al = S.albums.filter((a) => a.photos.includes(x.id)).map((a) => a.name); return al.length ? `Photos › ${al.slice(0, 2).join(', ')}${al.length > 2 ? ' +' + (al.length - 2) : ''}` : 'Photos'; }
+  if (x.sharedWithMe && !x.parent) return 'Shared with me';
+  const c = x.parent && x.parent !== 'root' ? chain(x.parent) : [];
+  return ['My Drive', ...c.map((f) => f.name), ...(withSelf ? [x.name] : [])].join(' › ');
 }
 function whereLabel(x) {
   if (x.lib === 'photos') return 'Photos';
@@ -1217,8 +1293,9 @@ function itemsBlock(list, opts = {}) {
   return `${folders.length ? `${opts.noHeads ? '' : '<div class="sec-h">Folders</div>'}<div class="fgrid">${lazyJoin(folders, folderCard)}</div>` : ''}
     ${files.length ? `${opts.noHeads ? '' : '<div class="sec-h">Files</div>'}<div class="cgrid" ${folders.length && opts.noHeads ? 'style="margin-top:12px"' : ''}>${lazyJoin(files, (x) => fileCard(x, opts.sub && opts.sub(x)))}</div>` : ''}`;
 }
+// Empty states are one quiet line where the content would be: no illustration, nothing around it moves
 function emptyHtml(icon, title, sub, btns = '', cls = '') {
-  return `<div class="empty ${cls}"><div class="ring">${ic(icon, 'lg')}</div><b>${title}</b><span>${sub}</span>${btns ? `<div class="btns">${btns}</div>` : ''}</div>`;
+  return `<div class="empty-line ${cls}"><span><b>${title}.</b> ${sub}</span>${btns ? `<span class="btns">${btns.replace(/class="btn( primary)?"/g, 'class="btn sm$1"')}</span>` : ''}</div>`;
 }
 function crumbsHtml(id) {
   const c = id === 'root' ? [] : chain(id);
@@ -1229,7 +1306,7 @@ function crumbsHtml(id) {
 function driveView(id) {
   const list = sorted(kids(id).filter(live));
   const head = `<div class="page-head"><div class="grow">${crumbsHtml(id)}</div>${sortBtn()}</div>`;
-  if (!list.length) return head + emptyHtml('upload', 'This folder is empty', 'Drop files here, or use the buttons below.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-act="new-folder">${ic('folderPlus')}New folder</button>`, 'dropzone');
+  if (!list.length) return head + emptyHtml('upload', 'This folder is empty', 'Drop files here, or upload some.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-act="new-folder">${ic('folderPlus')}New folder</button>`, 'dropzone');
   return head + itemsBlock(list);
 }
 function sharedView() {
@@ -1244,15 +1321,33 @@ function listPage(title, list, o) {
   if (!list.length) return head + emptyHtml(o.emptyIcon, o.empty, o.emptySub);
   return head + itemsBlock(sorted(list), { where: true });
 }
+// Starred gathers both libraries: Drive files and folders, then Photos (the same stars Photos and Drive show)
+const starredDrive = () => all().filter((x) => x.starred && mine(x) && live(x));
+const starredPhotos = () => photos().filter((x) => x.starred);
+function starredView() {
+  const d = sorted(starredDrive()), p = starredPhotos();
+  const head = `<div class="page-head"><div class="grow"><h1>Starred</h1><div class="sub">${[d.length ? `${plural(d.length, 'item')} in Drive` : '', p.length ? `${countLabel(p)} in Photos` : ''].filter(Boolean).join(' · ') || 'Drive and Photos'}</div></div>${d.length ? sortBtn() : ''}</div>`;
+  if (!d.length && !p.length) return head + emptyHtml('star', 'Nothing starred yet', 'Star a file, folder or photo to find it here quickly.');
+  return head + (d.length ? `<div class="sec-h lib-h">Drive <em>${d.length}</em></div>${itemsBlock(d, { where: true, noHeads: true, sub: (x) => esc(pathOf(x)) })}` : '')
+    + (p.length ? `<div class="sec-h lib-h">Photos <em>${p.length}</em></div><div class="pgrid">${p.map((x, i) => photoTile(x, i, true)).join('')}</div>` : '');
+}
+// Recent covers both libraries: the latest files from Drive and Photos, each with where it lives
+const recentList = () => every().filter((x) => x.type === 'file' && mine(x) && live(x) && !isCompanion(x)).sort((a, b) => b.modified - a.modified).slice(0, 60);
 function recentView() {
-  const recent = all().filter((x) => x.type === 'file' && live(x)).sort((a, b) => b.modified - a.modified).slice(0, 40);
-  const list = sorted(recent);
-  const head = `<div class="page-head"><div class="grow"><h1>Recent</h1><div class="sub">Files you or others changed lately</div></div>${sortBtn()}</div>`;
+  const list = sorted(recentList());
+  const head = `<div class="page-head"><div class="grow"><h1>Recent</h1><div class="sub">Files and photos added or changed lately, in Drive and Photos</div></div>${sortBtn()}</div>`;
   if (!list.length) return head + emptyHtml('recent', 'No recent files', 'Files you open or change show up here.');
-  if (UI.sort.key !== 'date') return head + itemsBlock(list, { where: true });
+  const sub = (x) => `${esc(pathOf(x))} · ${fmtDate(x.modified)}`;
+  if (UI.sort.key !== 'date') return head + itemsBlock(list, { where: true, sub });
   const groups = [];
   list.forEach((x) => { const g = sameDay(x.modified, Date.now()) ? 'Today' : Date.now() - x.modified < 7 * 864e5 ? 'This week' : Date.now() - x.modified < 30 * 864e5 ? 'This month' : 'Earlier'; const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
-  return head + groups.map((g) => `<div class="sec-h">${g.g}</div>${itemsBlock(g.l, { noHeads: true, where: true })}`).join('');
+  return head + groups.map((g) => `<div class="sec-h">${g.g}</div>${itemsBlock(g.l, { noHeads: true, where: true, sub })}`).join('');
+}
+// An address Shelf doesn't know (or a folder or album that's gone): say so in place, with the way back
+function missingView(r) {
+  const t = { folder: 'This folder isn’t available', album: 'This album isn’t available', page: 'Page not found' }[r.what] || 'Page not found';
+  const sub = r.what === 'page' ? 'Shelf doesn’t have a page at this address.' : 'It may have been deleted or moved to Trash.';
+  return `<div class="page-head"><div class="grow"><h1>${t}</h1></div></div><div class="empty-line">${sub} <button class="link-btn" data-go="${r.what === 'album' ? '#/photos/albums' : '#/drive'}">${r.what === 'album' ? 'Go to Albums' : 'Go to My Drive'}</button></div>`;
 }
 function trashView() {
   const list = sorted(trashList());
@@ -1264,10 +1359,10 @@ function trashView() {
     <div class="c">${fmtDate(x.trashedAt || x.modified)}</div><div class="c">${x.type === 'folder' ? fmtSize(folderSize(x.id)) : fmtSize(x.size)}</div>
     <div class="acts"><button class="btn sm" data-act="restore" data-id="${x.id}">${ic('restore')}Restore</button><button class="btn sm ghost danger" data-act="forever" data-id="${x.id}" aria-label="Delete ${esc(x.name)} forever">${ic('trash')}</button></div></div>`).join('')}</div>`;
 }
-// Search covers Drive, Photos and Shared with me. Names match right away; what's inside files and photos
+// Search covers Drive and Photos. Names match right away; what's inside files and photos
 // (objects, scenes, colors, text) comes from smart.js and the search_index table, with a skeleton until it arrives.
 let SEARCH_IDS = [], smartT = null;
-const searchPool = () => every().filter((x) => x.type === 'file' || x.lib !== 'photos').filter((x) => live(x) && (x.lib !== 'photos' || mine(x)));
+const searchPool = () => every().filter((x) => x.type === 'file' || x.lib !== 'photos').filter((x) => live(x) && (x.lib !== 'photos' || (mine(x) && !isCompanion(x))));
 function smartFor(q) {
   const SM = window.ShelfSmart; if (!SM || q.trim().length < 2 || SM.status().off) return { off: true };
   const ent = SM.peek(q); if (ent) return ent;
@@ -1284,9 +1379,31 @@ function searchStatus() {
   const s = SM.status(); if (s.off || !s.left) return '';
   return s.model && s.model.pct < 100 ? ` · Getting smart search ready (${s.model.pct}%)` : ` · Indexing ${s.left} more`;
 }
+// Search filters (library, type, starred, date): kept while you search, reset when the search is cleared
+const SF_DEF = () => ({ lib: 'all', type: 'any', starred: false, date: 'any' });
+let SF = SF_DEF();
+const SF_TYPES = [['any', 'Any type'], ['folder', 'Folders'], ['doc', 'Documents'], ['pdf', 'PDFs'], ['image', 'Photos and images'], ['video', 'Videos'], ['other', 'Other']];
+const SF_DATES = [['any', 'Any time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['365', 'Last year']];
+function sfMatch(x) {
+  if (SF.lib !== 'all' && (x.lib === 'photos' ? 'photos' : 'drive') !== SF.lib) return false;
+  if (SF.starred && !(x.starred && mine(x))) return false;
+  if (SF.date !== 'any' && !(x.modified >= Date.now() - Number(SF.date) * 864e5)) return false;
+  const t = SF.type; if (t === 'any') return true;
+  if (t === 'folder') return x.type === 'folder';
+  if (x.type === 'folder') return false;
+  if (t === 'doc') return ['doc', 'sheet', 'slides', 'text'].includes(x.kind);
+  if (t === 'other') return !['doc', 'sheet', 'slides', 'text', 'pdf', 'image', 'video'].includes(x.kind);
+  return x.kind === t;
+}
+const sfOn = () => SF.lib !== 'all' || SF.type !== 'any' || SF.starred || SF.date !== 'any';
+function sfBar() {
+  const lbl = (arr, v) => (arr.find((o) => o[0] === v) || arr[0])[1];
+  const chip = (k, text, on) => `<button class="chip ${on ? 'on' : ''}" data-act="sf-${k}" ${k === 'starred' ? `aria-pressed="${on}"` : 'aria-haspopup="menu"'}>${text}${k === 'starred' ? '' : ic('chevD', 'xs')}</button>`;
+  return `<div class="filters" role="toolbar" aria-label="Search filters">${chip('lib', { all: 'Drive and Photos', drive: 'Drive', photos: 'Photos' }[SF.lib], SF.lib !== 'all')}${chip('type', lbl(SF_TYPES, SF.type), SF.type !== 'any')}${chip('starred', `${ic('star', 'xs' + (SF.starred ? ' filled' : ''))}Starred`, SF.starred)}${chip('date', lbl(SF_DATES, SF.date), SF.date !== 'any')}${sfOn() ? '<button class="link-btn" data-act="sf-reset">Clear filters</button>' : ''}</div>`;
+}
 function searchView() {
   const q = UI.q.toLowerCase();
-  const pool = searchPool();
+  const pool = searchPool().filter(sfMatch);
   const byName = sorted(pool.filter((x) => x.name.toLowerCase().includes(q)));
   const seen = new Set(byName.map((x) => x.id));
   const ent = smartFor(UI.q);
@@ -1296,19 +1413,19 @@ function searchView() {
   // "Looks like" matches are a fallback: when tags or text already match the words, they only add near misses
   // (a dog photo for "guinea pig"), so they show only when nothing else does
   const exact = (rows || []).some((r) => r.matched !== 'looks');
-  (rows || []).filter((r) => !exact || r.matched !== 'looks').forEach((r) => { const x = it(r.file_id); if (!x || seen.has(x.id) || !live(x) || (x.lib === 'photos' && !mine(x))) return; seen.add(x.id); hits.push({ x, r }); });
-  const files = byName.filter((x) => x.type === 'file').concat(hits.map((h) => h.x));
-  SEARCH_IDS = files.map((x) => x.id);
-  const n = byName.length + hits.length;
-  const where = (x) => x.lib === 'photos' ? 'Photos' : whereLabel(x);
+  (rows || []).filter((r) => !exact || r.matched !== 'looks').forEach((r) => { const x = it(r.file_id); if (!x || seen.has(x.id) || !live(x) || (x.lib === 'photos' && !mine(x)) || !sfMatch(x)) return; seen.add(x.id); hits.push({ x, r }); });
   const why = new Map(hits.map((h) => [h.x.id, smartWhy(h.r)]));
-  const sub = (x) => `${esc(where(x))} · ${why.get(x.id) || fmtDate(x.modified)}`;
-  const head = `<div class="page-head"><div class="grow"><h1>Results for “${esc(UI.q)}”</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${n} ${n === 1 ? 'item' : 'items'} in Drive, Photos and Shared with me`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>`;
-  if (!n && !loading) return head + emptyHtml('search', 'No matches', 'Try a different word, or check the spelling.');
-  const named = byName.length ? `${!ent.off ? '<div class="sec-h">Name matches</div>' : ''}${itemsBlock(byName, { where: true, noHeads: !ent.off, sub, whyList: (x) => why.get(x.id) })}` : '';
-  // Content matches appear below the name matches only once there are some: nothing above them moves
-  const inside = hits.length ? `<div class="sec-h">Inside files and photos</div>${itemsBlock(hits.map((h) => h.x), { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
-  return head + `<div id="smart-res">${named}${inside}</div>`;
+  // Grouped by library: Drive first, then Photos; in each, name matches first and matches inside files after them
+  const all2 = byName.concat(hits.map((h) => h.x));
+  const drive = all2.filter((x) => x.lib !== 'photos'), pics = all2.filter((x) => x.lib === 'photos');
+  SEARCH_IDS = drive.concat(pics).filter((x) => x.type === 'file').map((x) => x.id);
+  const n = all2.length;
+  const sub = (x) => `${esc(pathOf(x))} · ${why.get(x.id) || fmtDate(x.modified)}`;
+  const scope = SF.lib === 'drive' ? 'Drive' : SF.lib === 'photos' ? 'Photos' : 'Drive and Photos';
+  const head = `<div class="page-head"><div class="grow"><h1 class="ell" title="Results for “${esc(UI.q)}”">Results for “${esc(UI.q)}”</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${plural(n, 'item')} in ${scope}`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>${sfBar()}`;
+  if (!n && !loading) return head + emptyHtml('search', 'No matches', sfOn() ? 'Try clearing a filter, or a different word.' : 'Try a different word, or check the spelling.');
+  const group = (label, list) => list.length ? `<div class="sec-h lib-h">${label} <em>${list.length}</em></div>${itemsBlock(list, { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
+  return head + `<div id="smart-res">${group('Drive', drive)}${group('Photos', pics)}</div>`;
 }
 function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Indexing \d+ more).*$/, '') + searchStatus(); }
 
@@ -1319,7 +1436,7 @@ function photoList(r) {
   return photos();
 }
 function photoTile(x, i = 99, noPick) {
-  return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} tabindex="0" role="button" aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}">
+  return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}"><button class="hit" aria-label="Open photo ${esc(x.name)}, ${fmtDate(x.modified)}"></button>
     ${x.kind === 'video' ? `${vthumb(x)}${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">`}${fbTile(x)}
     ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-pressed="${UI.sel.has(x.id)}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
     ${x.starred && mine(x) ? ic('star', 'fav filled') : ''}${isDup(x) ? '<span class="dupbadge" title="Another photo with the same name and size is in your library">Duplicate</span>' : ''}</div>`;
@@ -1330,7 +1447,7 @@ function albumTile(a) {
   const sub = own ? `${countLabel(ps)}${sharedOut(a) ? ` · ${shareBadge(a, true)}` : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
   const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
   const acts = own ? `<div class="tile-acts">${shareBtn(a.id, a.name, 'album-share', 'below')}${starBtn(a.id, a.starred, a.name, 'album-star', 'below')}</div>` : '';
-  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" role="button" tabindex="0" aria-label="Album ${esc(a.name)}">${cover}${acts}
+  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" aria-label="Album ${esc(a.name)}"><button class="hit" aria-label="Open album ${esc(a.name)}"></button>${cover}${acts}
     <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
 }
 function photosView(r) {
@@ -1340,7 +1457,7 @@ function photosView(r) {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;
     const minez = S.albums.filter(ownAlbum), others = S.albums.filter((a) => !ownAlbum(a));
     return head + `<div class="agrid">
-      <div class="album new" data-act="new-album" role="button" tabindex="0"><div class="cover">${ic('plus', 'lg')}</div><b>New album</b><span>Group photos together</span></div>
+      <div class="album new" data-act="new-album"><button class="hit" aria-label="New album"></button><div class="cover">${ic('plus', 'lg')}</div><b>New album</b><span>Group photos together</span></div>
       ${minez.map(albumTile).join('')}
     </div>${others.length ? `<div class="sec-h" style="margin-top:28px">Shared with you</div><div class="agrid">${others.map(albumTile).join('')}</div>` : ''}`;
   }
@@ -1412,6 +1529,7 @@ function openMenu(at, items) {
   if (menuEl && at && menuEl._anchor === at) return closeMenu();
   closeMenu();
   const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
+  const checks = items.some((o) => o && 'check' in o); if (checks) m.classList.add('has-check'); // a reserved checkmark column, so labels line up
   items.filter(Boolean).forEach((o) => {
     if (o.sep) { m.insertAdjacentHTML('beforeend', '<div class="msep"></div>'); return; }
     if (o.head) { m.insertAdjacentHTML('beforeend', `<div class="mh">${esc(o.head)}</div>`); return; }
@@ -1420,9 +1538,9 @@ function openMenu(at, items) {
       COLORS.forEach((c, i) => { const b = document.createElement('button'); b.className = `sw ${c ? '' : 'none'} ${o.value === c ? 'on' : ''}`; b.style.setProperty('--c', c || 'transparent'); b.innerHTML = '<i></i>'; b.title = COLOR_NAMES[i]; b.setAttribute('aria-label', COLOR_NAMES[i]); b.onclick = () => { closeMenu(); o.pick(c, i); }; row.appendChild(b); });
       m.appendChild(row); return;
     }
-    const b = document.createElement('button'); b.className = `mi ${o.danger ? 'danger' : ''}`; b.setAttribute('role', 'menuitem');
+    const b = document.createElement('button'); b.className = `mi ${o.danger ? 'danger' : ''}`; b.setAttribute('role', 'check' in o ? 'menuitemradio' : 'menuitem'); if ('check' in o) b.setAttribute('aria-checked', !!o.check);
     if (o.disabled) b.disabled = true;
-    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
+    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
     b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
     m.appendChild(b);
   });
@@ -1518,8 +1636,8 @@ function openFile(id) {
   if (UI.q) ctx = SEARCH_IDS.map(it).filter((y) => live(y) && y.type === 'file');
   else if (r.view === 'drive') ctx = sorted(kids(r.id).filter((y) => live(y) && y.type === 'file'));
   else if (r.view === 'shared') ctx = sorted(all().filter((y) => y.sharedWithMe && live(y) && y.type === 'file'));
-  else if (r.view === 'starred') ctx = sorted(all().filter((y) => y.starred && mine(y) && live(y) && y.type === 'file'));
-  else if (r.view === 'recent') ctx = all().filter((y) => y.type === 'file' && live(y)).sort((a, b) => b.modified - a.modified).slice(0, 40);
+  else if (r.view === 'starred') ctx = sorted(starredDrive().filter((y) => y.type === 'file'));
+  else if (r.view === 'recent') ctx = sorted(recentList());
   else ctx = [x];
   if (!ctx.includes(x)) ctx = [x];
   openViewer(ctx.map((y) => y.id), ctx.indexOf(x));
@@ -1718,10 +1836,18 @@ function openViewer(ids, index, ctx = {}) {
   Object.assign(V, { ids, index, ctx });
   drawViewer();
 }
-function closeViewer() {
+// The open file goes in the address: the first file adds a history step (so Back closes it), stepping replaces it
+function noteViewHash(id) {
+  if (!V || !UI.loaded || /^#\/(s|i)\//.test(location.hash)) return;
+  const want = hashBase() + '?view=' + encodeURIComponent(id); if (location.hash === want) return;
+  if (hashView()) history.replaceState(null, '', want); else { history.pushState(null, '', want); V.pushed = true; }
+  VIEW_BASE = hashBase();
+}
+function closeViewer(fromHash) {
   if (!V) return;
+  if (fromHash !== true && hashView()) { if (V.pushed) { V.pushed = false; history.back(); } else history.replaceState(null, '', hashBase()); } // the address goes back to the page
   const el = V.el; if (V.pdf) V.pdf.destroy(); if (V.video) V.video.destroy();
-  const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null;
+  const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null; setTitle();
   // Fade out instead of vanishing
   if (calmMotion()) return el.remove();
   el.classList.add('closing'); el.style.pointerEvents = 'none'; setTimeout(() => el.remove(), 170);
@@ -1890,6 +2016,7 @@ function navBtns() {
 }
 function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
+  noteViewHash(x.id); setTitle();
   if (V.pdf && V.pdf.id !== x.id) { V.pdf.destroy(); V.pdf = null; }
   if (V.video && V.video.id !== x.id) { V.video.destroy(); V.video = null; }
   const own = mine(x), isPhoto = x.lib === 'photos';
@@ -1941,7 +2068,7 @@ function drawViewer() {
     else if (a === 'more') openMenu(b, [
       { label: 'Rename', icon: 'pencil', disabled: !canEdit(x), run: () => rename(x.id) },
       own && !isPhoto && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
-      { label: 'Download', icon: 'download', run: () => download(x.id) },
+      innerWidth < 720 && { label: 'Download', icon: 'download', run: () => download(x.id) }, // the header has the Download button on bigger screens
       own ? (pubOf(x) ? { label: 'Copy public link', icon: 'link', run: () => copy(pubUrl(pubOf(x)), 'Link copied') } : { label: 'Get a public link…', icon: 'link', run: () => shareDialog(x.id) }) : { label: 'Copy link', icon: 'link', hint: 'For people with access', run: () => copy(shareUrl(x), 'Link copied') },
       album && canEditAlbum(album) && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
       !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
@@ -2132,8 +2259,8 @@ const todayVal = () => dayVal(new Date(Date.now() + 864e5).toISOString());
 const dayEnd = (v) => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 23, 59, 59, 999).toISOString(); };
 const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 function pubSummary(l) {
-  const lims = [!l.allow_download && 'Downloads blocked', !l.allow_copy && 'Copying blocked', !l.allow_print && 'Printing blocked'].filter(Boolean);
-  return (lims.length ? lims.join(' · ') : 'View and download') + (l.expires_at ? ` · Expires ${fmtDay(l.expires_at)}` : '');
+  const lims = [!l.allow_download ? 'View only' : 'View and download', !l.allow_copy && 'Copy discouraged', !l.allow_print && 'Print button hidden'].filter(Boolean);
+  return lims.join(' · ') + (l.expires_at ? ` · Expires ${fmtDay(l.expires_at)}` : '');
 }
 const shareHint = (x) => pubOf(x) ? 'Link on' : '';
 const EXP = [[0, 'Never'], [1, '1 day'], [7, '7 days'], [30, '30 days']];
@@ -2149,12 +2276,13 @@ function pubBlock(x, pub) {
   const chips = EXP.map(([n, lbl]) => `<button class="${v.days === n ? 'on' : ''}" data-pl="${pre}days-${n}" aria-pressed="${v.days === n}">${lbl}</button>`).join('')
     + (v.days === -1 && l ? `<button class="on" disabled>Until ${fmtDay(l.expires_at)}</button>` : '');
   const status = l ? `<div class="sh-status on"><i></i><b>Link is on</b><span>Created ${fmtDay(l.created_at)} · ${l.expires_at ? 'Expires ' + fmtDay(l.expires_at) : 'Never expires'}</span></div>` : '<div class="sh-status"><i></i><b>Link is off</b><span>Nothing is shared yet</span></div>';
-  return `<p class="sh-lede">Anyone with the link can view and download ${what}. No account needed.</p>
+  return `<p class="sh-lede">Anyone with the link can ${v.dl ? 'view' : 'view and download'} ${what}. No account needed.</p>
     ${status}
     <div class="sh-link ${l ? '' : 'off'}"><span class="url" ${l ? `title="${esc(pubUrl(l))}"` : ''}>${l ? esc(pubUrl(l).replace(/^https?:\/\//, '')) : 'Your link will appear here'}</span>${l ? `<button class="btn primary sm" data-pl="copy-view">${ic('copy')}Copy link</button>` : ''}</div>
     ${l && l.item_trashed ? '<p class="pl-warn">It’s in Trash, so the link shows “not available” until you restore it.</p>' : ''}
     <div class="sh-group">Limits<span>${l ? 'Saved as you change them' : 'Applied when you create the link'}</span></div>
-    <div class="pl-opts">${sw(pre + 'dl', v.dl, 'Block downloads', 'People can view it but can’t download it.')}${sw(pre + 'copy', v.copy, 'Block copying', 'Turns off selecting and copying on the page.')}${sw(pre + 'print', v.print, 'Block printing', 'Turns off printing from the page.')}
+    <div class="pl-opts">${sw(pre + 'dl', v.dl, 'View only', 'Shelf won’t hand out the file: no Download button, and the server refuses download requests for this link.')}${sw(pre + 'copy', v.copy, 'Discourage copying', 'Turns off text selection on the page. It can’t stop screenshots or someone saving what they can see.')}${sw(pre + 'print', v.print, 'Hide the Print button', 'Removes Print from the page. A browser’s own print or a screenshot still works.')}
+      <p class="pl-honest">Anyone with the link can still take screenshots or photos of what they see. Turn the link off to stop access completely.</p>
       <div class="pl-opt"><span class="pl-t"><b>Link expires</b><small>${l ? 'The link stops working after this.' : 'Optional. You can change it later.'}</small></span><div class="seg chips" role="group" aria-label="Link expires">${chips}</div></div></div>`;
 }
 function pubFoot(x, pub) {
@@ -2207,7 +2335,7 @@ async function pubAction(x, pub, t, redraw) {
   const old = { ...l }; PUB.gen++; Object.assign(l, patch); if (days != null) l._days = days; redraw(); // show it now
   try {
     await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: patch }));
-    if (LIM[f]) toast(`${{ dl: 'Downloads', copy: 'Copying', print: 'Printing' }[f]} ${l[LIM[f]] ? 'allowed' : 'blocked'} for this link`);
+    if (LIM[f]) toast({ dl: l[LIM[f]] ? 'Downloads allowed for this link' : 'This link is view only now', copy: l[LIM[f]] ? 'Copying allowed on this link' : 'Copying discouraged on this link', print: l[LIM[f]] ? 'Print button shown on this link' : 'Print button hidden on this link' }[f]);
     else toast(l.expires_at ? `Link works through ${fmtDay(l.expires_at)}` : 'The link no longer expires');
   } catch (e) { Object.assign(l, old); fail(e, 'Couldn’t change the link'); }
   pubSettle(redraw);
@@ -2431,8 +2559,11 @@ document.addEventListener('drop', async (e) => {
 // ---------- Settings ----------
 // Edits are staged in DRAFT and only kept when Save Changes is pressed. Theme, thumbnail size and reduce motion
 // preview right away; Discard (or closing without saving) puts the saved settings back.
-const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['about', 'About & data', 'info']];
+const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'lock'], ['about', 'About & data', 'info']];
+// The address assistants connect to. Settings shows it by name ("Shelf MCP server") with a Copy button, never as the
+// raw backend URL on screen.
 const MCP_URL = SB_URL + '/functions/v1/mcp';
+const MCP_NAME = 'Shelf MCP server';
 // Long addresses wrap only after a slash or dot, never in the middle of a word
 const urlBreaks = (u) => esc(u).replace(/([/.])(?=[^/])/g, '$1<wbr>');
 let SET = null, DRAFT = null;
@@ -2465,10 +2596,12 @@ function openSettings(sec = 'general') {
 }
 const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-tog="${key}" ${extra}></button>`;
 const seg = (key, val, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-seg="${key}" data-v="${v}" role="radio" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
+// One save pattern in every section (Daylight's): a floating Save pill appears only once something changed.
+// Actions that act right away (sign out, disconnect, links, photo upload) say so with a toast and never use it.
 function saveBar() {
   const d = isDirty(), noName = !!DRAFT && !DRAFT.name.trim();
-  const note = noName ? 'Enter a display name to save' : d ? 'You have unsaved changes' : 'Nothing to save. Change something above first';
-  return `<div class="set-bar${d ? ' dirty' : ''}${noName ? ' bad' : ''}"><span class="sb-note">${note}</span><button class="btn ghost" data-s="discard" ${d ? '' : 'disabled'}>Discard</button><button class="btn primary" data-s="save" ${d && !noName ? '' : 'disabled'} title="${esc(note)}">Save changes</button></div>`;
+  const note = noName ? 'Enter a display name to save' : 'Unsaved changes';
+  return `<div class="set-bar pill${d ? ' dirty in' : ''}${noName ? ' bad' : ''}" ${d ? '' : 'hidden'} role="region" aria-label="Unsaved changes"><span class="sb-note">${note}</span><button class="btn sm ghost" data-s="discard">Discard</button><button class="btn sm primary" data-s="save" ${noName ? 'disabled' : ''}>Save changes</button></div>`;
 }
 function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
 function drawSettings() {
@@ -2478,7 +2611,7 @@ function drawSettings() {
   const same = pane.dataset.sec === sec, keep = same ? pane.scrollTop : 0;
   pane.dataset.sec = sec;
   // Switching sections: the new one eases in from the top; redrawing the same section keeps its place with no motion
-  pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, about: setAbout })[sec]()}</div>${sec === 'sharing' ? '' : saveBar()}`;
+  pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, security: setSecurity, about: setAbout })[sec]()}</div>${saveBar()}`;
   pane.scrollTop = keep;
   if (sec === 'connections' && !CONN.loaded && !CONN.loading) loadConnections();
 }
@@ -2526,14 +2659,16 @@ function breakdown() {
 function setStorage() {
   const u = used(); const b = breakdown();
   const trashSize = all().filter((x) => x.trashed && mine(x)).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0);
-  const big = all().filter((x) => mine(x) && x.type === 'file' && live(x)).sort((a, c) => c.size - a.size).slice(0, 5);
+  // Both libraries, by real size (Live Photo motion files are part of their photo, so they're left out)
+  const big = every().filter((x) => mine(x) && x.type === 'file' && live(x) && !isCompanion(x)).sort((a, c) => c.size - a.size).slice(0, 8);
   return `<h2>Storage</h2><p class="lede">Everything you own counts, including Trash and files other people add to folders you own.</p>
   <div class="set-group"><div class="storage-num"><b>${fmtSize(u)}</b><span>of 15 GB used · ${Math.min(100, u / QUOTA * 100).toFixed(0)}%</span></div>
     <div class="big-meter">${b.filter((x) => x.s).map((x) => `<i style="width:${(x.s / QUOTA * 100).toFixed(2)}%;background:${x.c}" title="${x.n}: ${fmtSize(x.s)}"></i>`).join('')}</div>
     <div class="legend">${b.map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
   <div class="set-group"><div class="set-group-title">Largest files</div>
-    ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${esc(whereLabel(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
-  <div class="set-group"><div class="set-row"><div class="k"><b>Trash</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashSize || all().some((x) => x.trashed && mine(x)) ? '' : 'disabled'}>Empty trash</button></div></div>`;
+    ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell" title="${esc(x.name)}">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${x.lib === 'photos' ? 'Photos' : 'Drive · ' + esc(pathOf(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
+  <div class="set-group"><div class="set-group-title">Trash</div><div class="set-row"><div class="k"><b>In Trash now</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashList().length ? '' : 'disabled'}>Empty trash</button></div>
+    <div class="set-row"><div class="k"><b>Empty Trash automatically</b><span>Delete items forever once they’ve been in Trash this long. Checked each time you open Shelf.</span></div>${seg('trashDays', String(DRAFT.cfg.trashDays || 0), [['0', 'Off'], ['30', '30 days'], ['60', '60 days'], ['90', '90 days']])}</div></div>`;
 }
 function setSharing() {
   return `<h2>Sharing</h2><p class="lede">Sharing is by link only. Each file, folder or album can have one public link; anyone with it can open it without a Shelf account.</p>
@@ -2557,9 +2692,9 @@ function setSharedList() {
 // (checked by the MCP function on every call) and mcp_audit. Disconnect revokes both, so access ends at once.
 const AIS = [
   { id: 'claude', name: 'Claude', re: /claude|anthropic/i, logo: 'assets/Claude_AI_symbol.svg',
-    steps: ['Open Claude and go to Settings → Connectors.', 'Choose Add custom connector.', 'Paste the address above.', 'Choose “Register automatically”.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+    steps: ['Open Claude and go to Settings → Connectors.', 'Choose Add custom connector.', 'Paste the address you copied above.', 'Choose “Register automatically”.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
   { id: 'chatgpt', name: 'ChatGPT', re: /chatgpt|openai/i, logo: 'assets/ChatGPT-Logo.svg.webp', invert: true,
-    steps: ['In ChatGPT, create a new connector.', 'Paste the address above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+    steps: ['In ChatGPT, create a new connector.', 'Paste the address you copied above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
 ];
 // Fetch the assistant logos early so Settings → Connections never shows empty tiles
 function preloadArt() { setTimeout(() => AIS.forEach((a) => { const im = new Image(); im.decoding = 'async'; im.src = a.logo; }), 800); }
@@ -2572,7 +2707,7 @@ async function loadConnections() {
   try {
     const [g, l, o] = await Promise.all([
       q(sb.from('mcp_grants').select('client_id,client_name,can_read,can_write,can_delete,granted_at,revoked_at,last_used_at').order('granted_at', { ascending: false })),
-      q(sb.from('mcp_audit').select('client_id,client_name,tool,target,result,created_at').order('created_at', { ascending: false }).limit(30)),
+      q(sb.from('mcp_audit').select('*').order('created_at', { ascending: false }).limit(30)),
       (sb.auth.oauth && sb.auth.oauth.listGrants ? sb.auth.oauth.listGrants().catch((e) => ({ error: e })) : Promise.resolve({ error: 'unavailable' })),
     ]);
     CONN.grants = g; CONN.log = l.filter((x) => !(x.tool === 'begin_upload' && x.result === 'ok'));
@@ -2588,11 +2723,18 @@ function liveConnections() {
   // connected = a live Supabase consent (when we can see them) AND a grant Shelf has not revoked
   return CONN.grants.filter((g) => !g.revoked_at && (!CONN.oauth || Object.prototype.hasOwnProperty.call(names, g.client_id))).map((g) => ({ ...g, _name: g.client_name || names[g.client_id] || '' }));
 }
+// Where an audited action happened: the path the server recorded, or the item's current place in Drive
+function auditWhere(l) {
+  if (l.path) return l.path;
+  const x = l.item_id && it(l.item_id); if (x) return x.type === 'folder' ? pathOf(x, true) : pathOf(x);
+  return '';
+}
 const toolText = (l) => {
   const t = l.target || '';
-  if (/^refused/.test(l.result || '')) return `Was refused ${(l.tool === 'begin_upload' ? 'create_file' : (l.tool || '')).replace(/_/g, ' ')} (${(l.result || '').replace('refused: needs ', 'needs ')} access)`;
+  if (/^refused/.test(l.result || '')) return `Refused: ${(l.tool === 'begin_upload' ? 'create file' : (l.tool || '').replace(/_/g, ' '))}${t ? ` “${t}”` : ''} (needs ${(l.result || '').replace('refused: needs ', '')} access)`;
+  if (l.result && l.result !== 'ok') return `Failed: ${(l.tool || '').replace(/_/g, ' ')}${t ? ` “${t}”` : ''}`;
   return ({ list_files: t === 'My Drive' ? 'Listed My Drive' : `Listed “${t}”`, search_files: `Searched for “${t}”`, read_file: `Read “${t}”`,
-    create_folder: `Created folder “${t}”`, begin_upload: `Started creating “${t}”`, finish_upload: `Created file “${t}”`, rename: `Renamed an item to “${t}”`,
+    create_folder: `Created folder “${t}”`, begin_upload: `Started creating “${t}”`, finish_upload: `Created file “${t}”`, rename: l.old_name ? `Renamed “${l.old_name}” to “${t}”` : `Renamed an item to “${t}”`,
     move: `Moved “${t}”`, set_starred: `Changed the star on “${t}”`, restore: `Restored “${t}”`, move_to_trash: `Moved “${t}” to Trash`,
     delete_forever: `Deleted “${t}” forever` })[l.tool] || 'Used Drive access';
 };
@@ -2605,7 +2747,7 @@ function setConnections() {
     const last = lastFor((on ? conns : past).map((c) => c.client_id));
     const sub = on ? `Connected ${fmtDate(ms(g.granted_at))} · ${levelOf(g)} · ${last ? 'Last activity ' + fmtAgo(last) : 'No activity yet'}` : (last ? `Disconnected · Last activity ${fmtAgo(last)}` : 'Not connected yet');
     return `<div class="set-row ai-row">${aiTile(ai, false, label)}<div class="k"><b class="ai-name">${esc(label)}<span class="ai-badge ${on ? 'on' : ''}">${on ? 'Connected' : 'Not connected'}</span></b><span>${esc(sub)}</span></div>
-      ${on ? `<button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">Connect</button>` : ''}</div>`;
+      ${on ? `<button class="btn sm" data-s="ai-scope" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}" aria-haspopup="menu">Access ${ic('chevD', 'xs')}</button><button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">Connect</button>` : ''}</div>`;
   };
   let rows = '';
   if (CONN.loaded) {
@@ -2613,16 +2755,16 @@ function setConnections() {
     live1.filter((g) => !used.has(g.client_id)).forEach((g) => { rows += row(null, 'Other connection' + (g._name ? ' · ' + g._name : ''), [g]); });
   }
   return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
-  <div class="set-group"><div class="set-group-title">Shelf server address</div>
-    <div class="set-row stack"><div class="copy-line" style="margin-top:4px"><code class="wrap url" title="${MCP_URL}">${urlBreaks(MCP_URL)}</code><button class="btn" data-s="copy" data-v="${MCP_URL}">${ic('copy')}Copy</button></div></div></div>
+  <div class="set-group"><div class="set-group-title">Server address</div>
+    <div class="set-row">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<div class="k"><b>${MCP_NAME}</b><span>Paste this address into your assistant’s custom connector settings</span></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the ${MCP_NAME} address">${ic('copy')}Copy address</button></div></div>
   <div class="set-group"><div class="set-group-title">Assistants</div>
     ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
       : !CONN.loaded ? AIS.map((ai) => `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}<span class="sk sk-line sm" style="width:72px"></span></b><span>${SK('180px', 'sm')}</span></div><span class="sk sk-pill"></span></div>`).join('') : rows}</div>
   <div class="set-group"><div class="set-group-title">Recent AI activity</div>
-    ${CONN.log.length ? CONN.log.slice(0, 8).map((l) => { const ai = aiFor(l.client_name); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(ai ? ai.name : (l.client_name || 'An AI connection'))} · ${fmtLong(ms(l.created_at))}</span></div></div>`; }).join('') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
+    ${CONN.log.length ? CONN.log.slice(0, CONN.more ? 30 : 10).map((l) => { const ai = aiFor(l.client_name), ok = l.result === 'ok', where = auditWhere(l); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(l.client_name || (ai ? ai.name : 'An AI connection'))} · <code class="tool">${esc(l.tool || '')}</code>${where ? ` · ${esc(where)}` : ''} · ${fmtLong(ms(l.created_at))}</span></div><span class="ai-res ${ok ? 'ok' : 'no'}">${ok ? 'Done' : 'Refused'}</span></div>`; }).join('') + (CONN.log.length > 10 && !CONN.more ? '<div class="set-row"><button class="btn sm ghost" data-s="ai-more">Show more activity</button></div>' : '') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
 }
 function openConnect(ai) {
-  openDialog({ title: `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Shelf server address</label><div class="copy-line"><code class="wrap url" title="${MCP_URL}">${urlBreaks(MCP_URL)}</code><button class="btn" data-c>${ic('copy')}Copy</button></div>
+  openDialog({ title: `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Server address</label><div class="copy-line"><span class="mcp-name">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<b>${MCP_NAME}</b></span><button class="btn" data-c>${ic('copy')}Copy address</button></div>
     <ol class="ai-steps">${ai.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`,
     foot: '<button class="btn primary" data-cancel>Done</button>',
     onMount: (d) => { d.querySelector('[data-c]').onclick = () => copy(MCP_URL, 'Copied the Shelf address'); } });
@@ -2641,18 +2783,53 @@ function setAppearance() {
     <div class="set-row"><div class="k"><b>Thumbnail size</b><span>Photo and file grids</span></div>${seg('thumbSize', c.thumbSize, [['comfortable', 'Large'], ['compact', 'Compact']])}</div>
     <div class="set-row"><div class="k"><b>Reduce motion</b><span>Turn off animations</span></div>${tog('reduceMotion', c.reduceMotion)}</div></div>`;
 }
+// Counts straight from your data: Drive files (and folders), Photos items (photos and videos; Live Photo motion is
+// part of its photo), and the storage the server counts.
+function libCounts() {
+  const d = all().filter((x) => mine(x) && live(x)), files = d.filter((x) => x.type === 'file').length, folders = d.filter((x) => x.type === 'folder').length;
+  const ps = photos(), v = ps.filter((x) => x.kind === 'video').length;
+  return { files, folders, photos: ps.length - v, videos: v, items: ps.length };
+}
+const dlName = (n) => String(n || 'file').replace(/[\/\\]/g, '_'); // names may hold "/", a saved file's can't
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+function buildLabel() {
+  const b = window.SHELF_BUILD;
+  if (!b || !b.sha) return 'Development build';
+  const d = b.date ? new Date(b.date + 'T12:00:00Z') : null;
+  return `Build ${esc(b.sha)}${d && !isNaN(d) ? ' · ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}`;
+}
 function setAbout() {
-  const n = all().filter((x) => x.type === 'file' && mine(x)).length;
-  return `<h2>About & data</h2><p class="lede">Where your data lives.</p>
+  const c = libCounts();
+  return `<h2>About & data</h2><p class="lede">What’s in Shelf, and where it lives.</p>
   <div class="set-group">
-    <div class="set-row about-brand"><span class="brand-tile sm"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">v1</span></div>
-    <div class="set-row"><div class="k"><b>Files and photos</b><span>${n} ${n === 1 ? 'file' : 'files'} stored privately in Shelf’s storage. Only you and the people you share with can open them.</span></div></div>
-    <div class="set-row"><div class="k"><b>Account</b><span>Signed in as ${esc(S.me.email)}. You stay signed in on this device until you sign out.</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
-    <div class="set-row"><div class="k"><b>Settings</b><span>Your display name is saved to your account. Layout, theme and sharing defaults are saved on this device.</span></div></div></div>
+    <div class="set-row about-brand"><span class="brand-tile sm"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">${buildLabel()}</span></div>
+    <div class="set-row"><div class="k"><b>Drive</b><span>${plural(c.files, 'file')} in ${plural(c.folders, 'folder')}</span></div></div>
+    <div class="set-row"><div class="k"><b>Photos</b><span>${plural(c.photos, 'photo')} and ${plural(c.videos, 'video')}</span></div></div>
+    <div class="set-row"><div class="k"><b>Storage</b><span>${fmtSize(used())} of 15 GB, stored privately. Only you can open your files unless you turn on a link.</span></div></div>
+    <div class="set-row"><div class="k"><b>Settings</b><span>Saved to your account, so they follow you to every device you sign in on. This device keeps a copy only for a fast start.</span></div></div></div>
   <div class="set-group"><div class="set-group-title">Data</div>
+    <div class="set-row"><div class="k"><b>Export everything</b><span>One .zip of Drive (with its folders) and Photos (with an Albums folder). ${fmtSize(exportSize())} to download.</span></div><button class="btn sm" data-s="export-all">${ic('download')}Export all</button></div>
     <div class="set-row"><div class="k"><b>Export settings</b><span>Download your saved settings as a JSON file</span></div><button class="btn sm" data-s="export">${ic('download')}Export</button></div>
     <div class="set-row"><div class="k"><b>Reset settings</b><span>Stage the default settings. Nothing changes until you save.</span></div><button class="btn sm danger" data-s="reset-cfg">Reset</button></div></div>
-  ${BANNER.owner ? bannerEditor() : ''}`;
+  ${BANNER.owner && window.SHELF_ADMIN ? bannerEditor() : ''}`;
+}
+// Security: this device's session, signing out everywhere else, and the password
+function setSecurity() {
+  return `<h2>Security</h2><p class="lede">How you sign in, and where you’re signed in.</p>
+  <div class="set-group"><div class="set-group-title">Sessions</div>
+    <div class="set-row"><div class="k"><b>This device</b><span>${esc(deviceLabel())} · signed in as ${esc(S.me.email)}</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
+    <div class="set-row"><div class="k"><b>Other devices</b><span>Sign out every other browser and device where you’re signed in to Shelf. This one stays signed in.</span></div><button class="btn sm danger" data-s="signout-others">Sign out others</button></div></div>
+  <div class="set-group"><div class="set-group-title">Sign-in</div>
+    <div class="set-row"><div class="k"><b>Password</b><span>Choose a new password for ${esc(S.me.email)}</span></div><button class="btn sm" data-s="password">${ic('key')}Change password</button></div>
+    <div class="set-row"><div class="k"><b>Passkeys</b><span>Not available yet: Shelf’s sign-in service doesn’t support passkeys for this account type.</span></div></div></div>
+  <div class="set-group"><div class="set-group-title">AI access</div>
+    <div class="set-row"><div class="k"><b>Connections</b><span>Assistants that can reach your Drive, and what each one can do</span></div><button class="btn sm" data-sec-go="connections">Review</button></div></div>`;
+}
+function deviceLabel() {
+  const u = navigator.userAgent;
+  const b = /Edg\//.test(u) ? 'Edge' : /Firefox\//.test(u) ? 'Firefox' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : 'Browser';
+  const o = /iPhone|iPad/.test(u) ? 'iOS' : /Android/.test(u) ? 'Android' : /Mac OS X/.test(u) ? 'macOS' : /Windows/.test(u) ? 'Windows' : /Linux/.test(u) ? 'Linux' : '';
+  return o ? `${b} on ${o}` : b;
 }
 // Owner-only banner editor (Daylight's announcement, kept to one quiet line). Posting goes live right away for
 // everyone; it isn't part of Save changes because it isn't a personal setting.
@@ -2736,7 +2913,7 @@ function settingsClick(e) {
   const t = e.target.closest('button'); if (!t || t.disabled) return;
   if (t.dataset.secGo) { SET.sec = t.dataset.secGo; return drawSettings(); }
   if (t.dataset.seg) {
-    DRAFT.cfg[t.dataset.seg] = t.dataset.v; applyCfg();
+    DRAFT.cfg[t.dataset.seg] = t.dataset.seg === 'trashDays' ? Number(t.dataset.v) || 0 : t.dataset.v; applyCfg();
     // Plain segmented controls switch in place (the pill slides); theme and accent redraw their previews
     if (t.closest('.seg')) { $$('button', t.closest('.seg')).forEach((b) => { const on = b === t; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); }); syncBar(); }
     else drawSettings();
@@ -2749,13 +2926,13 @@ function settingsClick(e) {
   else if (a === 'avatar') pickAvatar();
   else if (a === 'avatar-remove') removeAvatar();
   else if (a === 'discard') discardSettings();
-  else if (a === 'show') { SET.close(); if (!SET) { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); } }
+  else if (a === 'show') { SET.close(); if (!SET) { if (x.lib === 'photos') { go('#/photos'); setTimeout(() => openViewer(photos().map((y) => y.id), Math.max(0, photos().findIndex((y) => y.id === x.id))), 60); } else { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); } } }
   else if (a === 'trash') { trash(x.id); drawSettings(); }
   else if (a === 'empty') emptyTrash(() => SET && drawSettings());
   else if (a === 'share') shareDialog(x.id);
   else if (a === 'share-edit') { const target = t.dataset.album ? albumOf(t.dataset.id) : it(t.dataset.id); if (target) shareDialog(target); }
   else if (a === 'pl-revoke') { const l = (PUB.list || []).find((y) => y.id === t.dataset.lid); if (!l) return; pubRevoke(l); }
-  else if (a === 'copy') copy(t.dataset.v, 'Copied');
+  else if (a === 'copy') copy(t.dataset.v, t.dataset.what ? `Copied ${t.dataset.what}` : 'Copied');
   else if (a === 'conn-reload') { CONN.loaded = false; loadConnections(); drawSettings(); }
   else if (a === 'ai-connect') { const ai = AIS.find((y) => y.id === t.dataset.ai); if (ai) openConnect(ai); }
   else if (a === 'ai-disconnect') {
@@ -2771,6 +2948,11 @@ function settingsClick(e) {
       loadConnections();
     } });
   }
+  else if (a === 'export-all') exportAll(t);
+  else if (a === 'signout-others') confirmDialog({ title: 'Sign out other devices?', text: 'Every other browser and device signed in to Shelf will be signed out. This device stays signed in.', ok: 'Sign out others', run: async () => { try { const { error } = await sb.auth.signOut({ scope: 'others' }); if (error) throw error; toast('Signed out of your other devices'); } catch (er) { fail(er, 'Couldn’t sign out other devices'); } } });
+  else if (a === 'password') passwordDialog();
+  else if (a === 'ai-more') { CONN.more = true; drawSettings(); }
+  else if (a === 'ai-scope') scopeMenu(t);
   else if (a === 'export') { saveBlob(new Blob([JSON.stringify(CFG, null, 2)], { type: 'application/json' }), 'shelf-settings.json'); toast('Exported shelf-settings.json'); }
   else if (a === 'signout') signOut();
   else if (a === 'ban-post' || a === 'ban-down') {
@@ -2787,6 +2969,77 @@ function settingsClick(e) {
     })();
   }
   else if (a === 'reset-cfg') { DRAFT.cfg = window.SHELF_SETTINGS(); applyCfg(); drawSettings(); toast('Defaults staged. Save changes to keep them.'); }
+}
+
+// Change what a connected assistant may do, without disconnecting it. The MCP server reads this row on every call, so
+// a lower level applies to the very next request. Raising it again goes through the assistant's approval popup.
+function scopeMenu(b) {
+  const ids = (b.dataset.ids || '').split(' ').filter(Boolean), label = b.dataset.label || 'This assistant';
+  const g = CONN.grants.find((x) => ids.includes(x.client_id) && !x.revoked_at); if (!g) return;
+  const cur = g.can_delete ? 3 : g.can_write ? 2 : 1;
+  const set = async (lvl) => {
+    if (lvl === cur) return;
+    const row = { can_read: true, can_write: lvl >= 2, can_delete: lvl >= 3 };
+    try {
+      for (const cid of ids) await q(sb.from('mcp_grants').update(row).eq('user_id', S.me.id).eq('client_id', cid).is('revoked_at', null));
+      CONN.grants.forEach((x) => { if (ids.includes(x.client_id)) Object.assign(x, row); });
+      toast(`${label} can now ${lvl === 1 ? 'only read your Drive' : 'read and change files, but not delete'}`); drawSettings();
+    } catch (e) { fail(e, `Couldn’t change ${label}’s access`); loadConnections(); }
+  };
+  openMenu(b, [{ head: 'What it can do' },
+    { label: 'Read only', check: cur === 1, hint: 'List, search, read', run: () => set(1) },
+    { label: 'Read and write', check: cur === 2, disabled: cur < 2, hint: cur < 2 ? 'Reconnect to raise' : 'Create, rename, move', run: () => set(2) },
+    { label: 'Read, write and delete', check: cur === 3, disabled: cur < 3, hint: cur < 3 ? 'Reconnect to raise' : 'Also Trash and delete', run: () => set(3) }]);
+}
+function passwordDialog() {
+  openDialog({ title: 'Change password', body: `<label class="field-l" for="np1">New password</label><input id="np1" class="inp" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
+    <label class="field-l" for="np2">Type it again</label><input id="np2" class="inp" type="password" autocomplete="new-password" minlength="8"><div class="err" id="np-err" role="alert"></div>`,
+    foot: '<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Change password</button>',
+    onMount: (d, close) => {
+      const a = d.querySelector('#np1'), b2 = d.querySelector('#np2'), ok = d.querySelector('[data-ok]'), err = d.querySelector('#np-err');
+      const chk = () => { ok.disabled = a.value.length < 8 || a.value !== b2.value; err.textContent = b2.value && a.value !== b2.value ? 'The passwords don’t match' : ''; };
+      a.oninput = b2.oninput = chk; setTimeout(() => a.focus(), 30);
+      ok.onclick = async () => { ok.disabled = true; try { const { error } = await sb.auth.updateUser({ password: a.value }); if (error) throw error; close(); toast('Password changed'); } catch (e) { err.textContent = authMsg(e); chk(); } };
+    } });
+}
+// Export everything: Drive keeps its folders, Photos keeps every photo and video (Live Photo motion included) plus an
+// Albums folder with each album's photos. Built in the browser from your own files; nothing is changed on the server.
+const exportSize = () => every().filter((x) => mine(x) && x.type === 'file' && live(x)).reduce((a, x) => a + (x.size || 0), 0);
+let EXPORTING = false;
+async function exportAll(btn) {
+  if (EXPORTING) return; const total = exportSize();
+  if (total > 2 * GB) return toast('Your library is over 2 GB, too big to zip in the browser. Download folders one by one for now.');
+  EXPORTING = true; if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
+  const root = 'Shelf export/', entries = [{ name: root, data: new Uint8Array(0) }, { name: root + 'Drive/', data: new Uint8Array(0) }, { name: root + 'Photos/', data: new Uint8Array(0) }];
+  const used = new Set(); const uniq = (n) => { let nm = n, k = 1; while (used.has(nm)) { const i = n.lastIndexOf('.'); nm = i > n.lastIndexOf('/') ? `${n.slice(0, i)} (${k})${n.slice(i)}` : `${n} (${k})`; k++; } used.add(nm); return nm; };
+  const clean = (n) => dlName(n); const jobs = [];
+  const walk = (id, prefix) => kids(id).filter((k) => !k.trashed && mine(k)).sort((a, b) => a.name.localeCompare(b.name)).forEach((k) => { if (k.type === 'folder') { const d = uniq(prefix + clean(k.name) + '/'); entries.push({ name: d, data: new Uint8Array(0) }); walk(k.id, d); } else jobs.push({ x: k, name: uniq(prefix + clean(k.name)) }); });
+  walk('root', root + 'Drive/');
+  const ps = allPhotos().filter((x) => mine(x) && live(x)).sort((a, b) => a.name.localeCompare(b.name)); const pName = new Map();
+  ps.forEach((x) => { const n = uniq(root + 'Photos/' + clean(x.name)); pName.set(x.id, n); jobs.push({ x, name: n }); });
+  const albums = S.albums.filter(ownAlbum); const links = [];
+  if (albums.length) { entries.push({ name: uniq(root + 'Photos/Albums/'), data: new Uint8Array(0) }); albums.forEach((a) => { const d = uniq(root + 'Photos/Albums/' + clean(a.name) + '/'); entries.push({ name: d, data: new Uint8Array(0) }); a.photos.map(it).filter((x) => x && live(x)).forEach((x) => links.push({ id: x.id, name: uniq(d + clean(x.name)) })); }); }
+  toast(`Preparing your export · ${plural(jobs.length, 'file')}, ${fmtSize(total)}`);
+  const data = new Map(); let skipped = 0, done = 0;
+  try {
+    for (const j of jobs) {
+      try { const buf = new Uint8Array(await (await fetchObject(j.x)).arrayBuffer()); data.set(j.x.id, buf); entries.push({ name: j.name, data: buf }); } catch (e) { skipped++; }
+      done++; if (btn && btn.isConnected) btn.textContent = `${Math.round(done / jobs.length * 100)}%`;
+    }
+    links.forEach((l) => { if (data.has(l.id)) entries.push({ name: l.name, data: data.get(l.id) }); }); // album copies reuse the same bytes
+    saveBlob(makeZip(entries), 'Shelf export.zip');
+    toast(skipped ? `Exported “Shelf export.zip” · ${plural(skipped, 'file')} couldn’t be read and were left out` : 'Exported “Shelf export.zip”');
+  } catch (e) { fail(e, 'Couldn’t make the export'); }
+  EXPORTING = false; if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = `${ic('download')}Export all`; }
+}
+// Trash retention (Settings → Storage, off unless you turn it on): items that have been in Trash longer than you
+// chose are deleted forever when Shelf opens. Only your own items, only ones already in Trash.
+async function autoEmptyTrash() {
+  const days = Number(CFG.trashDays) || 0; if (days <= 0 || !UI.loaded) return;
+  const cut = Date.now() - days * 864e5;
+  const old = trashList().filter((x) => x.trashedAt && x.trashedAt < cut);
+  if (!old.length) return;
+  try { await purgeMany(old); render(); refreshUsage(); toast(`Emptied ${plural(old.length, 'item')} that had been in Trash over ${days} days`); } catch (e) { console.warn('auto-empty trash', e); sync(); }
 }
 
 // ---------- OAuth consent (Daylight's AI access popup, for Shelf) ----------
@@ -2884,7 +3137,12 @@ const ACT = {
   restore: (b) => restore(b.dataset.id),
   forever: (b) => forever(b.dataset.id),
   'empty-trash': () => emptyTrash(),
-  'clear-search': () => { UI.q = ''; $('#q').value = ''; render(); },
+  'clear-search': () => { UI.q = ''; $('#q').value = ''; SF = SF_DEF(); render(); },
+  'sf-lib': (b) => openMenu(b, [['all', 'Drive and Photos'], ['drive', 'Drive'], ['photos', 'Photos']].map(([v, l]) => ({ label: l, check: SF.lib === v, run: () => { SF.lib = v; renderContent(); } }))),
+  'sf-type': (b) => openMenu(b, SF_TYPES.map(([v, l]) => ({ label: l, check: SF.type === v, run: () => { SF.type = v; renderContent(); } }))),
+  'sf-date': (b) => openMenu(b, SF_DATES.map(([v, l]) => ({ label: l, check: SF.date === v, run: () => { SF.date = v; renderContent(); } }))),
+  'sf-starred': () => { SF.starred = !SF.starred; renderContent(); },
+  'sf-reset': () => { SF = SF_DEF(); renderContent(); },
   pick: (b) => { UI.selMode = true; toggleSel(b.dataset.id); },
   'sel-clear': () => { UI.sel.clear(); syncSel(); },
   'sel-mode': () => { if (selecting()) UI.sel.clear(); else UI.selMode = true; syncSel(); },
@@ -2931,7 +3189,7 @@ document.addEventListener('click', (e) => {
   if (ph) {
     const id = ph.dataset.photo;
     if (selecting() && ph.querySelector('.pick')) return toggleSel(id);
-    const list = photoList(UI.route); return openViewer(list.map((x) => x.id), list.findIndex((x) => x.id === id), { album: UI.route.tab === 'album' ? UI.route.album : null });
+    const list = UI.route.view === 'starred' ? starredPhotos() : photoList(UI.route); return openViewer(list.map((x) => x.id), list.findIndex((x) => x.id === id), { album: UI.route.tab === 'album' ? UI.route.album : null });
   }
   const o = e.target.closest('[data-open]');
   if (o) openItem(o.dataset.open);
@@ -2976,7 +3234,7 @@ new MutationObserver(() => { $$('#content img:not(.loaded), #layer img:not(.load
 // The files area's scrollbar shows while scrolling, then fades away
 { let st = null; const c = $('#content'); c.addEventListener('scroll', () => { c.classList.add('scrolling'); clearTimeout(st); st = setTimeout(() => c.classList.remove('scrolling'), 900); }, { passive: true }); }
 $('#side-scrim').onclick = () => document.body.classList.remove('side-open');
-addEventListener('hashchange', route);
+addEventListener('hashchange', onHash);
 
 // ---------- Account: sign in, reset password, sign out (no sign-up: accounts are made in the Supabase dashboard) ----------
 const BRAND = '<span class="brand-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span>';
@@ -3000,7 +3258,7 @@ function showAuth(mode = 'in', note = '') {
   const linkNote = localStorage.getItem(LINK_KEY) ? 'Sign in to open the item that was shared with you.' : '';
   const t = { in: ['Sign in to Shelf', linkNote || 'Your Drive and Photos, in one place.'], reset: ['Reset your password', 'We’ll email you a link to choose a new one.'], newpw: ['Choose a new password', 'At least 8 characters.'], sent: ['Check your email', note], loading: ['', ''] }[mode];
   AUTH.dataset.mode = mode;
-  if (mode === 'loading') { AUTH.innerHTML = `<div class="boot-card">${BRAND}<span class="spin" role="progressbar" aria-label="Loading Shelf"></span></div>`; return; }
+  if (mode === 'loading') { showBoot(); return; }
   AUTH.innerHTML = `<form class="so-card auth" novalidate>${BRAND}<h1>${t[0]}</h1><p>${esc(t[1])}</p>
     ${mode === 'sent' ? `<button type="button" class="btn primary wide" data-mode="in">Back to sign in</button>` : `
     ${mode !== 'newpw' ? `<label class="field-l" for="au-email">Email</label><input id="au-email" class="inp" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>` : ''}
@@ -3031,7 +3289,7 @@ function showAuth(mode = 'in', note = '') {
   };
   setTimeout(() => { const i = AUTH && AUTH.querySelector('input'); if (i) i.focus(); }, 30);
 }
-function hideAuth() { if (!AUTH) return; const a = AUTH; AUTH = null; if (calmMotion()) return a.remove(); a.classList.add('out'); setTimeout(() => a.remove(), 220); }
+function hideAuth(now) { if (!AUTH) return; const a = AUTH; AUTH = null; if (now || calmMotion()) return a.remove(); a.classList.add('out'); setTimeout(() => a.remove(), 220); }
 const recovering = () => !!AUTH && AUTH.dataset.mode === 'newpw';
 async function signOut() {
   closeMenu(); layers.slice().reverse().forEach((l) => l.close());
@@ -3040,7 +3298,7 @@ async function signOut() {
 }
 function clearData() {
   stopLive();
-  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); BSIZE.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
+  BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); BSIZE.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; resetThumbsKnown(); BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
   BANNER.cur = null; BANNER.owner = false; BANNER.admin = null; drawBanner();
@@ -3062,20 +3320,33 @@ function warmStart() {
   const id = storedUid(); if (!id) return false;
   S.me = { id, email: '', name: '', warm: true };
   if (!useBoot(id)) { S.me = { id: null, email: '', name: '' }; return false; }
-  UI.route = rawRoute(); render(); const b = $('#boot'); if (b) b.remove(); // the app itself is the first paint
-  // Then your files as they were on your last visit, from this device, while the fresh copy loads (links wait for it)
-  if (!/^#\/(s|i)\//.test(location.hash)) snapLoad(id).then((v) => {
-    if (!v || UI.loaded || S.me.id !== id) return;
-    try { applyData(JSON.parse(v.sig)); } catch (e) { return; }
-    DATA.sig = v.sig; DATA.gen = WGEN; UI.snap = true; route();
-  });
+  // Nothing paints yet: the loading screen stays until Supabase confirms the session (enterApp), so a signed-out or
+  // expired session never shows a glimpse of Drive. Your files from the last visit are read meanwhile, so the app
+  // paints with them the moment sign-in is confirmed.
+  WARM_SNAP = /^#\/(s|i)\//.test(location.hash) ? Promise.resolve(null) : snapLoad(id);
   return true;
+}
+let WARM_SNAP = null;
+// Paints your files from this device's copy (true), or leaves the loading screen up until fresh data is here (false):
+// never a skeleton page in between, so there is exactly one loading state.
+async function paintWarm(id) {
+  const snap = WARM_SNAP || (/^#\/(s|i)\//.test(location.hash) ? Promise.resolve(null) : snapLoad(id)); WARM_SNAP = null;
+  const v = await Promise.race([snap, new Promise((r) => setTimeout(() => r(null), 600))]);
+  if (!v || UI.loaded || S.me.id !== id) return false;
+  try { applyData(JSON.parse(v.sig)); DATA.sig = v.sig; DATA.gen = WGEN; UI.snap = true; } catch (e) { return false; }
+  route(); return true;
+}
+// One loading screen for the whole start: the boot screen from index.html, put back if it was already gone
+function showBoot() {
+  if ($('#boot')) return;
+  const b = document.createElement('div'); b.className = 'boot'; b.id = 'boot';
+  b.innerHTML = `<div class="boot-card">${BRAND}<span class="spin" role="progressbar" aria-label="Loading Shelf"></span></div>`;
+  document.body.appendChild(b);
 }
 // After fresh data replaces the copy from this device: same place, same scroll, only what changed
 function softRoute() {
   let r = parseHash(); if (r.view === 'link' || r.view === 'item') return route();
   if (r.view === 'shared' && !hasSharedWithMe()) { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; }
-  if (r.view === 'drive' && r.id !== 'root' && (!it(r.id) || it(r.id).type !== 'folder' || !live(it(r.id)))) r = { view: 'drive', id: 'root' };
   UI.route = r; pruneSel(); refreshAvatar();
   const c = $('#content'), keep = c.scrollTop; render(); c.scrollTop = keep;
   if (V) refreshViewer();
@@ -3090,8 +3361,8 @@ async function enterApp(user) {
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   const pend = localStorage.getItem(LINK_KEY); if (pend) { localStorage.removeItem(LINK_KEY); if (!/^#\/s\//.test(location.hash)) history.replaceState(null, '', '#/s/' + pend); }
   // First visit on this device: keep the clean loading screen until your name and files are here
-  if (known) { if (!recovering()) hideAuth(); if (!warm) { UI.route = rawRoute(); render(); } hideBoot(); }
-  else if (!recovering() && !$('#boot')) showAuth('loading');
+  if (!recovering()) { showBoot(); hideAuth(true); }
+  if (known && await paintWarm(user.id)) { if (S.me.id !== user.id) return; if (!recovering()) hideBoot(); }
   let fresh;
   try { [fresh] = await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
   catch (e) {
@@ -3101,6 +3372,7 @@ async function enterApp(user) {
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
   startLive();
+  setTimeout(autoEmptyTrash, 3000);
   loadBanner();
   maybeConsent();
   if (window.ShelfSmart) ShelfSmart.init({ sb, me: () => S.me, item: it, myFiles: () => every().filter((x) => x.type === 'file' && mine(x) && !x.trashed), fetchObject, loadPdfjs, pdfAbs, busy: () => UI.uploads.some((u) => u.state === 'up'), onStatus: onSmartStatus });

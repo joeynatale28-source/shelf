@@ -1293,3 +1293,111 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 .card .tile-acts .star-btn:not(.on) { pointer-events: none; }
 .card:hover .tile-acts .star-btn, .card:focus-within .tile-acts .star-btn { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .card .tile-acts .star-btn { opacity: 1; pointer-events: auto; } }
+
+/* ---------- Polish pass (Dec 19) ---------- */
+/* Empty states: one quiet muted line in place of the content; the page around it stays put */
+.empty-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 0 0; color: var(--ink3); font-size: 13.5px; line-height: 1.5; flex-shrink: 0; }
+.empty-line b { color: var(--ink2); font-weight: 550; }
+.empty-line .btns { display: inline-flex; gap: 8px; }
+.empty-line .link-btn { font-size: inherit; }
+.empty-line.dropzone { min-height: 120px; align-items: flex-start; }
+
+/* Keyboard opener on tiles and rows: tiles aren't buttons themselves (their star/share/more buttons would be nested
+   inside a button), so each has a hidden real button that takes focus; the tile shows the focus ring */
+.hit { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+:is(.fcard, .card, .lrow, .ph, .album):has(> .hit:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+:root[data-accent="low"] :is(.fcard, .card, .lrow, .ph, .album):has(> .hit:focus-visible) { outline-color: var(--ink2); }
+.lrow { position: relative; }
+
+/* Folder cards: quiet metadata under the name (items · size · modified), name on one line */
+.fcard { height: 60px; position: relative; }
+.fcard .nm-w { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.fcard .nm-w .nm { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; line-clamp: unset; }
+.fcard .fmeta { font-size: 12px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* Fixed-height list rows: one-line labels that truncate; actions sit in their own column so nothing shifts */
+.lrow { height: 52px; min-height: 52px; }
+.lrow .n b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset; line-clamp: unset; }
+.lrow .n .nt { min-width: 0; }
+@media (max-width: 860px) { .lrow { height: 60px; min-height: 60px; } .lrow .n { padding: 0; } }
+
+/* One toolbar height: search, layout toggle and buttons share 38px and one baseline; the search field keeps its width in every view */
+.toolbar .search { flex: 0 1 560px; height: 38px; }
+.toolbar > .btn, .toolbar > .seg { height: 38px; }
+.toolbar > .icon-btn.menu-btn { width: 38px; height: 38px; }
+.page-head .sort-btn { height: 32px; }
+
+/* Sections (libraries in Starred, Recent and search): a bigger gap between sections than between rows */
+.sec-h.lib-h { margin-top: 26px; }
+.sec-h.lib-h:first-of-type, .page-head + .sec-h.lib-h, .filters + .sec-h.lib-h, #smart-res > .sec-h.lib-h:first-child { margin-top: 6px; }
+.sec-h em { font-style: normal; font-weight: 500; color: var(--ink3); opacity: .8; }
+
+/* Search filters: one row of chips under the header, same height, a filled state when set */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 14px; flex-shrink: 0; }
+.filters .chip { height: 30px; padding: 0 12px; gap: 6px; font-size: 12.5px; cursor: pointer; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
+.filters .chip:hover { color: var(--ink); }
+.filters .chip.on { background: var(--sel-bg); color: var(--ink); box-shadow: inset 0 0 0 1px var(--sel-edge); }
+.filters .chip .svg.xs { width: 12px; height: 12px; }
+.filters .link-btn { font-size: 12.5px; }
+.page-head h1.ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-b .t span, .card-b .t b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Menus: a reserved checkmark column so labels line up; shortcut/hint text right-aligned; a short fade only */
+.menu .mi .mck { width: 16px; flex: none; display: grid; place-items: center; }
+.menu.has-check .mi .mk { margin-left: 4px; }
+.menu .mi .mk { margin-left: auto; text-align: right; }
+.menu .mi:disabled .mk { opacity: .8; }
+@keyframes menuIn { from { opacity: 0; } }
+@keyframes menuOut { to { opacity: 0; } }
+.menu { animation-duration: 120ms !important; }
+
+/* Tooltips: one at a time, clear of the trigger, never while a menu is open or over an open menu's trigger */
+.tip::after { transition-delay: 0ms; }
+.tip:hover::after { transition-delay: 350ms; }
+body:has(> .menu) .tip::after, .tip[aria-expanded="true"]::after { opacity: 0 !important; }
+body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
+@media (hover: none) { .tip::after { display: none; } }
+
+/* No motion under the pointer: tiles don't lift or zoom on hover */
+.ph:hover img, .album:hover .cover img.loaded { transform: none; }
+.album:hover, .album:focus-within { transform: none; }
+.swatch:hover { transform: none; }
+
+/* Touch: actions that appear on hover with a mouse are always there on touch screens */
+@media (hover: none) {
+  .card .tile-acts .star-btn, .album .tile-acts .star-btn, .fcard .star-btn { opacity: 1; pointer-events: auto; }
+}
+
+/* Settings: one save pattern. A floating Save pill appears only when something changed */
+.set-bar.pill { position: sticky; bottom: 16px; z-index: 3; align-self: center; width: auto; margin: 0 auto 16px; padding: 6px 6px 6px 16px; gap: 6px; border: 0; border-radius: var(--pill); background: var(--pop-bg, var(--panel)); box-shadow: var(--pop-ring, inset 0 0 0 1px var(--line2)), var(--pop-shadow, 0 8px 28px rgba(0,0,0,.35)); animation: pillIn 140ms var(--ease) both; }
+.set-bar.pill[hidden] { display: none; }
+.set-bar.pill .sb-note { margin-right: 8px; color: var(--ink2); font-size: 12.5px; }
+@keyframes pillIn { from { opacity: 0; } }
+@media (max-width: 640px) { .set-bar.pill { bottom: calc(12px + var(--sab)); } .set-bar.pill .sb-note { display: inline; } }
+.ai-res { font-size: 12px; font-weight: 550; padding: 3px 8px; border-radius: var(--pill); background: var(--fill); color: var(--ink2); flex: none; }
+.ai-res.no { color: #E0AE57; background: rgba(224,174,87,.12); }
+.ai-act code.tool { font: 500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink3); }
+.mcp-name { display: inline-flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.ai-tile.shelf.sm { width: 32px; height: 32px; }
+
+/* Accent audit: a white (or near-background) accent keeps a visible edge in light mode: swatches, checks, selected pills */
+.swatch { box-shadow: inset 0 0 0 1px var(--line2); }
+:root[data-accent="low"] .mi .mck, :root[data-accent="low"] .chip.blue { color: var(--ink); }
+:root[data-accent="low"] .ph.on .pick, :root[data-accent="low"] .pick[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px var(--ink2); }
+:root[data-theme="light"][data-accent="low"] :is(.btn.primary, .new-btn) { box-shadow: inset 0 0 0 1px var(--ink3); }
+:root[data-theme="light"][data-accent="low"] .tog.on { background: var(--ink); }
+.pl-honest { margin: 4px 0 2px; font-size: 12px; line-height: 1.5; color: var(--ink3); }
+
+/* Touch: every control is at least 40px to tap (phones and tablets) */
+@media (pointer: coarse) {
+  .toolbar > .btn, .toolbar > .seg, .toolbar .search { height: 42px; }
+  .toolbar > .icon-btn.menu-btn { width: 42px; height: 42px; }
+  .seg button { height: 36px; min-width: 40px; }
+  .btn.sm, .page-head .sort-btn, .filters .chip, .crumb { min-height: 40px; }
+  .icon-btn.sm, .star-btn { min-width: 40px; min-height: 40px; }
+  .card-b .icon-btn.sm, .lrow > .icon-btn.sm { margin: -4px -4px -4px 0; }
+  .ph .pick::before { content: ""; position: absolute; inset: -8px; }
+
+  .mi { min-height: 44px; }
+}
+@media (max-width: 640px) { .pl-opt:has(.seg) { flex-wrap: wrap; } .pl-opt:has(.seg) .pl-t { flex: 1 0 100%; } .pl-opt .seg.chips { width: 100%; justify-content: space-between; } }
