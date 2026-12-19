@@ -20,7 +20,7 @@
 /* Paint the saved theme before anything shows, so light mode never flashes dark. */
 try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t = c.theme === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') { document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; [16, 32, 192, 180].forEach(function (n) { var l = document.getElementById('fav-' + n); if (l) l.href = 'assets/favicon-light-' + n + '.png?v=10'; }); } if (/^#[0-9A-Fa-f]{6}$/.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent); } catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=28">
+<link rel="stylesheet" href="styles.css?v=29">
 <link rel="stylesheet" href="viewer.css?v=2">
 </head>
 <body>
@@ -42,9 +42,10 @@ try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t =
 <input type="file" id="pick-photos" accept="image/*,video/*,.heic,.heif,.mov,.mp4,.m4v" multiple hidden>
 <input type="file" id="pick-folder" webkitdirectory multiple hidden>
 <script src="vendor/supabase-2.120.0.js"></script>
-<script src="data.js?v=12"></script>
+<script src="data.js?v=13"></script>
+<script src="build.js?v=1"></script>
 <script src="smart.js?v=4"></script>
-<script src="viewer.js?v=2"></script>
-<script src="app.js?v=35"></script>
+<script src="viewer.js?v=3"></script>
+<script src="app.js?v=36"></script>
 </body>
 </html>

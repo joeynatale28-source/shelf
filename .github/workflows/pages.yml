@@ -26,9 +26,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site
-          cp index.html 404.html share.html share.js share.css styles.css app.js data.js smart.js smart-worker.js smart-vocab.js viewer.js viewer.css viewer-office.js .nojekyll _site/
+          cp index.html 404.html share.html share.js share.css styles.css app.js data.js smart.js smart-worker.js smart-vocab.js viewer.js viewer.css viewer-office.js build.js .nojekyll _site/
           cp -r vendor _site/vendor
           cp -r assets _site/assets
+          # An honest version label in Settings → About: the commit and date this deploy was built from
+          echo "window.SHELF_BUILD = { sha: '${GITHUB_SHA::7}', date: '$(date -u +%Y-%m-%d)' };" > _site/build.js
+          sed -i "s/build.js?v=1/build.js?v=${GITHUB_SHA::7}/" _site/index.html
           for f in index.html 404.html share.html share.js share.css styles.css app.js data.js smart.js smart-worker.js smart-vocab.js viewer.js viewer.css viewer-office.js vendor/office/jszip.min.js vendor/office/docx-preview.min.js vendor/supabase-2.120.0.js vendor/tesseract/tesseract.min.js; do test -s "_site/$f"; done
       - uses: actions/configure-pages@v5
         with:

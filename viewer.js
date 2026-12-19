@@ -268,8 +268,8 @@ async function mountPdf(buf, opts = {}) {
   pin.addEventListener('blur', () => { pin.value = st.cur; });
   return {
     root, pages: N,
-    // Opens fit to width: the text is readable right away, the page fills the space between the arrows
-    start() { layout(); setZoom(fitZ('width'), 'width', null, false); layout(); sc.scrollTop = 0; centerX(); showCur(); track(); toggleThumbs(root.classList.contains('thumbs-on'), false); },
+    // Opens fit to page: the whole first page is in view; Fit to width is one click away for reading
+    start() { layout(); setZoom(fitZ('page'), 'page', null, false); layout(); sc.scrollTop = 0; centerX(); showCur(); track(); toggleThumbs(root.classList.contains('thumbs-on'), false); },
     reattach() { requestAnimationFrame(() => { sc.scrollTop = st.lastTop; sc.scrollLeft = st.lastLeft; }); },
     destroy() { st.dead = true; io.disconnect(); if (ioT) ioT.disconnect(); ro.disconnect(); clearTimeout(qT); pages.forEach((p) => { if (p.task) try { p.task.cancel(); } catch (e) {} }); task.destroy(); },
     // Keys while the document is open. Returns true when the viewer handled it.
@@ -325,7 +325,7 @@ function docFormat(name, mime = '') {
 
 // Office and OpenDocument files: the reader (viewer-office.js) loads the first time one is opened
 let officeP = null;
-const loadOffice = () => { if (!officeP) officeP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = BASE + 'viewer-office.js?v=1'; s.onload = res; s.onerror = () => { officeP = null; rej(new Error('Couldn’t load the document reader')); }; document.head.appendChild(s); }); return officeP; };
+const loadOffice = () => { if (!officeP) officeP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = BASE + 'viewer-office.js?v=2'; s.onload = res; s.onerror = () => { officeP = null; rej(new Error('Couldn’t load the document reader')); }; document.head.appendChild(s); }); return officeP; };
 const mountDoc = (buf, opts) => loadOffice().then(() => SV.mountDocNow(buf, opts));
 const docThumb = (buf, format, edge) => loadOffice().then(() => SV.docThumbNow(buf, format, edge));
 // A small picture of a PDF's first page (grid cards)
