@@ -1,9 +1,9 @@
 // Shelf public links. Anyone with a link can call this function; nothing else about Shelf is public.
-//   POST /shelf-share                 {code, folder?}                 -> what a view link shares
-//   GET  /share/file?c=&f=&dl=1                                 -> one file's bytes (Range supported)
-//   GET  /share/thumb?c=&f=                                     -> the file's small picture (shelf-thumbs bucket: <owner>/<file id>.webp, filled by the owner's Shelf)
-//   GET  /share/meta?c=&b=<site>                                -> link preview: title, description and the <meta> tags for chat apps
-//   GET  /share/og?c=                                           -> link preview picture (JPEG, made from thumbnails only; see preview.ts)
+//   POST /shelf-share           {code, folder?}                 -> what a view link shares
+//   GET  /shelf-share/file?c=&f=&dl=1                                 -> one file's bytes (Range supported)
+//   GET  /shelf-share/thumb?c=&f=                                     -> the file's small picture (shelf-thumbs bucket: <owner>/<file id>.webp, filled by the owner's Shelf)
+//   GET  /shelf-share/meta?c=&b=<site>                                -> link preview: title, description and the <meta> tags for chat apps
+//   GET  /shelf-share/og?c=                                           -> link preview picture (JPEG, made from thumbnails only; see preview.ts)
 // Every request looks the link up again (exists, not expired, item not in Trash), so revoking or expiring a link, or
 // changing its limits, applies to the very next request. The page never gets a storage URL for reading: bytes are
 // streamed through here. With downloads blocked, download requests (dl=1) are refused.
