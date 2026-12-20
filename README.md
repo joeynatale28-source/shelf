@@ -6,11 +6,11 @@ Live: https://joeynatale28-source.github.io/shelf/
 
 ## Backend
 
-Shelf runs on its own Supabase project (`kludemjewcxntajkyvly`, named "Shelf"). Nothing is shared with Daylight's or Letter's projects.
+Shelf runs on the Supabase project "main" (`pqnhcxtbaadzchtfufit`), shared with Daylight so both apps use one login (email or Google). Every Shelf table and function is named `shelf_*` and every bucket `shelf-*`; Daylight's tables are never touched. See `supabase/main/README.md`. The old project (`kludemjewcxntajkyvly`) is kept frozen as the rollback.
 
 - **Auth**: sign in only, with email and password, plus password reset. There is no sign-up in the app: accounts are created in the Supabase dashboard (Authentication → Users → Add user, with "Auto Confirm User" ticked). The `on_auth_user_created` trigger gives every new user a profile and a storage-usage row. Sessions persist on the device until you sign out. "Continue with Google" is on the sign-in screen but not connected yet.
 - **Database**: `profiles`, `folders`, `files`, `shares`, `share_link_members`, `storage_usage`, `albums`, `album_photos`. Row Level Security is on for every table. You can read a file or folder only if you own it, it (or a folder above it) is shared with your email, or you opened a share link for it that still exists.
-- **Storage**: one private bucket, `files`. Objects live at `<owner id>/<file id>`. Storage policies follow the `files` table, so a revoked share stops working on the next request.
+- **Storage**: private buckets `shelf-files`, `shelf-thumbs`, `shelf-avatars`. Objects live at `<owner id>/<file id>`. Storage policies follow the `shelf_files` table, so a revoked share stops working on the next request.
 - **Quota**: 15 GB per user, enforced in the database. Usage is the real stored size of every file you own (Trash included).
 - **Browser key**: only the publishable key is in `app.js`. No service-role key or other secret is in this repo.
 
@@ -38,7 +38,8 @@ To sign in from localhost, add `http://localhost:8000` (or your port) to the Red
 - `app.js`: rendering, interactions and all Supabase calls (vanilla JS)
 - `data.js`: default device settings, plus the sample Domains and Connections previews
 - `vendor/supabase-2.120.0.js`: supabase-js, vendored (UMD build)
-- `supabase/migrations/`: schema, functions, RLS policies, storage bucket
+- `supabase/main/migrations/`: Shelf's schema on "main" (tables, functions, RLS, buckets)
+- `supabase/migrations/`: history of the old project (rollback record)
 
 ## What works
 

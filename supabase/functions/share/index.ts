@@ -1,7 +1,7 @@
 // Shelf public links. Anyone with a link can call this function; nothing else about Shelf is public.
 //   POST /share                 {code, folder?}                 -> what a view link shares
 //   GET  /share/file?c=&f=&dl=1                                 -> one file's bytes (Range supported)
-//   GET  /share/thumb?c=&f=                                     -> the file's small picture (thumbs bucket: <owner>/<file id>.webp, filled by the owner's Shelf)
+//   GET  /share/thumb?c=&f=                                     -> the file's small picture (shelf-thumbs bucket: <owner>/<file id>.webp, filled by the owner's Shelf)
 // Every request looks the link up again (exists, not expired, item not in Trash), so revoking or expiring a link, or
 // changing its limits, applies to the very next request. The page never gets a storage URL for reading: bytes are
 // streamed through here. With downloads blocked, download requests (dl=1) are refused.
@@ -9,7 +9,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts'
 
 const SB_URL = Deno.env.get('SUPABASE_URL')!
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
-const BUCKET = 'files'
+const BUCKET = 'shelf-files'
 const SVC = { apikey: SERVICE, authorization: `Bearer ${SERVICE}` }
 
 const CORS = {
@@ -42,7 +42,7 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'GET' && /^\/file\/?$/.test(route)) {
       const code = url.searchParams.get('c') || '', fid = url.searchParams.get('f') || '', dl = url.searchParams.get('dl') === '1'
       if (!CODE_RE.test(code) || !UUID_RE.test(fid)) return json({ error: 'not_found' }, 404)
-      const f = await rpc('public_link_file', { p_token: code, p_file: fid })
+      const f = await rpc('shelf_public_link_file', { p_token: code, p_file: fid })
       if (f.error) return json({ error: f.error }, 404)
       if (dl && !f.downloads) return json({ error: 'downloads_off' }, 403)
       const range = req.headers.get('range')
@@ -63,9 +63,9 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'GET' && /^\/thumb\/?$/.test(route)) {
       const code = url.searchParams.get('c') || '', fid = url.searchParams.get('f') || ''
       if (!CODE_RE.test(code) || !UUID_RE.test(fid)) return json({ error: 'not_found' }, 404)
-      const f = await rpc('public_link_file', { p_token: code, p_file: fid })
+      const f = await rpc('shelf_public_link_file', { p_token: code, p_file: fid })
       if (f.error) return json({ error: f.error }, 404)
-      const up = await fetch(`${SB_URL}/storage/v1/object/authenticated/thumbs/${objPath(String(f.path).split('/')[0] + '/' + fid + '.webp')}`, { headers: SVC })
+      const up = await fetch(`${SB_URL}/storage/v1/object/authenticated/shelf-thumbs/${objPath(String(f.path).split('/')[0] + '/' + fid + '.webp')}`, { headers: SVC })
       if (!up.ok) return json({ error: 'no_thumb' }, 404)
       const h = new Headers(CORS)
       h.set('content-type', up.headers.get('content-type') || 'image/webp')
@@ -85,7 +85,7 @@ Deno.serve(async (req: Request) => {
 
     if (route === '/' || route === '') {
       const folder = b.folder && UUID_RE.test(String(b.folder)) ? String(b.folder) : null
-      const out = await rpc('public_link_open', { p_token: code, p_folder: folder })
+      const out = await rpc('shelf_public_link_open', { p_token: code, p_folder: folder })
       return out.error ? json({ error: out.error }, statusOf(out.error)) : json(out)
     }
     return json({ error: 'not_found' }, 404)

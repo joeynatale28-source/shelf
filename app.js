@@ -1,7 +1,7 @@
 /* Shelf — app shell, Drive, Photos, sharing, uploads and settings.
-   Backed by Supabase: Auth (email), Postgres with Row Level Security, and a private Storage bucket.
+   Backed by Supabase project "main" (shared with Daylight: one login, email or Google): Postgres with Row Level Security and private Storage buckets.
    Only the publishable key is in the browser; every read and write is checked by RLS on the server.
-   Settings (layout, theme, sharing defaults, view) are saved to your account (user_settings) and cached on the device. */
+   Settings (layout, theme, sharing defaults, view) are saved to your account (shelf_user_settings) and cached on the device. */
 (() => {
 'use strict';
 
@@ -45,6 +45,7 @@ const P = {
   disk: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5S9.7 5.9 12 3.5z"/>',
   plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -114,16 +115,16 @@ const meAv = (cls, text) => S.me.avatarUrl ? `<span class="av ${cls} pic"><img s
 
 // ---------- Backend (Supabase) ----------
 // The publishable (anon) key is meant for browsers: it can only do what RLS allows a signed-in user.
-const SB_URL = 'https://kludemjewcxntajkyvly.supabase.co';
-const SB_KEY = 'sb_publishable_Xr6py8EZt5wo59sI9K5JAg_yYNEnI_1';
-const BUCKET = 'files';
+const SB_URL = 'https://pqnhcxtbaadzchtfufit.supabase.co'; // Supabase project "main", shared with Daylight (one login)
+const SB_KEY = 'sb_publishable_EVGoFIpADuC6-F45xA6k7w_xefMOzvC';
+const BUCKET = 'shelf-files'; // every Shelf table, function and bucket on main is prefixed shelf_ / shelf-
 const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
 const errMsg = (e) => { const m = (e && (e.message || e.error_description || e.error)) || String(e || 'Something went wrong'); return /Failed to fetch|NetworkError|Load failed/i.test(m) ? 'Can’t reach Shelf right now. Check your connection.' : m; };
 const fail = (e, what) => { console.warn(what, e); toast(`${what ? what + ': ' : ''}${errMsg(e)}`); };
 // Every database write bumps WGEN when it starts and when it ends. A background refresh that overlapped a write is
 // thrown away (and retried), so it can never paint the page from data read before your change landed.
 let WGEN = 0, INFLIGHT = 0;
-const isWrite = (p) => !!p && typeof p.method === 'string' && !/^(GET|HEAD)$/.test(p.method) && !(p.url && /\/(rpc\/|user_settings|file_thumbs)/.test(String(p.url)));
+const isWrite = (p) => !!p && typeof p.method === 'string' && !/^(GET|HEAD)$/.test(p.method) && !(p.url && /\/(rpc\/|shelf_user_settings|shelf_file_thumbs)/.test(String(p.url)));
 async function q(p) {
   const w = isWrite(p); if (w) { WGEN++; INFLIGHT++; }
   try { const { data, error } = await p; if (error) throw error; return data; }
@@ -170,7 +171,7 @@ function saveBoot(now) {
   if (now) write(); else bootT = setTimeout(write, 400);
 }
 // The session supabase-js keeps on this device (read synchronously, only to decide what to paint first)
-function storedUid() { try { const s = JSON.parse(localStorage.getItem('sb-kludemjewcxntajkyvly-auth-token') || 'null'); return (s && s.user && s.user.id) || (s && s.currentSession && s.currentSession.user && s.currentSession.user.id) || null; } catch (e) { return null; } }
+function storedUid() { try { const s = JSON.parse(localStorage.getItem('sb-pqnhcxtbaadzchtfufit-auth-token') || 'null'); return (s && s.user && s.user.id) || (s && s.currentSession && s.currentSession.user && s.currentSession.user.id) || null; } catch (e) { return null; } }
 
 const UI = {
   route: { view: 'drive', id: 'root' }, q: '', layout: CFG.defaultLayout || 'grid',
@@ -237,16 +238,16 @@ let loadSeq = 0;
 async function loadAll() {
   const seq = ++loadSeq, g0 = WGEN, guard = UI.loaded;
   const [folders, files, shares, swm, profiles, usage, albums, aphotos, thumbs] = await Promise.all([
-    q(sb.from('folders').select('*')),
-    q(sb.from('files').select('*').eq('ready', true)),
-    q(sb.from('shares').select('id,file_id,folder_id,album_id,kind,grantee_email,grantee_id,permission,token,created_at').eq('owner', S.me.id)),
-    q(sb.rpc('shared_with_me')),
-    q(sb.from('profiles').select('id,email,display_name,avatar_path,avatar_updated_at')),
-    q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()),
-    q(sb.from('albums').select('id,name,created_at,owner,starred').order('created_at', { ascending: false })),
-    q(sb.from('album_photos').select('album_id,file_id,added_at').order('added_at')),
+    q(sb.from('shelf_folders').select('*')),
+    q(sb.from('shelf_files').select('*').eq('ready', true)),
+    q(sb.from('shelf_shares').select('id,file_id,folder_id,album_id,kind,grantee_email,grantee_id,permission,token,created_at').eq('owner', S.me.id)),
+    q(sb.rpc('shelf_shared_with_me')),
+    q(sb.from('shelf_profiles').select('id,email,display_name,avatar_path,avatar_updated_at')),
+    q(sb.from('shelf_storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()),
+    q(sb.from('shelf_albums').select('id,name,created_at,owner,starred').order('created_at', { ascending: false })),
+    q(sb.from('shelf_album_photos').select('album_id,file_id,added_at').order('added_at')),
     // Which files have a thumbnail on the server (null until the server has the table)
-    thumbsOn ? q(sb.from('file_thumbs').select('file_id,width,height,duration')).catch((e) => { if (/file_thumbs|PGRST2|42P01|schema cache/i.test(String(e && (e.message || e.code)))) thumbsOn = false; return null; }) : null,
+    thumbsOn ? q(sb.from('shelf_file_thumbs').select('file_id,width,height,duration')).catch((e) => { if (/file_thumbs|PGRST2|42P01|schema cache/i.test(String(e && (e.message || e.code)))) thumbsOn = false; return null; }) : null,
   ]);
   if (seq !== loadSeq) return false;
   if (thumbs) { applyThumbs(thumbs); thumbsReady = true; kickBackfill(); }
@@ -328,7 +329,7 @@ function applyData([folders, files, shares, swm, profiles, usage, albums, aphoto
   saveBoot();
   refreshPub();
 }
-async function refreshUsage() { try { const u = await q(sb.from('storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
+async function refreshUsage() { try { const u = await q(sb.from('shelf_storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
 // Pick up changes made by other people (shares, revokes, edits) without a reload
 let syncing = false, syncAgain = false;
 async function sync() {
@@ -346,7 +347,7 @@ function startLive() {
   stopLive(); if (!S.me.id) return;
   const kick = () => { clearTimeout(liveT); liveT = setTimeout(() => { sync(); refreshUsage(); }, 300); };
   LIVE = sb.channel('drive-' + S.me.id);
-  ['files', 'folders'].forEach((table) => {
+  ['shelf_files', 'shelf_folders'].forEach((table) => {
     LIVE.on('postgres_changes', { event: 'INSERT', schema: 'public', table }, kick)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table }, kick)
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table }, kick);
@@ -368,7 +369,7 @@ async function refreshAvatar() {
   avatarKey = key;
   const old = S.me.avatarUrl; let url = null, data = null;
   if (key) {
-    try { const r = await sb.storage.from('avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; url = URL.createObjectURL(data); }
+    try { const r = await sb.storage.from('shelf-avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; url = URL.createObjectURL(data); }
     catch (e) { console.warn('avatar', e); avatarKey = null; }
   }
   if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
@@ -408,20 +409,20 @@ async function setAvatar(file) {
   const path = `${S.me.id}/avatar-${Date.now()}.${out.ext}`;
   const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
   try {
-    const { error } = await sb.storage.from('avatars').upload(path, out.blob, { contentType: out.type, upsert: false }); if (error) throw error;
-    const row = await q(sb.from('profiles').update({ avatar_path: path }).eq('id', S.me.id).select('avatar_path,avatar_updated_at').single());
-    if (oldPath && oldPath !== path) sb.storage.from('avatars').remove([oldPath]).catch(() => {});
+    const { error } = await sb.storage.from('shelf-avatars').upload(path, out.blob, { contentType: out.type, upsert: false }); if (error) throw error;
+    const row = await q(sb.from('shelf_profiles').update({ avatar_path: path }).eq('id', S.me.id).select('avatar_path,avatar_updated_at').single());
+    if (oldPath && oldPath !== path) sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {});
     S.people[S.me.id].avatar = row.avatar_path + '?' + (row.avatar_updated_at || '');
     await refreshAvatar();
     toast('Profile photo updated');
-  } catch (e) { sb.storage.from('avatars').remove([path]).catch(() => {}); fail(e, 'Couldn’t update your photo'); }
+  } catch (e) { sb.storage.from('shelf-avatars').remove([path]).catch(() => {}); fail(e, 'Couldn’t update your photo'); }
 }
 async function removeAvatar() {
   const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
   if (!oldPath) return;
   try {
-    await q(sb.from('profiles').update({ avatar_path: null }).eq('id', S.me.id));
-    sb.storage.from('avatars').remove([oldPath]).catch(() => {});
+    await q(sb.from('shelf_profiles').update({ avatar_path: null }).eq('id', S.me.id));
+    sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {});
     S.people[S.me.id].avatar = null; await refreshAvatar();
     toast('Profile photo removed');
   } catch (e) { fail(e, 'Couldn’t remove your photo'); }
@@ -452,7 +453,7 @@ async function pushSettings() {
   clearTimeout(pushT);
   if (!S.me.id) return false;
   try {
-    const row = await q(sb.from('user_settings').upsert({ user_id: S.me.id, settings: { cfg: CFG, view: viewSnap() } }).select('updated_at').single());
+    const row = await q(sb.from('shelf_user_settings').upsert({ user_id: S.me.id, settings: { cfg: CFG, view: viewSnap() } }).select('updated_at').single());
     SYNC = { ...SYNC, uid: S.me.id, at: row.updated_at, pending: false, view: viewSnap() }; saveCfg();
     return true;
   } catch (e) { console.warn('settings sync', e); return false; } // stays pending; the next pull pushes it again
@@ -462,7 +463,7 @@ async function pullSettings() {
   pulling = true;
   try {
     if (SYNC.uid !== S.me.id) SYNC = { uid: S.me.id, at: null, pending: false, localAt: 0, view: null, ready: false };
-    const row = await q(sb.from('user_settings').select('settings,updated_at').eq('user_id', S.me.id).maybeSingle());
+    const row = await q(sb.from('shelf_user_settings').select('settings,updated_at').eq('user_id', S.me.id).maybeSingle());
     const serverAt = row ? Date.parse(row.updated_at) : 0;
     if (!row || (SYNC.pending && SYNC.localAt > serverAt)) {
       // First time on the account, or a change made here (offline) that is newer than the saved one
@@ -598,7 +599,7 @@ function markThumbsKnown() { if (thumbsKnownRes) { thumbsKnownRes(); thumbsKnown
 const waitThumbsKnown = () => thumbsKnownRes ? Promise.race([thumbsKnown, new Promise((r) => setTimeout(r, 10000))]) : Promise.resolve();
 const thumbObj = (x) => `${x.owner}/${x.id}.webp`;
 async function fetchServerThumb(x) {
-  const r = await fetch(`${SB_URL}/storage/v1/object/authenticated/thumbs/${thumbObj(x)}`, { headers: await authHeaders() });
+  const r = await fetch(`${SB_URL}/storage/v1/object/authenticated/shelf-thumbs/${thumbObj(x)}`, { headers: await authHeaders() });
   if (!r.ok) throw new Error('no server thumbnail');
   return r.blob();
 }
@@ -608,7 +609,7 @@ async function storeThumb(x, t, dur) {
   const b = t.blob; if (b.size > 900 * KB || !/^image\/(webp|jpeg|png)$/.test(b.type || '')) return;
   TH.set(x.id, { w: t.w || null, h: t.h || null, dur: dur || null });
   try {
-    const r = await fetch(`${SB_URL}/storage/v1/object/thumbs/${thumbObj(x)}`, { method: 'POST', headers: { ...(await authHeaders()), 'x-upsert': 'true', 'content-type': b.type, 'cache-control': 'max-age=31536000' }, body: b });
+    const r = await fetch(`${SB_URL}/storage/v1/object/shelf-thumbs/${thumbObj(x)}`, { method: 'POST', headers: { ...(await authHeaders()), 'x-upsert': 'true', 'content-type': b.type, 'cache-control': 'max-age=31536000' }, body: b });
     if (!r.ok) { TH.delete(x.id); if (r.status === 400 || r.status === 404) thumbsOn = false; return; }
     TUP.push({ file_id: x.id, width: t.w || null, height: t.h || null, duration: dur && isFinite(dur) ? Math.round(dur * 10) / 10 : null });
     clearTimeout(tupT); tupT = setTimeout(flushThumbRows, 1500);
@@ -639,7 +640,7 @@ async function backfillOne() {
 }
 // A video's still and length from its stream, without downloading the whole file
 async function posterFromUrl(x) { return posterFromFile(null, await videoUrl(x)); }
-async function flushThumbRows() { const rows = TUP.splice(0); if (!rows.length) return; try { await q(sb.from('file_thumbs').upsert(rows)); } catch (e) { console.warn('thumbnails', e); } }
+async function flushThumbRows() { const rows = TUP.splice(0); if (!rows.length) return; try { await q(sb.from('shelf_file_thumbs').upsert(rows)); } catch (e) { console.warn('thumbnails', e); } }
 function setThumb(x, blob) {
   const old = THUMBS.get(x.id); const u = URL.createObjectURL(blob); THUMBS.set(x.id, u); if (old) URL.revokeObjectURL(old);
   document.querySelectorAll(`img[data-fid="${x.id}"]:not([data-full])`).forEach((im) => { if (im.src !== u) im.src = u; });
@@ -922,7 +923,7 @@ function openFound(x) {
 }
 async function redeem(token) {
   try {
-    const rows = await q(sb.rpc('redeem_share_link', { p_token: token }));
+    const rows = await q(sb.rpc('shelf_redeem_share_link', { p_token: token }));
     const row = rows && rows[0]; if (!row) throw new Error('This link was turned off or doesn’t exist');
     await loadAll();
     const x = it(row.item_id);
@@ -1643,7 +1644,7 @@ function openFile(id) {
   openViewer(ctx.map((y) => y.id), ctx.indexOf(x));
 }
 // Writes go to the server first-hand: the screen changes right away and goes back if the server says no.
-const table = (x) => (x.type === 'folder' ? 'folders' : 'files');
+const table = (x) => (x.type === 'folder' ? 'shelf_folders' : 'shelf_files');
 async function patch(x, fields, local, undoLocal) {
   local(); render(); refreshViewer();
   try { const rows = await q(sb.from(table(x)).update(fields).eq('id', x.id).select('updated_at')); if (!rows.length) throw new Error('You don’t have permission to change this'); if (fields.starred === undefined || Object.keys(fields).length > 1) x.modified = ms(rows[0].updated_at); return true; }
@@ -1690,13 +1691,13 @@ async function purgeMany(list) {
   // Files inside the folders that this browser doesn't have loaded (for example not-ready uploads) are found on the server
   const fids = folders.map((f) => f.id);
   let extra = [];
-  if (fids.length) extra = await q(sb.from('files').select('id,storage_path').in('folder_id', fids));
+  if (fids.length) extra = await q(sb.from('shelf_files').select('id,storage_path').in('folder_id', fids));
   const paths = [...new Set([...files.map((f) => f.path), ...extra.map((f) => f.storage_path)])].filter(Boolean);
   for (let i = 0; i < paths.length; i += 100) await q(sb.storage.from(BUCKET).remove(paths.slice(i, i + 100)));
-  if (thumbsOn) for (let i = 0; i < paths.length; i += 100) sb.storage.from('thumbs').remove(paths.slice(i, i + 100).map((p) => p + '.webp')).catch(() => {}); // their thumbnails too (rows go with the files)
+  if (thumbsOn) for (let i = 0; i < paths.length; i += 100) sb.storage.from('shelf-thumbs').remove(paths.slice(i, i + 100).map((p) => p + '.webp')).catch(() => {}); // their thumbnails too (rows go with the files)
   const topFolders = list.filter((x) => x.type === 'folder').map((x) => x.id), topFiles = files.map((x) => x.id);
-  for (let i = 0; i < topFiles.length; i += 100) await q(sb.from('files').delete().in('id', topFiles.slice(i, i + 100)));
-  if (topFolders.length) await q(sb.from('folders').delete().in('id', topFolders));
+  for (let i = 0; i < topFiles.length; i += 100) await q(sb.from('shelf_files').delete().in('id', topFiles.slice(i, i + 100)));
+  if (topFolders.length) await q(sb.from('shelf_folders').delete().in('id', topFolders));
   [...files, ...folders].forEach((x) => { if (BLOBS.has(x.id)) { URL.revokeObjectURL(BLOBS.get(x.id)); BLOBS.delete(x.id); BSIZE.delete(x.id); } delete S.items[x.id]; S.albums.forEach((a) => { a.photos = a.photos.filter((p) => p !== x.id); }); });
 }
 function forever(id) {
@@ -1716,8 +1717,8 @@ function unshareMe(id) {
   confirmDialog({ title: 'Remove from Shared with me?', text: `You’ll lose access to “${x.name}”. To get it back, the owner has to share it again or send the link again.`, ok: 'Remove', run: async () => {
     try {
       for (const v of x.via || []) {
-        if (v.kind === 'person') await q(sb.from('shares').delete().eq('id', v.id));
-        else await q(sb.from('share_link_members').delete().eq('share_id', v.id).eq('user_id', S.me.id));
+        if (v.kind === 'person') await q(sb.from('shelf_shares').delete().eq('id', v.id));
+        else await q(sb.from('shelf_share_link_members').delete().eq('share_id', v.id).eq('user_id', S.me.id));
       }
       await loadAll(); render(); closeViewerIfGone(); toast(`Removed “${x.name}” from Shared with me`);
     } catch (e) { fail(e, 'Couldn’t remove it'); }
@@ -1760,7 +1761,7 @@ function newFolder(parent = uploadTarget(), after) {
   const sw = $('#nf-sw'); if (sw) sw.onclick = (e) => { const b = e.target.closest('.sw'); if (!b) return; $$('.sw', sw).forEach((s) => s.classList.remove('on')); b.classList.add('on'); color = b.dataset.c || null; };
 }
 async function createFolder(name, parent, color = null) {
-  const row = await q(sb.from('folders').insert({ name, parent_id: dbParent(parent), color }).select().single());
+  const row = await q(sb.from('shelf_folders').insert({ name, parent_id: dbParent(parent), color }).select().single());
   const f = fromFolder(row); f.parent = parent; S.items[f.id] = f;
   if (parent !== 'root' && !mine(f)) f.sharedWithMe = false;
   return f;
@@ -2104,11 +2105,11 @@ async function addToAlbum(aid, ids) {
   const a = albumOf(aid); const add = ids.filter((i) => !a.photos.includes(i));
   UI.sel.clear();
   if (!add.length) { render(); return toast(`Already in “${a.name}”`); }
-  try { await q(sb.from('album_photos').insert(add.map((file_id) => ({ album_id: aid, file_id })))); a.photos.push(...add); render(); refreshViewer(); toast(`Added ${add.length} ${add.length === 1 ? 'photo' : 'photos'} to “${a.name}”`); }
+  try { await q(sb.from('shelf_album_photos').insert(add.map((file_id) => ({ album_id: aid, file_id })))); a.photos.push(...add); render(); refreshViewer(); toast(`Added ${add.length} ${add.length === 1 ? 'photo' : 'photos'} to “${a.name}”`); }
   catch (e) { render(); fail(e, 'Couldn’t add to the album'); }
 }
 async function removeFromAlbum(a, ids) {
-  try { await q(sb.from('album_photos').delete().eq('album_id', a.id).in('file_id', ids)); a.photos = a.photos.filter((p) => !ids.includes(p)); render(); toast(ids.length === 1 ? `Removed from “${a.name}”` : `Removed ${ids.length} from “${a.name}”`); return true; }
+  try { await q(sb.from('shelf_album_photos').delete().eq('album_id', a.id).in('file_id', ids)); a.photos = a.photos.filter((p) => !ids.includes(p)); render(); toast(ids.length === 1 ? `Removed from “${a.name}”` : `Removed ${ids.length} from “${a.name}”`); return true; }
   catch (e) { fail(e, 'Couldn’t remove from the album'); return false; }
 }
 let creatingAlbum = false;
@@ -2117,9 +2118,9 @@ function newAlbum(ids = []) {
   promptDialog({ title: 'New album', label: 'Album name', value: '', placeholder: 'e.g. Winter break', ok: 'Create', validate: (v) => (v.length > 120 ? 'Name is too long' : ''), run: async (v) => {
     try {
       creatingAlbum = true;
-      const row = await q(sb.from('albums').insert({ name: v }).select().single()).finally(() => { creatingAlbum = false; });
+      const row = await q(sb.from('shelf_albums').insert({ name: v }).select().single()).finally(() => { creatingAlbum = false; });
       const a = { id: row.id, type: 'album', name: row.name, owner: row.owner || S.me.id, starred: !!row.starred, photos: [], created: ms(row.created_at), shares: [], link: 'restricted', linkPerm: 'view' }; S.albums.unshift(a);
-      if (ids.length) { await q(sb.from('album_photos').insert(ids.map((file_id) => ({ album_id: a.id, file_id })))); a.photos = ids.slice(); }
+      if (ids.length) { await q(sb.from('shelf_album_photos').insert(ids.map((file_id) => ({ album_id: a.id, file_id })))); a.photos = ids.slice(); }
       UI.sel.clear();
       if (V) { refreshViewer(); render(); toast(`Created “${v}” with 1 photo`); }
       else { go('#/photos/album/' + a.id); toast(ids.length ? `Created “${v}” with ${ids.length} ${ids.length === 1 ? 'photo' : 'photos'}` : `Created “${v}”. Add some photos.`); }
@@ -2129,12 +2130,12 @@ function newAlbum(ids = []) {
 async function starAlbum(aid) {
   const a = albumOf(aid); if (!a) return; if (!ownAlbum(a)) return toast('Only the owner can star this');
   const v = !a.starred; a.starred = v; render();
-  try { const rows = await q(sb.from('albums').update({ starred: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to change this'); toast(v ? `Added “${a.name}” to Starred` : `Removed “${a.name}” from Starred`); }
+  try { const rows = await q(sb.from('shelf_albums').update({ starred: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to change this'); toast(v ? `Added “${a.name}” to Starred` : `Removed “${a.name}” from Starred`); }
   catch (e) { a.starred = !v; render(); fail(e, 'Couldn’t save'); }
 }
 function leaveAlbum(a) {
   confirmDialog({ title: 'Remove shared album?', text: `You’ll lose access to “${a.name}”. To get it back, ${personName(a.owner)} has to share it again.`, ok: 'Remove', run: async () => {
-    try { for (const v of a.via || []) await q(sb.from('shares').delete().eq('id', v.id)); await loadAll(); go('#/photos/albums'); render(); toast(`Removed “${a.name}”`); }
+    try { for (const v of a.via || []) await q(sb.from('shelf_shares').delete().eq('id', v.id)); await loadAll(); go('#/photos/albums'); render(); toast(`Removed “${a.name}”`); }
     catch (e) { fail(e, 'Couldn’t remove it'); }
   } });
 }
@@ -2155,14 +2156,14 @@ function albumActions(aid, at) {
     { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
     { sep: true },
     { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted${pubOf(a) ? ' and its public link stops working' : ''}. The photos stay in your library.`, ok: 'Delete album', run: async () => {
-      try { await q(sb.from('albums').delete().eq('id', a.id)); S.albums.splice(S.albums.indexOf(a), 1); go('#/photos/albums'); toast(`Deleted album “${a.name}”`); } catch (e) { fail(e, 'Couldn’t delete the album'); }
+      try { await q(sb.from('shelf_albums').delete().eq('id', a.id)); S.albums.splice(S.albums.indexOf(a), 1); go('#/photos/albums'); toast(`Deleted album “${a.name}”`); } catch (e) { fail(e, 'Couldn’t delete the album'); }
     } }) },
   ]);
 }
 function renameAlbum(a) {
   promptDialog({ title: 'Rename album', label: 'Album name', value: a.name, ok: 'Rename', run: async (v) => {
       const old = a.name; a.name = v; render();
-      try { const rows = await q(sb.from('albums').update({ name: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to rename this'); toast(`Renamed to “${v}”`); } catch (e) { a.name = old; render(); fail(e, 'Couldn’t rename'); }
+      try { const rows = await q(sb.from('shelf_albums').update({ name: v }).eq('id', a.id).select('id')); if (!rows.length) throw new Error('You don’t have permission to rename this'); toast(`Renamed to “${v}”`); } catch (e) { a.name = old; render(); fail(e, 'Couldn’t rename'); }
     } });
 }
 function addPhotosDialog(aid) {
@@ -2223,7 +2224,7 @@ const PUB = { list: null, loading: null, gen: 0 };
 function loadPub() {
   if (!PUB.loading) {
     const g = PUB.gen;
-    PUB.loading = q(sb.rpc('public_link_list')).then((r) => {
+    PUB.loading = q(sb.rpc('shelf_public_link_list')).then((r) => {
       if (g !== PUB.gen) return 'again';
       const strip = (k, v) => (k === '_days' ? undefined : v), before = JSON.stringify(PUB.list, strip), keep = new Map((PUB.list || []).map((l) => [l.id, l._days]));
       PUB.list = (r || []).map((l) => (keep.get(l.id) != null ? { ...l, _days: keep.get(l.id) } : l)); return before !== JSON.stringify(PUB.list, strip);
@@ -2303,7 +2304,7 @@ async function pubAction(x, pub, t, redraw) {
     pub.confirm = false;
     PUB.gen++; const i = (PUB.list || []).indexOf(l); if (i > -1) PUB.list.splice(i, 1);
     redraw(); render(); if (SET) drawSettings();
-    try { await q(sb.rpc('public_link_revoke', { p_id: l.id })); toast('Link turned off'); }
+    try { await q(sb.rpc('shelf_public_link_revoke', { p_id: l.id })); toast('Link turned off'); }
     catch (e) { fail(e, 'Couldn’t turn off the link'); }
     return pubSettle(redraw);
   }
@@ -2317,9 +2318,9 @@ async function pubAction(x, pub, t, redraw) {
     pub.creating = true; redraw();
     try {
       const d = pub.draft, exp = d.days ? expIn(d.days) : null;
-      const r = await q(sb.rpc('public_link_create', { p_type: pubType(x), p_id: x.id, p_kind: 'view', p_expires_at: exp }));
+      const r = await q(sb.rpc('shelf_public_link_create', { p_type: pubType(x), p_id: x.id, p_kind: 'view', p_expires_at: exp }));
       const lim = { allow_download: !d.dl, allow_copy: !d.copy, allow_print: !d.print };
-      if (d.dl || d.copy || d.print) await q(sb.rpc('public_link_update', { p_id: r.id, p_patch: lim }));
+      if (d.dl || d.copy || d.print) await q(sb.rpc('shelf_public_link_update', { p_id: r.id, p_patch: lim }));
       PUB.gen++; (PUB.list = PUB.list || []).unshift({ id: r.id, kind: 'view', item_type: pubType(x), item_id: x.id, item_name: x.name, item_kind: x.mime || '', item_trashed: false, token: r.token, ...lim, expires_at: exp, _days: d.days, created_at: new Date().toISOString() });
       copy(pubUrl({ token: r.token }), 'Link created and copied');
     } catch (e) { fail(e, 'Couldn’t create the link'); }
@@ -2334,7 +2335,7 @@ async function pubAction(x, pub, t, redraw) {
   else return;
   const old = { ...l }; PUB.gen++; Object.assign(l, patch); if (days != null) l._days = days; redraw(); // show it now
   try {
-    await q(sb.rpc('public_link_update', { p_id: l.id, p_patch: patch }));
+    await q(sb.rpc('shelf_public_link_update', { p_id: l.id, p_patch: patch }));
     if (LIM[f]) toast({ dl: l[LIM[f]] ? 'Downloads allowed for this link' : 'This link is view only now', copy: l[LIM[f]] ? 'Copying allowed on this link' : 'Copying discouraged on this link', print: l[LIM[f]] ? 'Print button shown on this link' : 'Print button hidden on this link' }[f]);
     else toast(l.expires_at ? `Link works through ${fmtDay(l.expires_at)}` : 'The link no longer expires');
   } catch (e) { Object.assign(l, old); fail(e, 'Couldn’t change the link'); }
@@ -2345,7 +2346,7 @@ function pubRevoke(l, after) {
     run: async () => {
       PUB.gen++; const i = (PUB.list || []).indexOf(l); if (i > -1) PUB.list.splice(i, 1);
       if (after) after(); render(); if (SET) drawSettings();
-      try { await q(sb.rpc('public_link_revoke', { p_id: l.id })); toast('Link turned off'); }
+      try { await q(sb.rpc('shelf_public_link_revoke', { p_id: l.id })); toast('Link turned off'); }
       catch (e) { fail(e, 'Couldn’t turn off the link'); }
       pubSettle(after || (() => {}));
     } });
@@ -2415,7 +2416,7 @@ async function uploadOne(u) {
   let row = null;
   try {
     const mime = u.file.type || ({ mov: 'video/quicktime', mp4: 'video/mp4', m4v: 'video/x-m4v', heic: 'image/heic', heif: 'image/heif', webm: 'video/webm' })[(u.name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream';
-    row = await q(sb.from('files').insert({ id: crypto.randomUUID(), folder_id: u.lib === 'photos' ? null : dbParent(u.dest), library: u.lib === 'photos' ? 'photos' : 'drive', name: u.name.slice(0, 255), size: u.size, mime }).select().single());
+    row = await q(sb.from('shelf_files').insert({ id: crypto.randomUUID(), folder_id: u.lib === 'photos' ? null : dbParent(u.dest), library: u.lib === 'photos' ? 'photos' : 'drive', name: u.name.slice(0, 255), size: u.size, mime }).select().single());
     if (u.state === 'canceled') throw new Error('Canceled');
     const headers = await authHeaders();
     await new Promise((res, rej) => {
@@ -2432,7 +2433,7 @@ async function uploadOne(u) {
     const kind = kindOf(u.name, mime);
     const fields = { ready: true };
     if (kind === 'image') { const [w, h] = await readImageSize(u.file); if (w) { fields.width = w; fields.height = h; } }
-    const done = await q(sb.from('files').update(fields).eq('id', row.id).select().single());
+    const done = await q(sb.from('shelf_files').update(fields).eq('id', row.id).select().single());
     const x = fromFile(done); x.parent = x.lib === 'photos' ? null : u.dest; S.items[x.id] = x; u.itemId = x.id;
     if (kind === 'image') { if (isHeicName(x)) heicFromUpload(x, u.file); else thumbFromFile(x, u.file); }
     else if (docThumbable(x)) thumbFromFile(x, u.file); // a document's first page, from the file on this device
@@ -2442,13 +2443,13 @@ async function uploadOne(u) {
     // Uploaded from inside an album: it lands in Photos and in that album, in one step
     if (u.album && x.lib === 'photos') {
       const a = S.albums.find((y) => y.id === u.album);
-      if (a) { try { await q(sb.from('album_photos').insert({ album_id: a.id, file_id: x.id })); if (!a.photos.includes(x.id)) a.photos.push(x.id); } catch (e) { toast(`“${u.name}” is in Photos, but couldn’t be added to “${a.name}”`); } }
+      if (a) { try { await q(sb.from('shelf_album_photos').insert({ album_id: a.id, file_id: x.id })); if (!a.photos.includes(x.id)) a.photos.push(x.id); } catch (e) { toast(`“${u.name}” is in Photos, but couldn’t be added to “${a.name}”`); } }
     }
     u.state = 'done'; u.loaded = u.size;
     renderSide(); renderContent();
   } catch (e) {
     if (u.state !== 'canceled') { u.state = 'error'; u.err = errMsg(e); }
-    if (row) { try { await q(sb.storage.from(BUCKET).remove([row.storage_path])); } catch (er) {} try { await q(sb.from('files').delete().eq('id', row.id)); } catch (er) {} }
+    if (row) { try { await q(sb.storage.from(BUCKET).remove([row.storage_path])); } catch (er) {} try { await q(sb.from('shelf_files').delete().eq('id', row.id)); } catch (er) {} }
   }
   u.xhr = null;
   if (!UI.uploads.some((y) => y.state === 'up' || y.state === 'queued')) refreshUsage();
@@ -2621,7 +2622,7 @@ async function saveSettings() {
   if (!name) { toast('Display name can’t be empty'); return false; }
   const btn = SET && SET.wrap.querySelector('[data-s="save"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   if (name !== S.me.name) {
-    try { await q(sb.from('profiles').update({ display_name: name }).eq('id', S.me.id)); }
+    try { await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id)); }
     catch (e) { fail(e, 'Couldn’t save settings'); if (SET) syncBar(); return false; }
     S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
   }
@@ -2706,8 +2707,8 @@ async function loadConnections() {
   CONN.loading = true; CONN.err = '';
   try {
     const [g, l, o] = await Promise.all([
-      q(sb.from('mcp_grants').select('client_id,client_name,can_read,can_write,can_delete,granted_at,revoked_at,last_used_at').order('granted_at', { ascending: false })),
-      q(sb.from('mcp_audit').select('*').order('created_at', { ascending: false }).limit(30)),
+      q(sb.from('shelf_mcp_grants').select('client_id,client_name,can_read,can_write,can_delete,granted_at,revoked_at,last_used_at').order('granted_at', { ascending: false })),
+      q(sb.from('shelf_mcp_audit').select('*').order('created_at', { ascending: false }).limit(30)),
       (sb.auth.oauth && sb.auth.oauth.listGrants ? sb.auth.oauth.listGrants().catch((e) => ({ error: e })) : Promise.resolve({ error: 'unavailable' })),
     ]);
     CONN.grants = g; CONN.log = l.filter((x) => !(x.tool === 'begin_upload' && x.result === 'ok'));
@@ -2941,7 +2942,7 @@ function settingsClick(e) {
       try {
         for (const cid of ids) {
           if (sb.auth.oauth && sb.auth.oauth.revokeGrant) { try { await sb.auth.oauth.revokeGrant({ clientId: cid }); } catch (er) { console.warn('revokeGrant', er); } }
-          await q(sb.from('mcp_grants').update({ revoked_at: new Date().toISOString() }).eq('user_id', S.me.id).eq('client_id', cid));
+          await q(sb.from('shelf_mcp_grants').update({ revoked_at: new Date().toISOString() }).eq('user_id', S.me.id).eq('client_id', cid));
         }
         toast(`${label} was disconnected`);
       } catch (er) { fail(er, `Couldn’t disconnect ${label}`); }
@@ -2981,7 +2982,7 @@ function scopeMenu(b) {
     if (lvl === cur) return;
     const row = { can_read: true, can_write: lvl >= 2, can_delete: lvl >= 3 };
     try {
-      for (const cid of ids) await q(sb.from('mcp_grants').update(row).eq('user_id', S.me.id).eq('client_id', cid).is('revoked_at', null));
+      for (const cid of ids) await q(sb.from('shelf_mcp_grants').update(row).eq('user_id', S.me.id).eq('client_id', cid).is('revoked_at', null));
       CONN.grants.forEach((x) => { if (ids.includes(x.client_id)) Object.assign(x, row); });
       toast(`${label} can now ${lvl === 1 ? 'only read your Drive' : 'read and change files, but not delete'}`); drawSettings();
     } catch (e) { fail(e, `Couldn’t change ${label}’s access`); loadConnections(); }
@@ -3064,7 +3065,7 @@ async function maybeConsent() {
   const name = String((d.client && (d.client.name || d.client.client_name)) || 'Unknown application').slice(0, 80);
   let host = 'Unspecified redirect'; try { host = new URL(d.redirect_uri).host; } catch (e) {}
   let pref = {};
-  try { pref = (await q(sb.from('mcp_grants').select('can_read,can_write,can_delete').eq('client_id', cid).is('revoked_at', null).maybeSingle())) || {}; } catch (e) {}
+  try { pref = (await q(sb.from('shelf_mcp_grants').select('can_read,can_write,can_delete').eq('client_id', cid).is('revoked_at', null).maybeSingle())) || {}; } catch (e) {}
   const perm = { read: pref.can_read !== false, write: !!pref.can_write, del: !!pref.can_delete };
   const ai = aiFor(name);
   let done = false;
@@ -3099,7 +3100,7 @@ async function maybeConsent() {
       allow.onclick = async () => {
         allow.disabled = deny.disabled = true; err.textContent = '';
         try {
-          await q(sb.from('mcp_grants').upsert({ user_id: S.me.id, client_id: cid, client_name: name, can_read: perm.read, can_write: perm.write, can_delete: perm.del, revoked_at: null, granted_at: new Date().toISOString() }, { onConflict: 'user_id,client_id' }));
+          await q(sb.from('shelf_mcp_grants').upsert({ user_id: S.me.id, client_id: cid, client_name: name, can_read: perm.read, can_write: perm.write, can_delete: perm.del, revoked_at: null, granted_at: new Date().toISOString() }, { onConflict: 'user_id,client_id' }));
           const r = await sb.auth.oauth.approveAuthorization(id); if (r.error) throw r.error;
           if (!r.data || !r.data.redirect_url) throw Error('Approval did not return a client redirect');
           done = true; CONN.loaded = false;
@@ -3151,14 +3152,14 @@ const ACT = {
   'sel-fav': async () => {
     const xs = [...UI.sel].map(it).filter(mine); const allFav = xs.every((x) => x.starred); UI.sel.clear();
     xs.forEach((x) => { x.starred = !allFav; }); render();
-    try { await q(sb.from('files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(allFav ? `Removed ${xs.length} from Starred` : `Added ${xs.length} to Starred`); }
+    try { await q(sb.from('shelf_files').update({ starred: !allFav }).in('id', xs.map((x) => x.id))); toast(allFav ? `Removed ${xs.length} from Starred` : `Added ${xs.length} to Starred`); }
     catch (e) { xs.forEach((x) => { x.starred = allFav; }); render(); fail(e, 'Couldn’t save'); }
   },
   'sel-del': async () => {
     const xs = [...UI.sel].map(it).filter(mine); UI.sel.clear(); const at = new Date().toISOString();
     xs.forEach((x) => { x.trashed = true; x.trashedAt = Date.now(); }); render();
-    const undo = async () => { xs.forEach((x) => { x.trashed = false; }); render(); try { await q(sb.from('files').update({ trashed_at: null }).in('id', xs.map((x) => x.id))); } catch (e) { fail(e, 'Couldn’t restore'); sync(); } };
-    try { await q(sb.from('files').update({ trashed_at: at }).in('id', xs.map((x) => x.id))); toast(`Moved ${xs.length} ${xs.length === 1 ? 'photo' : 'photos'} to Trash`, undo); }
+    const undo = async () => { xs.forEach((x) => { x.trashed = false; }); render(); try { await q(sb.from('shelf_files').update({ trashed_at: null }).in('id', xs.map((x) => x.id))); } catch (e) { fail(e, 'Couldn’t restore'); sync(); } };
+    try { await q(sb.from('shelf_files').update({ trashed_at: at }).in('id', xs.map((x) => x.id))); toast(`Moved ${xs.length} ${xs.length === 1 ? 'photo' : 'photos'} to Trash`, undo); }
     catch (e) { xs.forEach((x) => { x.trashed = false; }); render(); fail(e, 'Couldn’t move to Trash'); }
   },
   'sel-unalbum': () => { const a = albumOf(UI.route.album); const ids = [...UI.sel]; UI.sel.clear(); removeFromAlbum(a, ids); },
@@ -3244,7 +3245,7 @@ let AUTH = null;
 function authMsg(e) {
   const m = errMsg(e);
   // Supabase gives the same answer for a wrong password and an unknown email, on purpose, so nobody can probe which emails have accounts
-  if (/invalid login credentials/i.test(m)) return 'That email and password don’t match a Shelf account. Check the password, or that this email has an account.';
+  if (/invalid login credentials/i.test(m)) return 'That email and password don’t match an account. Check the password, or that this email has an account.';
   if (/email not confirmed/i.test(m)) return 'This account isn’t confirmed yet. Ask the Shelf owner to confirm it, or open the confirmation email, then sign in.';
   if (/user is banned|banned/i.test(m)) return 'This account has been turned off. Ask the Shelf owner.';
   if (/signups? not allowed|signup is disabled/i.test(m)) return 'Shelf accounts are created by the owner. Ask them for one.';
@@ -3252,42 +3253,111 @@ function authMsg(e) {
   if (/rate limit|too many/i.test(m)) return 'Too many tries. Wait a minute and try again.';
   return m;
 }
+// Sign-in screen: Daylight's layout and auth setup (same Supabase project, same account). Form on the left, one quiet picture
+// on the right; switching between sign in / reset / new password only replaces the form, never the shell.
+// Private app: no sign-up anywhere. Google sign-in goes through Supabase (signInWithOAuth, PKCE); the provider's on/off state
+// is read from the project's public /auth/v1/settings first, so a provider that isn't set up says so instead of an error page.
+const G_COLOR = '<svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.9-.1-1.5-.3-2.2H12v4.3h6.5c-.1 1.1-.8 2.7-2.4 3.8l3.7 2.9c2.3-2.1 3.7-5.2 3.7-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.7-2.9c-1 .7-2.4 1.2-4.2 1.2-3.2 0-5.9-2.1-6.8-5l-3.9 3C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.2 14.4c-.2-.7-.4-1.5-.4-2.4s.1-1.7.4-2.4l-3.9-3C.5 8.2 0 10 0 12s.5 3.8 1.3 5.4l3.9-3z"/><path fill="#EA4335" d="M12 4.7c1.8 0 3 .8 3.7 1.4l3.3-3.2C17.9 1.1 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.6l3.9 3c.9-2.8 3.6-4.9 6.8-4.9z"/></svg>';
+const OAUTH_PENDING = 'shelf.oauthPending';
+const AUTH_MARK = '<span class="auth-mark-img" aria-hidden="true"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span>';
+let authFlash = '';
+// A Google round trip that failed or was abandoned comes back here with a plain message; the form stays usable.
+(function oauthReturn() {
+  try {
+    const qs = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const failed = !!(qs.get('error') || h.get('error') || qs.get('error_code') || h.get('error_code'));
+    const pending = sessionStorage.getItem(OAUTH_PENDING), ok = !!(qs.get('code') || h.get('access_token'));
+    if (pending) sessionStorage.removeItem(OAUTH_PENDING);
+    if (failed) history.replaceState(null, '', location.pathname);
+    if (failed || (pending && !ok)) authFlash = 'Google sign-in didn’t go through. Try again, or use your email and password.';
+  } catch (e) {}
+})();
+async function providerOn(name) {
+  try { const r = await fetch(`${SB_URL}/auth/v1/settings`, { headers: { apikey: SB_KEY } }); if (!r.ok) return true; const j = await r.json(); return !j || !j.external || j.external[name] !== false; }
+  catch (e) { return true; }
+}
+function authArt() {
+  const rows = [62, 44, 54].map((w, i) => `<div class="auth-art-row"><span class="auth-art-fold${i === 0 ? ' on' : ''}">${ic('drive')}</span><span class="auth-art-bar" style="width:${w}%"></span></div>`).join('');
+  const tiles = Array.from({ length: 8 }, (_, i) => `<div class="auth-art-tile${i === 2 ? ' on' : ''}"></div>`).join('');
+  return `<div class="auth-art"><div class="auth-art-float"><div class="auth-art-card"><p class="auth-art-label">Drive</p>${rows}<p class="auth-art-label">Photos</p><div class="auth-art-grid">${tiles}</div></div></div>
+    <p class="auth-art-tag"><b>Your Drive and Photos, one calm place.</b><span>Files, folders and photos, private to you. One account with Daylight.</span></p></div>`;
+}
+function authPill(id, label, input, eye) {
+  return `<div class="auth-field"><div class="auth-pill" data-pill-for="${id}"><label class="auth-pill-label" for="${id}">${label}</label>${input}${eye ? `<button type="button" class="auth-eye" data-eye="${id}" aria-label="Show password" title="Show password">${ic('eye')}</button>` : ''}</div></div>`;
+}
+function authInner(mode, note) {
+  const flash = (txt, kind = 'error') => txt ? `<div class="auth-msg is-${kind}" role="${kind === 'error' ? 'alert' : 'status'}"><span class="m-ic">${ic(kind === 'error' ? 'info' : 'check')}</span><span>${esc(txt)}</span></div>` : '';
+  const head = (h, sub) => `<div class="auth-mark">${AUTH_MARK}</div><h1 class="auth-headline">${h}</h1>${sub ? `<p class="auth-subline">${esc(sub)}</p>` : ''}`;
+  const email = authPill('au-email', 'Email', '<input class="auth-pill-input" id="au-email" type="email" autocomplete="email" inputmode="email" placeholder="Email address" required>');
+  if (mode === 'sent') return head('Check your email') + `<div class="auth-sent"><span class="auth-sent-ic">${ic('check')}</span><p>${esc(note)}</p></div><button type="button" class="auth-primary" data-mode="in">Back to sign in</button>`;
+  if (mode === 'nomember') return head('No Shelf here yet', '') + `<div class="auth-sent"><p>You’re signed in as <b>${esc(note)}</b>, but this account doesn’t have a Shelf. Ask the Shelf owner, or sign in with a different account.</p></div><button type="button" class="auth-primary" data-signout>Sign out</button>`;
+  if (mode === 'reset') return head('Forgot password?', 'Enter the email for your account and we’ll send you a link to reset it.') + `<div class="auth-fields">${email}</div><div class="auth-err" id="au-err" role="alert"></div><button type="submit" class="auth-primary">Send reset link</button><div class="auth-back-row"><button type="button" class="auth-back" data-mode="in">Back to sign in</button></div>`;
+  if (mode === 'newpw') return head('Set a new password', 'At least 8 characters.') + `<div class="auth-fields">${authPill('au-pw', 'New password', '<input class="auth-pill-input" id="au-pw" type="password" autocomplete="new-password" minlength="8" placeholder="Create a new password" required>', true)}</div><div class="auth-err" id="au-err" role="alert">${esc(note)}</div><button type="submit" class="auth-primary">Save password</button>`;
+  const linkNote = localStorage.getItem(LINK_KEY) ? 'Sign in to open the item that was shared with you.' : '';
+  const f = note || authFlash; authFlash = '';
+  return head('Sign in', linkNote) + `<div class="auth-fields">${email}${authPill('au-pw', 'Password', '<input class="auth-pill-input" id="au-pw" type="password" autocomplete="current-password" placeholder="Your password" required>', true)}</div>
+    <div class="auth-err" id="au-err" role="alert"></div>
+    <button type="submit" class="auth-primary">Log in</button>
+    <div class="auth-forgot-row"><button type="button" class="auth-forgot" data-mode="reset">Forgot password?</button></div>
+    ${flash(f)}
+    <div class="auth-methods"><div class="auth-divider"><span>or</span></div><button type="button" class="auth-social" data-google><span class="auth-social-ic">${G_COLOR}</span><span>Continue with Google</span></button></div>`;
+}
 function showAuth(mode = 'in', note = '') {
   closeMenu(); layers.slice().reverse().forEach((l) => l.close());
-  if (!AUTH) { AUTH = document.createElement('div'); AUTH.className = 'signed-out'; AUTH.setAttribute('role', 'dialog'); AUTH.setAttribute('aria-modal', 'true'); AUTH.setAttribute('aria-label', 'Sign in to Shelf'); document.body.appendChild(AUTH); }
-  const linkNote = localStorage.getItem(LINK_KEY) ? 'Sign in to open the item that was shared with you.' : '';
-  const t = { in: ['Sign in to Shelf', linkNote || 'Your Drive and Photos, in one place.'], reset: ['Reset your password', 'We’ll email you a link to choose a new one.'], newpw: ['Choose a new password', 'At least 8 characters.'], sent: ['Check your email', note], loading: ['', ''] }[mode];
-  AUTH.dataset.mode = mode;
   if (mode === 'loading') { showBoot(); return; }
-  AUTH.innerHTML = `<form class="so-card auth" novalidate>${BRAND}<h1>${t[0]}</h1><p>${esc(t[1])}</p>
-    ${mode === 'sent' ? `<button type="button" class="btn primary wide" data-mode="in">Back to sign in</button>` : `
-    ${mode !== 'newpw' ? `<label class="field-l" for="au-email">Email</label><input id="au-email" class="inp" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required>` : ''}
-    ${mode === 'in' || mode === 'newpw' ? `<label class="field-l" for="au-pw">Password</label><input id="au-pw" class="inp" type="password" autocomplete="${mode === 'in' ? 'current-password' : 'new-password'}" minlength="8" required ${mode !== 'in' ? 'placeholder="At least 8 characters"' : ''}>` : ''}
-    <div class="err" id="au-err" role="alert">${esc(note)}</div>
-    <button type="submit" class="btn primary wide">${{ in: 'Sign in', reset: 'Send reset link', newpw: 'Save password' }[mode]}</button>
-    ${mode === 'in' ? `<button type="button" class="link-btn" data-mode="reset">Forgot password?</button>
-      <div class="or"><span>or</span></div>
-      <button type="button" class="btn wide" data-google>${G_IC}Continue with Google</button>` : ''}
-    ${mode === 'reset' ? `<p class="switch">Remembered it? <button type="button" class="link-btn" data-mode="in">Sign in</button></p>` : ''}`}
-  </form>`;
-  const f = AUTH.querySelector('form'), err = AUTH.querySelector('#au-err');
-  AUTH.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { const em = AUTH.querySelector('#au-email'); const v = em ? em.value : ''; showAuth(b.dataset.mode); const n = AUTH.querySelector('#au-email'); if (n && v) n.value = v; }; });
-  const gb = AUTH.querySelector('[data-google]'); if (gb) gb.onclick = () => toast('Google sign-in isn’t available yet. Use your email for now.');
+  let first = false;
+  if (!AUTH) {
+    first = true;
+    AUTH = document.createElement('div'); AUTH.className = 'signed-out auth-screen is-enter'; AUTH.setAttribute('role', 'dialog'); AUTH.setAttribute('aria-modal', 'true'); AUTH.setAttribute('aria-label', 'Sign in to Shelf');
+    AUTH.innerHTML = `<section class="auth-form-panel"><div class="auth-topbar"><span class="auth-brand">${AUTH_MARK}<span class="auth-wordmark">Shelf</span></span><button type="button" class="auth-theme-btn" data-theme-toggle></button></div>
+      <form class="auth-form-wrap" novalidate><div class="auth-form-inner"></div></form></section>
+      <aside class="auth-visual-panel" aria-hidden="true"><span class="auth-visual-word">Shelf</span>${authArt()}</aside>`;
+    document.body.appendChild(AUTH);
+    const tb = AUTH.querySelector('[data-theme-toggle]');
+    const paintTb = () => { const dk = document.documentElement.dataset.theme !== 'light'; tb.innerHTML = ic(dk ? 'sun' : 'moon'); tb.title = tb.ariaLabel = dk ? 'Switch to light theme' : 'Switch to dark theme'; };
+    paintTb(); tb.onclick = () => { CFG.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; saveCfg(); applyCfg(CFG); paintTb(); };
+    setTimeout(() => AUTH && AUTH.classList.remove('is-enter'), 900);
+  }
+  AUTH.dataset.mode = mode;
+  const f = AUTH.querySelector('form'), inner = AUTH.querySelector('.auth-form-inner');
+  const keep = (AUTH.querySelector('#au-email') || {}).value || '';
+  inner.innerHTML = authInner(mode, note);
+  const em = AUTH.querySelector('#au-email'); if (em && keep) em.value = keep;
+  const err = AUTH.querySelector('#au-err') || { textContent: '' };
+  const btns = () => $$('.auth-primary, .auth-social', AUTH);
+  const busy = (on) => btns().forEach((b) => { b.disabled = on; });
+  AUTH.querySelectorAll('[data-pill-for]').forEach((p) => { p.onclick = (e) => { if (!e.target.closest('button')) p.querySelector('input').focus(); }; });
+  AUTH.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => showAuth(b.dataset.mode); });
+  AUTH.querySelectorAll('[data-eye]').forEach((b) => { b.onclick = () => { const i = AUTH.querySelector('#' + b.dataset.eye), show = i.type === 'password'; i.type = show ? 'text' : 'password'; b.ariaLabel = b.title = show ? 'Hide password' : 'Show password'; b.classList.toggle('on', show); i.focus(); }; });
+  const so = AUTH.querySelector('[data-signout]'); if (so) so.onclick = () => { busy(true); sb.auth.signOut().catch(() => {}).finally(() => busy(false)); };
+  const gb = AUTH.querySelector('[data-google]');
+  if (gb) gb.onclick = async () => {
+    err.textContent = ''; busy(true);
+    try {
+      if (!(await providerOn('google'))) { busy(false); err.textContent = 'Google sign-in isn’t turned on yet. Use your email and password for now.'; return; }
+      try { sessionStorage.setItem(OAUTH_PENDING, String(Date.now())); } catch (e) {}
+      const m = location.hash.match(/^#\/s\/([^/]+)/); if (m) localStorage.setItem(LINK_KEY, decodeURIComponent(m[1]));
+      await q(sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appUrl() } }));
+      setTimeout(() => { if (gb.isConnected) busy(false); }, 6000); // the browser is on its way to Google
+    } catch (e) { busy(false); err.textContent = 'We couldn’t start Google sign-in. Please try again.'; }
+  };
   f.onsubmit = async (e) => {
     e.preventDefault(); err.textContent = '';
+    if (mode === 'sent' || mode === 'nomember') return;
     const email = (AUTH.querySelector('#au-email') || {}).value?.trim().toLowerCase(), pw = (AUTH.querySelector('#au-pw') || {}).value || '';
     if (mode !== 'newpw' && !EMAIL_RE.test(email || '')) { err.textContent = 'Enter a valid email address'; return; }
     if (mode === 'newpw' && pw.length < 8) { err.textContent = 'Use at least 8 characters'; return; }
     if (mode === 'in' && !pw) { err.textContent = 'Enter your password'; return; }
-    const btn = f.querySelector('[type=submit]'); btn.disabled = true; const lbl = btn.textContent; btn.textContent = 'One moment…';
+    const btn = f.querySelector('[type=submit]'); busy(true); const lbl = btn.textContent; btn.textContent = 'One moment…';
     try {
       if (mode === 'in') { await q(sb.auth.signInWithPassword({ email, password: pw })); }
-      else if (mode === 'reset') { await q(sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })); return showAuth('sent', `If ${email} has a Shelf account, a reset link is on its way.`); }
+      else if (mode === 'reset') { await q(sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })); return showAuth('sent', `If ${email} has an account, a link to reset the password is on its way. It can take a minute to arrive.`); }
       else if (mode === 'newpw') { await q(sb.auth.updateUser({ password: pw })); hideAuth(); toast('Password updated'); if (!UI.loaded) enterApp((await sb.auth.getUser()).data.user); }
     } catch (ex) { err.textContent = authMsg(ex); }
-    if (btn.isConnected) { btn.disabled = false; btn.textContent = lbl; }
+    if (btn.isConnected) { busy(false); btn.textContent = lbl; }
   };
-  setTimeout(() => { const i = AUTH && AUTH.querySelector('input'); if (i) i.focus(); }, 30);
+  window.addEventListener('pageshow', () => { if (AUTH) busy(false); }, { once: true });
+  setTimeout(() => { const i = AUTH && AUTH.querySelector('input'); if (i && !first) i.focus(); else if (i && matchMedia('(min-width: 900px)').matches) i.focus(); }, 30);
 }
 function hideAuth(now) { if (!AUTH) return; const a = AUTH; AUTH = null; if (now || calmMotion()) return a.remove(); a.classList.add('out'); setTimeout(() => a.remove(), 220); }
 const recovering = () => !!AUTH && AUTH.dataset.mode === 'newpw';
@@ -3358,11 +3428,16 @@ async function enterApp(user) {
   let known = warm;
   if (warm) { S.me.warm = false; S.me.email = user.email || S.me.email; }
   else { clearData(); S.me = { id: user.id, email: user.email || '', name: '' }; known = useBoot(user.id); }
+  // Shared login: any account on the project can sign in, but only accounts with a Shelf (a row in shelf_profiles) get one.
+  // Asked before your files load; the server enforces the same rule on every table and bucket.
+  const memberP = Promise.resolve(sb.rpc('shelf_is_member')).then((r) => (r && !r.error ? r.data !== false : true), () => true);
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   const pend = localStorage.getItem(LINK_KEY); if (pend) { localStorage.removeItem(LINK_KEY); if (!/^#\/s\//.test(location.hash)) history.replaceState(null, '', '#/s/' + pend); }
   // First visit on this device: keep the clean loading screen until your name and files are here
   if (!recovering()) { showBoot(); hideAuth(true); }
   if (known && await paintWarm(user.id)) { if (S.me.id !== user.id) return; if (!recovering()) hideBoot(); }
+  if (!(await memberP)) { if (S.me.id !== user.id) return; const em = user.email || ''; clearData(); showAuth('nomember', em); hideBoot(); return; }
+  if (S.me.id !== user.id) return;
   let fresh;
   try { [fresh] = await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
   catch (e) {
@@ -3381,10 +3456,10 @@ async function enterApp(user) {
 // Uploads that never finished (closed tab, lost connection) leave a placeholder row: tidy up your own after a day
 async function cleanupStale() {
   try {
-    const old = await q(sb.from('files').select('id,storage_path').eq('owner', S.me.id).eq('ready', false).lt('created_at', new Date(Date.now() - 864e5).toISOString()));
+    const old = await q(sb.from('shelf_files').select('id,storage_path').eq('owner', S.me.id).eq('ready', false).lt('created_at', new Date(Date.now() - 864e5).toISOString()));
     if (!old.length) return;
     await sb.storage.from(BUCKET).remove(old.map((r) => r.storage_path));
-    await q(sb.from('files').delete().in('id', old.map((r) => r.id))); refreshUsage();
+    await q(sb.from('shelf_files').delete().in('id', old.map((r) => r.id))); refreshUsage();
   } catch (e) { console.warn('cleanup', e); }
 }
 function onAuth(ev, session) {
