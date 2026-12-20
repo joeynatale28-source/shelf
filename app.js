@@ -1305,7 +1305,7 @@ function crumbsHtml(id) {
 }
 function driveView(id) {
   const list = sorted(kids(id).filter(live));
-  const head = `<div class="page-head"><div class="grow">${crumbsHtml(id)}</div>${sortBtn()}</div>`;
+  const head = `<div class="page-head"><div class="grow">${crumbsHtml(id)}</div>${id === 'root' ? driveExportBtn() : ''}${sortBtn()}</div>`; // TEMP_DRIVE_EXPORT: drop driveExportBtn() when removing
   if (!list.length) return head + emptyHtml('upload', 'This folder is empty', 'Drop files here, or upload some.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-act="new-folder">${ic('folderPlus')}New folder</button>`, 'dropzone');
   return head + itemsBlock(list);
 }
@@ -1782,22 +1782,31 @@ async function download(id) {
 // Folder → .zip, built in the browser from the files you can open (stored, not compressed)
 const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function crc32(buf) { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
-function makeZip(entries) {
+// Entries: { name, data } where data is a Uint8Array or a Blob (a fetched file stays a Blob, so the browser can keep it
+// on disk; the zip is a Blob that points at those parts, nothing is copied into one big buffer). Optional time (ms).
+async function crc32Blob(b) {
+  if (!(b instanceof Blob)) return crc32(b);
+  const rd = b.stream().getReader(); let c = 0xFFFFFFFF;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; for (let i = 0; i < value.length; i++) c = CRC_T[(c ^ value[i]) & 0xFF] ^ (c >>> 8); }
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+async function makeZip(entries) {
   const enc = new TextEncoder(); const parts = [], central = []; let off = 0;
-  const dt = new Date(); const dosT = (dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1); const dosD = ((dt.getFullYear() - 1980) << 9) | ((dt.getMonth() + 1) << 5) | dt.getDate();
-  entries.forEach(({ name, data }) => {
-    const nm = enc.encode(name); const crc = crc32(data); const dir = name.endsWith('/');
+  const dos = (t) => { const dt = new Date(t || Date.now()); return [(dt.getHours() << 11) | (dt.getMinutes() << 5) | (dt.getSeconds() >> 1), (Math.max(0, dt.getFullYear() - 1980) << 9) | ((dt.getMonth() + 1) << 5) | dt.getDate()]; };
+  for (const { name, data, time } of entries) {
+    const nm = enc.encode(name); const crc = await crc32Blob(data); const dir = name.endsWith('/'); const len = data instanceof Blob ? data.size : data.length;
+    const [dosT, dosD] = dos(time);
     const h = new DataView(new ArrayBuffer(30));
     h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dosT, true); h.setUint16(12, dosD, true);
-    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+    h.setUint32(14, crc, true); h.setUint32(18, len, true); h.setUint32(22, len, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
     parts.push(new Uint8Array(h.buffer), nm, data);
     const c = new DataView(new ArrayBuffer(46));
     c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dosT, true); c.setUint16(14, dosD, true);
-    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true);
+    c.setUint32(16, crc, true); c.setUint32(20, len, true); c.setUint32(24, len, true); c.setUint16(28, nm.length, true);
     c.setUint32(38, dir ? 0x10 : 0, true); c.setUint32(42, off, true);
     central.push(new Uint8Array(c.buffer), nm);
-    off += 30 + nm.length + data.length;
-  });
+    off += 30 + nm.length + len;
+  }
   const csize = central.reduce((a, b) => a + b.length, 0);
   const e = new DataView(new ArrayBuffer(22));
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, entries.length, true); e.setUint16(10, entries.length, true); e.setUint32(12, csize, true); e.setUint32(16, off, true);
@@ -1816,9 +1825,9 @@ async function downloadZip(f) {
     for (const y of files) {
       let nm = y.name; let n = 1; while (seen.has(nm)) { const i = y.name.lastIndexOf('.'); nm = i > y.name.lastIndexOf('/') ? `${y.name.slice(0, i)} (${n})${y.name.slice(i)}` : `${y.name} (${n})`; n++; }
       seen.add(nm);
-      try { entries.push({ name: nm, data: new Uint8Array(await (await fetchObject(y.x)).arrayBuffer()) }); } catch (e) { skipped++; }
+      try { entries.push({ name: nm, data: await fetchObject(y.x), time: y.x.modified }); } catch (e) { skipped++; }
     }
-    saveBlob(makeZip(entries), f.name + '.zip');
+    saveBlob(await makeZip(entries), f.name + '.zip');
     toast(skipped ? `Downloaded “${f.name}.zip” · ${skipped} ${skipped === 1 ? 'file' : 'files'} you can’t open were left out` : `Downloaded “${f.name}.zip”`);
   } catch (e) { fail(e, 'Couldn’t make the zip'); }
 }
@@ -3023,15 +3032,65 @@ async function exportAll(btn) {
   const data = new Map(); let skipped = 0, done = 0;
   try {
     for (const j of jobs) {
-      try { const buf = new Uint8Array(await (await fetchObject(j.x)).arrayBuffer()); data.set(j.x.id, buf); entries.push({ name: j.name, data: buf }); } catch (e) { skipped++; }
+      try { const buf = await fetchObject(j.x); data.set(j.x.id, buf); entries.push({ name: j.name, data: buf, time: j.x.modified }); } catch (e) { skipped++; }
       done++; if (btn && btn.isConnected) btn.textContent = `${Math.round(done / jobs.length * 100)}%`;
     }
     links.forEach((l) => { if (data.has(l.id)) entries.push({ name: l.name, data: data.get(l.id) }); }); // album copies reuse the same bytes
-    saveBlob(makeZip(entries), 'Shelf export.zip');
+    saveBlob(await makeZip(entries), 'Shelf export.zip');
     toast(skipped ? `Exported “Shelf export.zip” · ${plural(skipped, 'file')} couldn’t be read and were left out` : 'Exported “Shelf export.zip”');
   } catch (e) { fail(e, 'Couldn’t make the export'); }
   EXPORTING = false; if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = `${ic('download')}Export all`; }
 }
+// ===== TEMPORARY: Drive "Export all" (for the move to the new database) ==========================================
+// To remove: set TEMP_DRIVE_EXPORT to false, or delete this block, the one line in driveView marked TEMP_DRIVE_EXPORT
+// and the 'drive-export' line in ACT. Nothing else uses it. Read-only: it only downloads your own files.
+// The zip holds My Drive exactly as it is: folders (empty ones too) and files with their own names at the top level,
+// no wrapper folder, Trash left out. Files are stored, not recompressed, so the bytes are the originals.
+// A name is changed only when the zip can't hold it as is: "/" or "\" in a name, or two items in one folder whose
+// names match (ignoring case, since Windows and macOS would merge them). Every change is listed when it finishes.
+const TEMP_DRIVE_EXPORT = true;
+let DRIVE_EXPORTING = false;
+async function exportDrive(btn) {
+  if (DRIVE_EXPORTING) return;
+  const files = [], dirs = [], changed = [], used = new Set();
+  const place = (prefix, name, dir) => {
+    let base = dlName(name); if (base !== name) changed.push(`${prefix}${name} → contains / or \\, saved as “${base}”`);
+    let nm = base, k = 1; const key = (n) => (prefix + n).toLowerCase();
+    while (used.has(key(nm))) { const i = base.lastIndexOf('.'); nm = !dir && i > 0 ? `${base.slice(0, i)} (${k})${base.slice(i)}` : `${base} (${k})`; k++; }
+    if (nm !== base) changed.push(`${prefix}${base} → same name as another item in that folder, saved as “${nm}”`);
+    used.add(key(nm)); return prefix + nm + (dir ? '/' : '');
+  };
+  const walk = (id, prefix) => kids(id).filter((k) => mine(k) && live(k)).sort((a, b) => a.name.localeCompare(b.name)).forEach((k) => {
+    if (k.type === 'folder') { const d = place(prefix, k.name, true); dirs.push({ name: d, time: k.modified }); walk(k.id, d); } else files.push({ x: k, name: place(prefix, k.name, false) });
+  });
+  walk('root', '');
+  if (!files.length && !dirs.length) return toast('My Drive is empty, nothing to export');
+  const total = files.reduce((a, j) => a + (j.x.size || 0), 0);
+  if (total > 2 * GB) return toast('My Drive is over 2 GB, too big to zip in the browser');
+  DRIVE_EXPORTING = true; if (btn) btn.disabled = true;
+  const label = (t) => { if (btn && btn.isConnected) btn.lastChild.textContent = t; };
+  toast(`Preparing your Drive export · ${plural(files.length, 'file')} in ${plural(dirs.length, 'folder')}, ${fmtSize(total)}`);
+  const entries = dirs.map((d) => ({ name: d.name, data: new Uint8Array(0), time: d.time })), missing = [];
+  let done = 0;
+  try {
+    for (const j of files) {
+      let blob = null;
+      for (let t = 0; t < 2 && !blob; t++) { try { const b = await fetchObject(j.x); if (j.x.size && b.size !== j.x.size) throw Error(`got ${fmtSize(b.size)}, expected ${fmtSize(j.x.size)}`); blob = b; } catch (e) { if (t) missing.push(`${j.name} → ${errMsg(e)}`); } }
+      if (blob) entries.push({ name: j.name, data: blob, time: j.x.modified });
+      label(`${Math.round(++done / files.length * 100)}%`);
+    }
+    label('Zipping…');
+    saveBlob(await makeZip(entries), 'Shelf Drive export.zip');
+    const n = files.length - missing.length;
+    if (!changed.length && !missing.length) toast(`Exported “Shelf Drive export.zip” · ${plural(n, 'file')} in ${plural(dirs.length, 'folder')}`);
+    else openDialog({ title: missing.length ? 'Some files were left out' : 'Some names were changed', cls: 'wide',
+      body: `<p>“Shelf Drive export.zip” has ${plural(n, 'file')} of ${files.length} in ${plural(dirs.length, 'folder')}. Nothing in Shelf was changed.</p>${missing.length ? `<p><b>Left out (couldn’t be read):</b></p><ul>${missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}${changed.length ? `<p><b>Renamed in the zip only:</b></p><ul>${changed.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}`,
+      foot: '<button class="btn primary" data-cancel>OK</button>' });
+  } catch (e) { fail(e, 'Couldn’t make the export'); }
+  DRIVE_EXPORTING = false; if (btn && btn.isConnected) { btn.disabled = false; label('Export all'); }
+}
+const driveExportBtn = () => TEMP_DRIVE_EXPORT ? `<button class="btn sm" data-act="drive-export" title="Download all of My Drive as one .zip, with its folders">${ic('download')}<span>Export all</span></button>` : '';
+// ===== end TEMPORARY Drive export ================================================================================
 // Trash retention (Settings → Storage, off unless you turn it on): items that have been in Trash longer than you
 // chose are deleted forever when Shelf opens. Only your own items, only ones already in Trash.
 async function autoEmptyTrash() {
@@ -3125,6 +3184,7 @@ const ACT = {
   side: () => document.body.classList.toggle('side-open'),
   layout: (b) => { UI.layout = b.dataset.v; renderContent(); },
   'new-folder': () => newFolder(),
+  'drive-export': (b) => exportDrive(b), // TEMP_DRIVE_EXPORT
   upload: (b) => uploadMenu(b),
   more: (b) => itemMenu(b.dataset.id, b),
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
