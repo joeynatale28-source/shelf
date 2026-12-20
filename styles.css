@@ -1401,3 +1401,213 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
   .mi { min-height: 44px; }
 }
 @media (max-width: 640px) { .pl-opt:has(.seg) { flex-wrap: wrap; } .pl-opt:has(.seg) .pl-t { flex: 1 0 100%; } .pl-opt .seg.chips { width: 100%; justify-content: space-between; } }
+
+/* ==============================================================================================
+   Daylight shell (Dec 20). Shelf's chrome uses Daylight's current system, measured from Daylight's own code
+   (dashboard/app.css, rendered at 1280/1440/1920 in both themes): sidebar, New pill, rows, account menu, rail,
+   top bar, buttons, menus, dialogs and Settings. Content (cards, tiles, preview) keeps its own design.
+   Values in comments are Daylight's.
+   ============================================================================================== */
+:root {
+  --ink: #E0E0E0; --ink2: #A0A0A0;                 /* Daylight text / muted (faint stays Shelf's brighter #8C8C8C for contrast) */
+  --line: #2C2C2C; --line2: #333333;               /* --line-soft / --line */
+  --side: #0F1011; --side-line: #232326; --side-hover: #191A1B; --side-sel: #232326;
+  --create-bg: #191A1B; --create-hover: #232326;
+  --surface2: #282828; --menu-bg: #282828; --menu-line: #333333; --menu-hover: #2E2E2E;
+  --dlg-bg: #232323; --set-bg: #232323; --set-rail-bg: #1E1E1E; --set-group-bg: #1E1E1E; --set-sel: #383838;
+  --btn-bg: #282828; --btn-line: #2C2C2C; --btn-hover: #2E2E2E;
+  --shadow-pop: 0 1px 2px rgba(0,0,0,.32), 0 8px 24px rgba(0,0,0,.32), 0 24px 56px rgba(0,0,0,.42);
+  --scrim: rgba(0, 0, 0, .5);
+  --dl-ease: cubic-bezier(.23, 1, .32, 1);
+  --side-w: 320px; --rail-w: 64px;
+}
+:root[data-theme="light"] {
+  --ink: #191817; --ink2: #6C6A64;
+  --line: #EBE9E3; --line2: #E1DFD8;
+  --side: #F0EFEB; --side-line: #E1DFD8; --side-hover: #E8E6E0; --side-sel: #DEDCD5;
+  --create-bg: #FFFEFA; --create-hover: #ECEBE6;
+  --surface2: #F7F6F2; --menu-bg: #FFFEFA; --menu-line: #E1DFD8; --menu-hover: #ECEBE6;
+  --dlg-bg: #FFFEFA; --set-bg: #F1F0EC; --set-rail-bg: transparent; --set-group-bg: #FFFEFA; --set-sel: #E0DED8;
+  --btn-bg: #F7F6F2; --btn-line: #EBE9E3; --btn-hover: #ECEBE6;
+  --shadow-pop: 0 1px 2px rgba(42,38,29,.06), 0 8px 24px rgba(42,38,29,.1), 0 24px 56px rgba(42,38,29,.14);
+  --scrim: rgba(30, 27, 22, .34);
+}
+.svg { stroke-width: 2; }                            /* Daylight's icons are 2px-stroke, round caps */
+.svg.lg { stroke-width: 1.75; }
+
+/* ---------- Frame ---------- */
+:root.side-rail { --side-w: var(--rail-w); }
+
+/* ---------- Sidebar ---------- */
+#side { padding: 14px 24px 12px; background: var(--side); border-right: 1px solid var(--side-line); overflow: hidden; }
+#side .side-top { flex: none; }
+#side .brand-row { display: flex; align-items: center; gap: 12px; padding: 2px 4px 12px; box-sizing: content-box; height: 38px; }
+#side .brand-home { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; text-align: left; border-radius: 12px; }
+#side .logo-tile { width: 38px; height: 38px; border-radius: 12px; overflow: hidden; display: grid; place-items: center; flex: none; margin-left: 6px; }
+#side .logo-tile img { width: 34px; height: 34px; display: block; }
+#side .brand-text { display: flex; flex-direction: column; min-width: 0; }
+#side .brand-name { font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
+#side .brand-sub { font-size: 12px; color: var(--ink2); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#side .side-collapse { width: 36px; height: 36px; color: var(--ink2); margin-right: 0; }
+#side .side-collapse:hover { background: var(--side-hover); color: var(--ink); }
+#side .side-collapse .svg { width: 16px; height: 16px; }
+/* New: Daylight's Create pill (sidebar tone, never the accent) */
+#side .create-pill { display: inline-flex; align-items: center; gap: 8px; height: 46px; margin: 4px 0 18px; padding: 0 16px 0 14px; border-radius: 22px; background: var(--create-bg); color: var(--ink); border: 1px solid var(--side-line); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-size: 14.5px; font-weight: 500; letter-spacing: .005em; transition: background var(--fast) var(--dl-ease); }
+#side .create-pill:hover, #side .create-pill[aria-expanded="true"] { background: var(--create-hover); }
+#side .create-pill > .svg { width: 20px; height: 20px; }
+#side .create-label { padding-right: 2px; }
+#side .create-chev { display: inline-grid; color: var(--ink2); margin-left: 6px; }
+#side .create-chev .svg { width: 15px; height: 15px; }
+/* Rows: fixed height, icon column, one selected fill, no edge ring */
+#side .side-scroll { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 2px; padding: 0; margin: 0 -4px; padding: 0 4px; scrollbar-width: none; }
+#side .side-scroll::-webkit-scrollbar { display: none; }
+#side .side-row { flex: none; height: 44px; min-height: 44px; padding: 9px 10px; gap: 12px; border-radius: 8px; color: var(--ink); font-size: 14px; font-weight: 400; box-shadow: none; transition: background-color 160ms var(--dl-ease), color 160ms var(--dl-ease); }
+#side .side-row > .svg { width: 18px; height: 18px; color: inherit; }
+#side .side-row:hover { background: var(--side-hover); color: var(--ink); }
+#side .side-row.sel, #side .side-row.sel:hover { background: var(--side-sel); color: var(--ink); font-weight: 600; box-shadow: none; }
+#side .side-row.sel > .svg { color: var(--ink); }
+#side .side-row .count { margin-left: auto; font-size: 12px; font-weight: 600; color: var(--ink2); }
+#side .side-row.drop-on { background: var(--side-sel); box-shadow: inset 0 0 0 1px var(--ink2); }
+/* Footer: storage meter, then the account block (pinned; only the rows above scroll) */
+#side .side-bottom { flex: none; padding-top: 6px; }
+#side .side-storage { display: grid; gap: 8px; width: 100%; padding: 10px 10px 14px; border-radius: 8px; text-align: left; transition: background-color 160ms var(--dl-ease); }
+#side .side-storage:hover { background: var(--side-hover); }
+#side .st-text { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#side .meter { height: 4px; border-radius: 999px; background: var(--side-sel); overflow: hidden; display: flex; }
+#side .meter i { background: var(--ink2); }
+#side .side-expand { display: none; }
+#side .profile-wrap { padding: 12px 0 0; margin-top: 6px; border-top: 1px solid var(--side-line); }
+#side .profile-row { display: flex; align-items: center; gap: 12px; width: 100%; height: 50px; padding: 6px 8px; border-radius: 8px; text-align: left; transition: background-color 160ms var(--dl-ease); }
+#side .profile-row:hover, #side .profile-row[aria-expanded="true"] { background: var(--side-hover); }
+#side .profile-row .av { --s: 38px; background: var(--side-sel); box-shadow: none; color: var(--ink); font-size: 12px; }
+#side .profile-row .who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+#side .profile-row .who b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#side .profile-row .who span { font-size: 12px; color: var(--ink2); line-height: 1.25; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#side .profile-row .dots { width: 36px; height: 36px; display: grid; place-items: center; color: var(--ink2); flex: none; margin-right: -4px; }
+#side .profile-row .dots .svg { width: 17px; height: 17px; }
+/* Collapsed: Daylight's 64px icon rail. Labels hide, every control keeps its tooltip (title) and its place */
+@media (min-width: 861px) {
+  :root.side-rail #side { padding: 9px 8px 10px; }
+  :root.side-rail #side .brand-row { padding: 4px 0 12px; justify-content: center; }
+  :root.side-rail #side .brand-home { flex: none; }
+  :root.side-rail #side .logo-tile { margin: 0; }
+  :root.side-rail #side :is(.brand-text, .side-collapse, .create-label, .create-chev, .side-row .lbl, .side-row .count, .side-storage, .who, .dots) { display: none; }
+  :root.side-rail #side .create-pill { width: 44px; height: 44px; padding: 0; margin: 6px 2px 16px; border-radius: 14px; justify-content: center; box-shadow: none; }
+  :root.side-rail #side .side-scroll { margin: 0; padding: 0; }
+  :root.side-rail #side .side-row { justify-content: center; padding: 9px 0; height: 46px; min-height: 46px; }
+  :root.side-rail #side .side-expand { display: flex; }
+  :root.side-rail #side .profile-wrap { border-top: 0; padding: 6px 0 0; margin: 0; }
+  :root.side-rail #side .profile-row { justify-content: center; padding: 4px 0; height: 46px; }
+}
+@media (max-width: 860px) {
+  #side { width: min(340px, 86vw); border-right: 1px solid var(--side-line); padding-top: calc(14px + var(--sat)); padding-bottom: calc(12px + var(--sab)); box-shadow: var(--shadow-pop); }
+  #side .side-collapse { display: none; }
+}
+
+/* ---------- Top bar: Daylight's 54px band, every control on one 34px baseline ---------- */
+.toolbar { min-height: 54px; padding: 10px 28px; gap: 8px; }
+.toolbar .search { height: 34px; padding: 0 6px 0 12px; background: var(--btn-bg); border: 1px solid var(--btn-line); }
+.search:hover { background: var(--btn-hover); }
+.search:focus-within { background: var(--btn-bg); border-color: var(--line2); }
+.search .svg { width: 17px; height: 17px; color: var(--ink2); }
+.search input { font-size: 14px; }
+.search kbd { border-color: var(--line2); color: var(--ink2); }
+.toolbar > .seg, .toolbar > .btn { height: 34px; }
+.toolbar .seg { padding: 2px; background: var(--btn-bg); box-shadow: inset 0 0 0 1px var(--btn-line); }
+.toolbar .seg button { height: 28px; min-width: 32px; padding: 0 8px; }
+.toolbar .seg button .svg { width: 17px; height: 17px; }
+.toolbar .btn { height: 34px; padding: 0 14px 0 12px; font-size: 14px; }
+.toolbar .icon-btn { width: 34px; height: 34px; }
+.page-head h1, .crumbs { font-size: 20px; font-weight: 650; letter-spacing: -.022em; }
+@media (max-width: 860px) { .toolbar { padding: 10px 14px 6px; } .toolbar .btn { width: 34px; padding: 0; } .page-head h1, .crumbs { font-size: 19px; } }
+
+/* ---------- Buttons: one primary (Daylight's ink pill), one secondary, one ghost ---------- */
+.btn { height: 36px; padding: 0 16px; border-radius: 999px; background: var(--btn-bg); box-shadow: inset 0 0 0 1px var(--btn-line); color: var(--ink); font-size: 14px; font-weight: 500; transition: background var(--fast) var(--dl-ease), color var(--fast) var(--dl-ease), opacity var(--fast) var(--dl-ease); }
+.btn:hover { background: var(--btn-hover); }
+.btn:active { transform: none; background: var(--btn-hover); }
+.btn.primary, :root[data-accent] .btn.primary, :root[data-theme="light"][data-accent="low"] .btn.primary { background: var(--ink); color: var(--bg); box-shadow: none; font-weight: 600; filter: none; }
+.btn.primary:hover { background: color-mix(in srgb, var(--ink) 88%, var(--bg)); filter: none; }
+.btn.ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2); }
+.btn.ghost:hover { background: var(--btn-hover); color: var(--ink); }
+.btn.danger { color: var(--danger); }
+.btn.danger.solid { background: var(--danger); color: var(--bg); box-shadow: none; font-weight: 600; }
+.btn.danger.solid:hover { background: color-mix(in srgb, var(--danger) 88%, var(--bg)); }
+.btn.sm { height: 32px; padding: 0 12px; font-size: 12.5px; }
+.btn[disabled], .btn.primary[disabled], .btn.danger.solid[disabled] { opacity: 1; background: var(--btn-bg); box-shadow: inset 0 0 0 1px var(--btn-line); color: var(--ink3); pointer-events: none; }
+.icon-btn { color: var(--ink2); }
+.icon-btn:hover { background: var(--menu-hover); color: var(--ink); }
+.icon-btn:active { transform: none; }
+
+/* ---------- Menus: anchored, sized to content, Daylight surface ---------- */
+.menu { min-width: 180px; width: max-content; padding: 6px; border-radius: 12px; background: var(--menu-bg); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--menu-line), var(--shadow-pop); animation: popIn 150ms var(--dl-ease); }
+.menu.out { animation: popOut 120ms var(--dl-ease) forwards; }
+.mi { min-height: 40px; padding: 0 10px; gap: 9px; border-radius: 8px; font-size: 14px; color: var(--ink); transition: background-color 120ms var(--dl-ease); }
+.mi .mic { width: 16px; color: var(--ink2); }
+.mi .mic .svg { width: 16px; height: 16px; }
+.mi .mck { width: 16px; display: inline-grid; place-items: center; color: var(--ink); flex: none; }
+.mi:hover, .mi:focus-visible { background: var(--menu-hover); }
+.mi.danger, .mi.danger .mic { color: var(--danger); }
+.mi.danger:hover { background: var(--menu-hover); }
+.mi[disabled] { opacity: 1; color: var(--ink3); }
+.mi[disabled] .mic { color: var(--ink3); }
+.msep { height: 1px; margin: 5px 4px; background: var(--menu-line); }
+.mh { padding: 8px 10px 4px; font-size: 12px; font-weight: 500; color: var(--ink2); }
+/* The account menu: identity header, a hairline, Settings and Log out */
+.menu.acct { width: 248px; max-width: calc(100vw - 16px) !important; }
+.menu.acct .mi { padding: 0 12px; gap: 11px; }
+.mwho { display: flex; align-items: center; gap: 10px; padding: 8px 12px 6px; min-width: 0; }
+.mwho .av { --s: 32px; box-shadow: none; color: var(--ink); font-size: 12px; background: var(--menu-hover); }
+.mwho .who { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.mwho .who b { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mwho .who span { font-size: 12.5px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Dialogs: Daylight's standard dialog ---------- */
+.dialog { border-radius: 12px; background: var(--dlg-bg); box-shadow: inset 0 0 0 1px var(--menu-line), var(--shadow-pop); animation: popIn 150ms var(--dl-ease); }
+.closing .dialog, .closing .settings { animation: popOut 120ms var(--dl-ease) forwards; }
+.scrim { background: var(--scrim); animation: fadeIn 150ms var(--dl-ease); }
+.dlg-h { min-height: 0; padding: 20px 16px 6px 25px; }
+.dlg-h h2 { font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+.dlg-h .icon-btn { width: 36px; height: 36px; border-radius: 8px; }
+.dlg-b { padding: 6px 25px 8px; }
+.dlg-f { padding: 16px 25px 24px; gap: 10px; }
+.dlg-f .btn { height: 36px; border-radius: 8px; padding: 0 16px; }
+.dlg-f .btn.ghost { background: var(--dlg-bg); box-shadow: inset 0 0 0 1px var(--line2); }
+.dlg-f .btn.ghost:hover { background: var(--btn-hover); }
+.inp { height: 44px; border-radius: 12px; background: var(--btn-bg); border: 1px solid var(--line2); }
+.inp:hover { background: var(--btn-bg); border-color: color-mix(in srgb, var(--ink2) 40%, var(--line2)); }
+.inp:focus { background: var(--btn-bg); border-color: color-mix(in srgb, var(--accent) 55%, var(--line2)); }
+:root[data-accent="low"] .inp:focus { border-color: var(--ink2); }
+.field-l { font-size: 12.5px; font-weight: 600; color: var(--ink2); margin: 14px 0 8px; }
+
+/* ---------- Settings: Daylight's settings dialog ---------- */
+.settings { border-radius: 16px; background: var(--set-bg); box-shadow: inset 0 0 0 1px var(--menu-line), var(--shadow-pop); animation: popIn 150ms var(--dl-ease); }
+.settings-rail { padding: 24px 14px 18px; background: var(--set-rail-bg); border-right: 1px solid var(--line); gap: 2px; }
+.sr-title { font-size: 15px; font-weight: 600; letter-spacing: -.015em; padding: 2px 12px 16px; }
+.settings-rail .nav { flex: none; height: 40px; min-height: 40px; padding: 0 12px; gap: 10px; border-radius: 9px; font-size: 13.5px; font-weight: 500; color: var(--ink2); }
+.settings-rail .nav > .svg { width: 17px; height: 17px; }
+.settings-rail .nav:hover { background: var(--menu-hover); color: var(--ink); }
+.settings-rail .nav.sel, .settings-rail .nav.sel:hover { background: var(--set-sel); color: var(--ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+:root[data-accent="low"] .settings-rail .nav.sel { box-shadow: inset 3px 0 0 var(--ink); }
+.settings-rail .nav.sel > .svg { color: var(--ink); }
+.pane-inner h2 { font-size: 20px; font-weight: 650; letter-spacing: -.022em; }
+.set-group { background: var(--set-group-bg); box-shadow: inset 0 0 0 1px var(--line); border-radius: 16px; padding: 6px 26px; }
+.set-group-title { font-size: 11px; font-weight: 650; letter-spacing: .09em; color: var(--ink3); }
+.set-row { padding: 12px 0; }
+.settings-close { width: 40px; height: 40px; }
+@media (max-width: 640px) { .set-group { padding: 4px 16px; } .settings-rail { padding: 14px 8px; } .settings-rail .nav { width: 44px; padding: 0; } }
+
+/* ---------- Motion: ≤150ms, no scale bounce on press ---------- */
+#side .create-pill:active, .btn:active, .icon-btn:active, .nav:active { transform: none; }
+@media (prefers-reduced-motion: reduce) { .menu, .dialog, .settings, .scrim { animation-duration: 1ms !important; } }
+@media (pointer: coarse) { .toolbar > .btn, .toolbar > .seg, .toolbar .search { height: 42px; } .toolbar .seg button { height: 36px; min-width: 40px; } }
+@media (pointer: coarse) and (max-width: 860px) { .toolbar > .btn { width: 42px; } }
+/* Segmented controls: Daylight's neutral selected fill, no accent ring */
+.seg button.on, .seg.ptabs button.on, :root[data-accent] .seg button.on, :root[data-accent="low"] .seg button.on { background: var(--set-sel); color: var(--ink); box-shadow: none; font-weight: 600; }
+.toolbar .seg button.on { background: var(--set-sel); }
+/* Settings: the pinned section title, the close button and the Save pill sit on the dialog's own surface */
+.pane-inner h2 { background: var(--set-bg); }
+.settings-close { background: var(--set-bg); }
+.settings-close:hover { background: var(--menu-hover); }
+.set-bar.pill { background: var(--menu-bg); box-shadow: inset 0 0 0 1px var(--menu-line), var(--shadow-pop); }
+/* The folder-color row keeps a 30px target per swatch inside a content-sized menu */
+.mswatch { grid-template-columns: repeat(8, 30px); padding: 2px 6px 6px; }
