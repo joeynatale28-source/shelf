@@ -7,7 +7,7 @@
    the link on every request. Folder navigation uses #<folder id>. */
 (() => {
 'use strict';
-const FN = 'https://kludemjewcxntajkyvly.supabase.co/functions/v1/share';
+const FN = 'https://pqnhcxtbaadzchtfufit.supabase.co/functions/v1/shelf-share';
 const BASE = new URL('.', location.href).href; // the site root, whatever address the page shows
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

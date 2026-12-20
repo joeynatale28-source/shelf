@@ -164,7 +164,7 @@ async function pdfText(blob, scans) {
 // ---------- Index one file ----------
 const vecStr = (a) => '[' + a.join(',') + ']';
 async function save(x, row) {
-  const { error } = await C.sb.from('search_index').upsert({ file_id: x.id, owner: C.me().id, version: VERSION, labels: (row.labels || '').slice(0, 4000), colors: (row.colors || '').slice(0, 400), content: clean(row.content || ''), embedding: row.embedding ? vecStr(row.embedding) : null, indexed_at: new Date().toISOString() }, { onConflict: 'file_id' });
+  const { error } = await C.sb.from('shelf_search_index').upsert({ file_id: x.id, owner: C.me().id, version: VERSION, labels: (row.labels || '').slice(0, 4000), colors: (row.colors || '').slice(0, 400), content: clean(row.content || ''), embedding: row.embedding ? vecStr(row.embedding) : null, indexed_at: new Date().toISOString() }, { onConflict: 'file_id' });
   if (error) throw Object.assign(new Error(error.message), { fatal: true });
   st.done.add(x.id); cache.clear();
 }
@@ -247,7 +247,7 @@ async function backfill() {
   try {
     const have = new Map(); let from = 0;
     for (;;) {
-      const { data, error } = await C.sb.from('search_index').select('file_id,version').eq('owner', C.me().id).range(from, from + 999);
+      const { data, error } = await C.sb.from('shelf_search_index').select('file_id,version').eq('owner', C.me().id).range(from, from + 999);
       if (error) { if (/search_index|does not exist|schema cache/i.test(error.message)) { st.off = true; return; } throw error; }
       data.forEach((r) => have.set(r.file_id, r.version)); if (data.length < 1000) break; from += 1000;
     }
@@ -261,7 +261,7 @@ async function backfill() {
 
 // ---------- Search ----------
 async function rpc(q, vec) {
-  const { data, error } = await C.sb.rpc('smart_search', vec ? { p_q: q, p_vec: vecStr(vec), p_min: MIN_SIM } : { p_q: q });
+  const { data, error } = await C.sb.rpc('shelf_smart_search', vec ? { p_q: q, p_vec: vecStr(vec), p_min: MIN_SIM } : { p_q: q });
   if (error) { if (/smart_search|does not exist|schema cache/i.test(error.message)) return []; throw error; }
   return data || [];
 }
