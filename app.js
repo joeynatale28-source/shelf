@@ -60,7 +60,7 @@ const P = {
   sheet: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 12h8v6H8zM12 12v6M8 15h8"/>',
   slides: '<rect x="3.5" y="5" width="17" height="11.5" rx="2"/><path d="M12 16.5V20M8.5 20h7M8 9.5h5M8 12.5h8"/>',
   zip: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 5h1M10 8h1M10 11h1M10 14h1v3h-1z"/>',
-  signout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/>',
+  signout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
   heart: '<path d="M12 20s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7.4 4.5 4.5 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
@@ -71,6 +71,8 @@ const P = {
   full: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
   unfull: '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
   check2: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  collapse: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>', expand: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
+  dotsV: '<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
   fitW: '<path d="M4 5v14M20 5v14M7.5 12h9M10 9.5 7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5"/>',
   fitP: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9.5 8h5M9.5 11.5h5M9.5 15h3"/>',
@@ -325,7 +327,7 @@ function applyData([folders, files, shares, swm, profiles, usage, albums, aphoto
   const albumBy = Object.fromEntries(S.albums.map((a) => [a.id, a]));
   swm.forEach((s) => { const a = s.item_type === 'album' && albumBy[s.item_id]; if (!a) return; if (!a.myPerm || rank[s.permission] > rank[a.myPerm]) a.myPerm = s.permission; a.sharedAt = Math.max(a.sharedAt || 0, ms(s.shared_at)); (a.via || (a.via = [])).push({ id: s.share_id, kind: s.kind }); });
   shares.forEach((s) => { const a = s.album_id && albumBy[s.album_id]; if (a && s.kind === 'person') a.shares.push({ id: s.id, email: s.grantee_email, uid: s.grantee_id, perm: s.permission, name: (people[s.grantee_id] || {}).name || '' }); });
-  const me = people[S.me.id]; if (me) S.me.name = me.name || S.me.email.split('@')[0];
+  const me = people[S.me.id]; if (me) S.me.name = sharedName() || me.name || S.me.email.split('@')[0];
   UI.loaded = true;
   saveBoot();
   refreshPub();
@@ -360,17 +362,28 @@ function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(i
 setInterval(sync, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
-// ---------- Profile picture (private "avatars" bucket, <your id>/avatar.*) ----------
+// ---------- Profile picture and name: one profile for the account Shelf shares with Daylight ----------
+// Daylight keeps the account's name and photo in the sign-in account itself (user_metadata.full_name / avatar_url, the
+// photo at avatars/<your id>/avatar.png). Shelf reads and writes the same two fields, so a change in either app shows in
+// both. Daylight only trusts a photo stored under your own id; Shelf uses the same rule. A photo set in Shelf before
+// this (private shelf-avatars bucket) is still shown when the account has none.
 const AVATAR_PX = 256;
-let avatarKey = null;
+let avatarKey = null, META = {};
+const sharedAvatar = () => { const u = META && META.avatar_url; return typeof u === 'string' && /^https:\/\//.test(u) && S.me.id && u.indexOf('/' + S.me.id + '/') !== -1 ? u : null; };
+const sharedName = () => String((META && (META.full_name || META.name)) || '').trim().slice(0, 60);
 async function refreshAvatar() {
   const me = S.people[S.me.id]; if (!me) return;
-  const key = me.avatar || null;
+  const shared = sharedAvatar();
+  const key = shared || me.avatar || null;
   if (key === avatarKey) return;
   avatarKey = key;
   const old = S.me.avatarUrl; let url = null, data = null;
   if (key) {
-    try { const r = await sb.storage.from('shelf-avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; url = URL.createObjectURL(data); }
+    try {
+      if (shared) { const r = await fetch(shared, { cache: 'no-cache' }); if (!r.ok) throw Error('avatar ' + r.status); data = await r.blob(); }
+      else { const r = await sb.storage.from('shelf-avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; }
+      url = URL.createObjectURL(data);
+    }
     catch (e) { console.warn('avatar', e); avatarKey = null; }
   }
   if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
@@ -389,7 +402,7 @@ function pickAvatar() {
   inp.click();
 }
 // Square crop from the middle, scaled to 256 px, so any photo size works
-async function avatarBlob(file) {
+async function avatarBlob(file, png) {
   let src;
   try { src = await createImageBitmap(file); }
   catch (e) { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('bad image')); im.src = URL.createObjectURL(file); }); }
@@ -398,6 +411,7 @@ async function avatarBlob(file) {
   const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
   g.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, c.width, c.height);
   if (src.close) src.close();
+  if (png) return { blob: await new Promise((r) => c.toBlob(r, 'image/png')), ext: 'png', type: 'image/png' }; // the account photo, as Daylight saves it
   const webp = await new Promise((r) => c.toBlob(r, 'image/webp', 0.9));
   if (webp && webp.type === 'image/webp') return { blob: webp, ext: 'webp', type: 'image/webp' };
   const jpg = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
@@ -405,26 +419,34 @@ async function avatarBlob(file) {
 }
 async function setAvatar(file) {
   let out;
-  try { out = await avatarBlob(file); } catch (e) { return toast('Couldn’t read that image. Try a JPG, PNG or WebP.'); }
+  try { out = await avatarBlob(file, true); } catch (e) { return toast('Couldn’t read that image. Try a JPG, PNG or WebP.'); }
   toast('Uploading your photo…');
-  const path = `${S.me.id}/avatar-${Date.now()}.${out.ext}`;
-  const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
+  const path = `${S.me.id}/avatar.png`, store = sb.storage.from('avatars');
   try {
-    const { error } = await sb.storage.from('shelf-avatars').upload(path, out.blob, { contentType: out.type, upsert: false }); if (error) throw error;
-    const row = await q(sb.from('shelf_profiles').update({ avatar_path: path }).eq('id', S.me.id).select('avatar_path,avatar_updated_at').single());
-    if (oldPath && oldPath !== path) sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {});
-    S.people[S.me.id].avatar = row.avatar_path + '?' + (row.avatar_updated_at || '');
+    const { error } = await store.upload(path, out.blob, { upsert: true, contentType: 'image/png', cacheControl: '3600' }); if (error) throw error;
+    const pub = store.getPublicUrl(path).data.publicUrl, url = pub + (pub.indexOf('?') === -1 ? '?' : '&') + 'v=' + Date.now();
+    const r = await sb.auth.updateUser({ data: { avatar_url: url } }); if (r.error) throw r.error;
+    META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: url };
+    await dropShelfAvatar();
     await refreshAvatar();
-    toast('Profile photo updated');
-  } catch (e) { sb.storage.from('shelf-avatars').remove([path]).catch(() => {}); fail(e, 'Couldn’t update your photo'); }
+    toast('Profile photo updated in Shelf and Daylight');
+  } catch (e) { fail(e, 'Couldn’t update your photo'); }
 }
-async function removeAvatar() {
+// The photo from before Shelf shared Daylight's profile (private shelf-avatars bucket): gone once the account has one
+async function dropShelfAvatar() {
   const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
   if (!oldPath) return;
+  try { await q(sb.from('shelf_profiles').update({ avatar_path: null }).eq('id', S.me.id)); sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {}); S.people[S.me.id].avatar = null; } catch (e) { console.warn('avatar', e); }
+}
+async function removeAvatar() {
   try {
-    await q(sb.from('shelf_profiles').update({ avatar_path: null }).eq('id', S.me.id));
-    sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {});
-    S.people[S.me.id].avatar = null; await refreshAvatar();
+    if (sharedAvatar()) {
+      const r = await sb.auth.updateUser({ data: { avatar_url: null } }); if (r.error) throw r.error;
+      META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: null };
+      sb.storage.from('avatars').remove([`${S.me.id}/avatar.png`]).catch(() => {});
+    }
+    await dropShelfAvatar();
+    await refreshAvatar();
     toast('Profile photo removed');
   } catch (e) { fail(e, 'Couldn’t remove your photo'); }
 }
@@ -991,16 +1013,31 @@ const trashCountNow = () => all().filter((x) => x.trashed && mine(x) && !(it(x.p
 // Sharing is links-only now; older person shares may still give access to someone else's items, so the section
 // stays reachable only while there is something in it
 const hasSharedWithMe = () => all().some((x) => x.sharedWithMe && !x.parent && live(x));
+// Daylight's sidebar grammar (Dec 20): brand row with the collapse control, the New pill, fixed-height rows, then a
+// pinned footer (storage, profile). Collapsed = Daylight's 64px icon rail, remembered on this device only.
+const RAIL_KEY = 'shelf.rail';
+const railOn = () => { try { return localStorage.getItem(RAIL_KEY) === '1'; } catch (e) { return false; } };
+function setRail(on) {
+  try { localStorage.setItem(RAIL_KEY, on ? '1' : '0'); } catch (e) {}
+  closeMenu(); document.documentElement.classList.toggle('side-rail', on); renderSide();
+  const f = $(on ? '#side .side-expand' : '#side .side-collapse'); if (f) f.focus({ preventScroll: true });
+}
 function renderSide() {
   queueMicrotask(noteView);
-  const r = UI.route, q = UI.q;
+  const r = UI.route, q = UI.q, rail = railOn();
+  document.documentElement.classList.toggle('side-rail', rail);
   // Until the first load lands, the numbers come from this device's last visit (never a placeholder)
   const trashCount = UI.loaded ? trashCountNow() : (BOOT && BOOT.uid === S.me.id ? BOOT.trash || 0 : 0);
-  const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav ${sel ? 'sel' : ''}" data-go="${hash}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
-  const u = used();
+  const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav side-row ${sel ? 'sel' : ''}" data-go="${hash}" title="${label}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
+  const u = used(), pct = u > 0 ? Math.min(100, Math.max(1.5, u / QUOTA * 100)).toFixed(1) : 0;
   $('#side').innerHTML = `
-    <div class="brand"><span class="brand-mark" aria-hidden="true"><img class="mk-d" src="assets/shelf-mark-dark-128.png" alt=""><img class="mk-l" src="assets/shelf-mark-light-128.png" alt=""></span><b>Shelf</b></div>
-    <div class="new-wrap"><button class="new-btn" data-act="new-menu" aria-haspopup="menu">${ic('plus')}<span>New</span></button></div>
+    <div class="side-top">
+      <div class="brand-row">
+        <button class="brand-home" data-go="#/drive" aria-label="Shelf home" title="Shelf home"><span class="logo-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-mark-dark-128.png" alt=""><img class="mk-l" src="assets/shelf-mark-light-128.png" alt=""></span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span></button>
+        <button class="icon-btn side-collapse" data-act="rail" data-v="1" aria-label="Collapse sidebar" title="Collapse sidebar">${ic('collapse', 'sm')}</button>
+      </div>
+      <button class="create-pill" data-act="new-menu" aria-haspopup="menu" aria-label="New" title="New">${ic('plus')}<span class="create-label">New</span><span class="create-chev" aria-hidden="true">${ic('chevD', 'xs')}</span></button>
+    </div>
     <nav class="side-scroll" aria-label="Sections">
       ${nav('drive', 'My Drive', 'drive', '#/drive', 'data-drop="root"')}
       ${nav('photos', 'Photos', 'photos', '#/photos')}
@@ -1009,16 +1046,16 @@ function renderSide() {
       ${nav('recent', 'Recent', 'recent', '#/recent')}
       ${nav('trash', 'Trash', 'trash', '#/trash', 'data-drop="trash"')}
     </nav>
-    <div class="storage">
-      <button class="storage-main" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used">
-        <div class="row1">${ic('disk', 'sm')}<span>Storage</span></div>
-        <div class="meter"><i style="width:${u > 0 ? Math.min(100, Math.max(1.5, u / QUOTA * 100)).toFixed(1) : 0}%"></i></div>
-        <small>${fmtSize(u)} of 15 GB used</small>
+    <div class="side-bottom">
+      <div class="side-label" id="side-storage-h">Storage</div>
+      <button class="side-storage" aria-describedby="side-storage-h" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used" title="Storage">
+        <span class="st-text">${fmtSize(u)} of 15 GB used</span>
+        <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span>
       </button>
-    </div>
-    <div class="me">
-      <button class="me-btn" data-act="profile" aria-haspopup="menu" aria-label="Profile menu for ${esc(S.me.name)}">${meAv('s32')}<span class="who"><b>${esc(S.me.name)}</b></span></button>
-      <button class="icon-btn sm tip" data-act="settings" data-sec="general" aria-label="Settings" title="Settings" data-tip="Settings">${ic('gear')}</button>
+      <button class="nav side-row side-expand" data-act="rail" data-v="0" aria-label="Expand sidebar" title="Expand sidebar">${ic('expand')}<span class="lbl">Expand sidebar</span></button>
+      <div class="profile-wrap">
+        <button class="profile-row" data-act="profile" aria-haspopup="menu" aria-label="Account: ${esc(S.me.name)}" title="Account">${meAv('s38')}<span class="who"><b>${esc(S.me.name)}</b><span>${esc(S.me.email || '')}</span></span><span class="dots" aria-hidden="true">${ic('dotsV', 'sm')}</span></button>
+      </div>
     </div>`;
 }
 
@@ -1296,8 +1333,9 @@ function itemsBlock(list, opts = {}) {
     ${files.length ? `${opts.noHeads ? '' : '<div class="sec-h">Files</div>'}<div class="cgrid" ${folders.length && opts.noHeads ? 'style="margin-top:12px"' : ''}>${lazyJoin(files, (x) => fileCard(x, opts.sub && opts.sub(x)))}</div>` : ''}`;
 }
 // Empty states are one quiet line where the content would be: no illustration, nothing around it moves
+// Empty states: Daylight's empty-state pattern (a quiet icon badge, a title, one line of help, at most two actions), centered
 function emptyHtml(icon, title, sub, btns = '', cls = '') {
-  return `<div class="empty-line ${cls}"><span><b>${title}.</b> ${sub}</span>${btns ? `<span class="btns">${btns.replace(/class="btn( primary)?"/g, 'class="btn sm$1"')}</span>` : ''}</div>`;
+  return `<div class="es ${cls}" role="status"><span class="es-badge">${ic(icon || 'info')}</span><div class="es-title">${title}</div>${sub ? `<p class="es-sub">${sub}</p>` : ''}${btns ? `<div class="es-btns">${btns}</div>` : ''}</div>`;
 }
 function crumbsHtml(id) {
   const c = id === 'root' ? [] : chain(id);
@@ -1527,7 +1565,7 @@ function closeMenu() {
 }
 // Menus open from their trigger and stay inside the viewport and inside the column they belong to (the sidebar's
 // menus never spill over the files, a card's menu never covers the sidebar). Clicking the trigger again closes it.
-function openMenu(at, items) {
+function openMenu(at, items, opts = {}) {
   if (menuEl && at && menuEl._anchor === at) return closeMenu();
   closeMenu();
   const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
@@ -1535,6 +1573,7 @@ function openMenu(at, items) {
   items.filter(Boolean).forEach((o) => {
     if (o.sep) { m.insertAdjacentHTML('beforeend', '<div class="msep"></div>'); return; }
     if (o.head) { m.insertAdjacentHTML('beforeend', `<div class="mh">${esc(o.head)}</div>`); return; }
+    if (o.who) { m.classList.add('acct'); m.insertAdjacentHTML('beforeend', `<div class="mwho">${meAv('s32')}<span class="who"><b>${esc(o.who.name || '')}</b>${o.who.email ? `<span>${esc(o.who.email)}</span>` : ''}</span></div>`); return; }
     if (o.swatches) {
       const row = document.createElement('div'); row.className = 'mswatch';
       COLORS.forEach((c, i) => { const b = document.createElement('button'); b.className = `sw ${c ? '' : 'none'} ${o.value === c ? 'on' : ''}`; b.style.setProperty('--c', c || 'transparent'); b.innerHTML = '<i></i>'; b.title = COLOR_NAMES[i]; b.setAttribute('aria-label', COLOR_NAMES[i]); b.onclick = () => { closeMenu(); o.pick(c, i); }; row.appendChild(b); });
@@ -1562,6 +1601,8 @@ function openMenu(at, items) {
   if (x < lo) x = Math.min(r.left, hi - mw); if (x + mw > hi) x = hi - mw; if (x < lo) x = lo;
   let y = r.bottom + 4, up = false;
   if (y + mh > vh - 8) { if (r.top - mh - 4 >= 8) { y = r.top - mh - 4; up = true; } else y = Math.max(8, vh - 8 - mh); }
+  // Daylight's account menu: beside the sidebar (never over its rows), bottom-aligned with the trigger
+  if (opts.beside && side && innerWidth > 860) { const sb = col.getBoundingClientRect(); x = Math.min(sb.right + 8, innerWidth - mw - 8); y = Math.max(8, Math.min(r.bottom - mh, vh - mh - 8)); up = true; }
   m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(y) + 'px';
   // Grow out of the trigger
   const ox = Math.max(0, Math.min(mw, (isEl ? (r.left + r.right) / 2 : r.left) - x));
@@ -2623,7 +2664,11 @@ async function saveSettings() {
   if (!name) { toast('Display name can’t be empty'); return false; }
   const btn = SET && SET.wrap.querySelector('[data-s="save"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   if (name !== S.me.name) {
-    try { await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id)); }
+    try {
+      await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id));
+      const r = await sb.auth.updateUser({ data: { full_name: name } }); // the account's name, shared with Daylight
+      if (!r.error && r.data && r.data.user) META = r.data.user.user_metadata || META;
+    }
     catch (e) { fail(e, 'Couldn’t save settings'); if (SET) syncBar(); return false; }
     S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
   }
@@ -3125,13 +3170,14 @@ async function maybeConsent() {
 function shownEnough(el) { let o = 1; for (let n = el; n && n !== document.body; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.visibility === 'hidden') return false; o *= parseFloat(cs.opacity); } return o > .85; }
 const ACT = {
   side: () => document.body.classList.toggle('side-open'),
+  rail: (b) => setRail(b.dataset.v === '1'),
   layout: (b) => { UI.layout = b.dataset.v; renderContent(); },
   'new-folder': () => newFolder(),
   upload: (b) => uploadMenu(b),
   more: (b) => itemMenu(b.dataset.id, b),
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
-  profile: (b) => openMenu(b, [{ head: S.me.email }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Storage', icon: 'disk', run: () => openSettings('storage') }, { sep: true }, { label: 'Sign out', icon: 'signout', run: signOut }]),
+  profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Log out', icon: 'signout', danger: true, run: signOut }], { beside: true }),
   'upload-photos': () => pickPhotos(curAlbum()),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
   'sort-menu': (b) => openMenu(b, [{ head: 'Sort by' }, ...[['name', 'Name'], ['date', 'Date ' + dateWord().toLowerCase()], ['size', 'Size']].map(([k, l]) => ({ label: l, check: UI.sort.key === k, run: () => { if (UI.sort.key !== k) { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); } })), { sep: true }, { label: 'Ascending', icon: 'chevU', check: UI.sort.dir > 0, run: () => { UI.sort.dir = 1; renderContent(); } }, { label: 'Descending', icon: 'chevD', check: UI.sort.dir < 0, run: () => { UI.sort.dir = -1; renderContent(); } }]),
@@ -3208,7 +3254,7 @@ document.addEventListener('contextmenu', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   const topViewer = V && layers[layers.length - 1] && layers[layers.length - 1].viewer;
-  if (e.key === 'Escape' && menuEl) return closeMenu();
+  if (e.key === 'Escape' && menuEl) { const a = menuEl._anchor; closeMenu(); if (a && a.isConnected && a.focus) a.focus({ preventScroll: true }); return; }
   if (topViewer && !menuEl && V.pdf && V.pdf.key(e)) return; // the PDF viewer's own keys (pages, zoom, search)
   if (topViewer && !menuEl && V.video && V.video.root.isConnected && V.video.key(e)) return; // the video player's keys
   if (e.key === 'Escape') {
@@ -3434,6 +3480,8 @@ function softRoute() {
 }
 async function enterApp(user) {
   if (!user) return;
+  if (S.me.id === user.id) { const prev = JSON.stringify([sharedName(), sharedAvatar()]); META = user.user_metadata || {}; if (JSON.stringify([sharedName(), sharedAvatar()]) !== prev && UI.loaded) { if (sharedName()) S.me.name = sharedName(); refreshAvatar(); renderSide(); } }
+  else META = user.user_metadata || {};
   const warm = S.me.id === user.id && S.me.warm;
   if (S.me.id === user.id && !warm) { if (!recovering()) hideAuth(); return; }
   let known = warm;
