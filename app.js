@@ -1047,7 +1047,8 @@ function renderSide() {
       ${nav('trash', 'Trash', 'trash', '#/trash', 'data-drop="trash"')}
     </nav>
     <div class="side-bottom">
-      <button class="side-storage" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used" title="Storage">
+      <div class="side-label" id="side-storage-h">Storage</div>
+      <button class="side-storage" aria-describedby="side-storage-h" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used" title="Storage">
         <span class="st-text">${fmtSize(u)} of 15 GB used</span>
         <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span>
       </button>
