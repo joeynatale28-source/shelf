@@ -45,6 +45,7 @@ const P = {
   disk: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5S9.7 5.9 12 3.5z"/>',
   plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
+  key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".6" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
@@ -118,7 +119,7 @@ const meAv = (cls, text) => S.me.avatarUrl ? `<span class="av ${cls} pic"><img s
 const SB_URL = 'https://pqnhcxtbaadzchtfufit.supabase.co'; // Supabase project "main", shared with Daylight (one login)
 const SB_KEY = 'sb_publishable_EVGoFIpADuC6-F45xA6k7w_xefMOzvC';
 const BUCKET = 'shelf-files'; // every Shelf table, function and bucket on main is prefixed shelf_ / shelf-
-const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, experimental: { passkey: true } } }); // passkeys as in Daylight (same project, same account)
 const errMsg = (e) => { const m = (e && (e.message || e.error_description || e.error)) || String(e || 'Something went wrong'); return /Failed to fetch|NetworkError|Load failed/i.test(m) ? 'Can’t reach Shelf right now. Check your connection.' : m; };
 const fail = (e, what) => { console.warn(what, e); toast(`${what ? what + ': ' : ''}${errMsg(e)}`); };
 // Every database write bumps WGEN when it starts and when it ends. A background refresh that overlapped a write is
@@ -2563,7 +2564,7 @@ document.addEventListener('drop', async (e) => {
 const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'lock'], ['about', 'About & data', 'info']];
 // The address assistants connect to. Settings shows it by name ("Shelf MCP server") with a Copy button, never as the
 // raw backend URL on screen.
-const MCP_URL = SB_URL + '/functions/v1/mcp';
+const MCP_URL = SB_URL + '/functions/v1/shelf-mcp'; // Daylight's MCP is /functions/v1/mcp on the same project
 const MCP_NAME = 'Shelf MCP server';
 // Long addresses wrap only after a slash or dot, never in the middle of a word
 const urlBreaks = (u) => esc(u).replace(/([/.])(?=[^/])/g, '$1<wbr>');
@@ -3276,6 +3277,7 @@ async function providerOn(name) {
   try { const r = await fetch(`${SB_URL}/auth/v1/settings`, { headers: { apikey: SB_KEY } }); if (!r.ok) return true; const j = await r.json(); return !j || !j.external || j.external[name] !== false; }
   catch (e) { return true; }
 }
+const passkeyOk = () => !!(window.PublicKeyCredential && sb.auth && typeof sb.auth.signInWithPasskey === 'function');
 function authArt() {
   const rows = [62, 44, 54].map((w, i) => `<div class="auth-art-row"><span class="auth-art-fold${i === 0 ? ' on' : ''}">${ic('drive')}</span><span class="auth-art-bar" style="width:${w}%"></span></div>`).join('');
   const tiles = Array.from({ length: 8 }, (_, i) => `<div class="auth-art-tile${i === 2 ? ' on' : ''}"></div>`).join('');
@@ -3300,7 +3302,7 @@ function authInner(mode, note) {
     <button type="submit" class="auth-primary">Log in</button>
     <div class="auth-forgot-row"><button type="button" class="auth-forgot" data-mode="reset">Forgot password?</button></div>
     ${flash(f)}
-    <div class="auth-methods"><div class="auth-divider"><span>or</span></div><button type="button" class="auth-social" data-google><span class="auth-social-ic">${G_COLOR}</span><span>Continue with Google</span></button></div>`;
+    <div class="auth-methods"><div class="auth-divider"><span>or</span></div><button type="button" class="auth-social" data-google><span class="auth-social-ic">${G_COLOR}</span><span>Continue with Google</span></button>${passkeyOk() ? `<button type="button" class="auth-social" data-passkey><span class="auth-social-ic">${ic('key')}</span><span>Use a passkey</span></button>` : ''}</div>`;
 }
 function showAuth(mode = 'in', note = '') {
   closeMenu(); layers.slice().reverse().forEach((l) => l.close());
@@ -3340,6 +3342,15 @@ function showAuth(mode = 'in', note = '') {
       await q(sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appUrl() } }));
       setTimeout(() => { if (gb.isConnected) busy(false); }, 6000); // the browser is on its way to Google
     } catch (e) { busy(false); err.textContent = 'We couldn’t start Google sign-in. Please try again.'; }
+  };
+  const pk = AUTH.querySelector('[data-passkey]');
+  if (pk) pk.onclick = async () => {
+    err.textContent = ''; busy(true);
+    try { const r = await sb.auth.signInWithPasskey(); if (r && r.error) throw r.error; busy(false); } // onAuthStateChange opens Shelf
+    catch (e) {
+      busy(false); const m = String(((e && e.name) || '') + ' ' + ((e && e.message) || '')).toLowerCase();
+      err.textContent = /notallowed|abort|cancel|timed out/.test(m) ? 'Passkey sign-in was cancelled.' : /not enabled|disabled|not supported|unsupported/.test(m) ? 'Passkeys aren’t turned on yet.' : 'We couldn’t sign you in with that passkey. Try again or use your password.';
+    }
   };
   f.onsubmit = async (e) => {
     e.preventDefault(); err.textContent = '';

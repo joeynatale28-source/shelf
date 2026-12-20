@@ -65,7 +65,7 @@ Deno.serve(pipeline([withOAuthProtectedResource(), withSupabase({ auth: 'user' }
       const name = String(args.name || '')
       const mime = mimeArg(args.mime, name, 'text/plain')
       const pending = await rpc('begin_upload', { name, folder_id: args.folder_id ?? null, size: bytes.length, mime })
-      const { error: upError } = await supabase.storage.from('shelf_files').upload(pending.storage_path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: false })
+      const { error: upError } = await supabase.storage.from('shelf-files').upload(pending.storage_path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: false })
       if (upError) throw Error('Could not store the file: ' + upError.message)
       const done = await rpc('finish_upload', { id: pending.id })
       return { content: [{ type: 'text', text: JSON.stringify(done) }] }
@@ -76,7 +76,7 @@ Deno.serve(pipeline([withOAuthProtectedResource(), withSupabase({ auth: 'user' }
       if (bytes.length > MAX_INLINE) throw Error('That file is too big to send inline. Use create_upload_link for files over about 4 MB (up to 100 MB).')
       const mime = mimeArg(args.mime, name)
       const pending = await rpc('begin_upload', { name, folder_id: args.folder_id ?? null, size: bytes.length, mime })
-      const { error: upError } = await supabase.storage.from('shelf_files').upload(pending.storage_path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: false })
+      const { error: upError } = await supabase.storage.from('shelf-files').upload(pending.storage_path, new Blob([bytes], { type: mime }), { contentType: mime, upsert: false })
       if (upError) throw Error('Could not store the file: ' + upError.message)
       const done = await rpc('finish_upload', { id: pending.id })
       return { content: [{ type: 'text', text: JSON.stringify(done) }] }
@@ -87,7 +87,7 @@ Deno.serve(pipeline([withOAuthProtectedResource(), withSupabase({ auth: 'user' }
       if (!Number.isFinite(size) || size < 0 || size > MAX_UPLOAD) throw Error('Files uploaded by an assistant can be up to 100 MB')
       const mime = mimeArg(args.mime, name)
       const pending = await rpc('begin_upload', { name, folder_id: args.folder_id ?? null, size: Math.round(size), mime })
-      const { data: signed, error: signError } = await supabase.storage.from('shelf_files').createSignedUploadUrl(pending.storage_path)
+      const { data: signed, error: signError } = await supabase.storage.from('shelf-files').createSignedUploadUrl(pending.storage_path)
       if (signError || !signed?.signedUrl) throw Error('Could not create an upload link: ' + (signError?.message || 'unknown error'))
       return { content: [{ type: 'text', text: JSON.stringify({ upload_id: pending.id, upload_url: signed.signedUrl, method: 'PUT', headers: { 'content-type': mime, 'x-upsert': 'false' }, expires_in_seconds: 7200, next: 'PUT the file bytes to upload_url, then call finish_upload with this upload_id.', note: 'The largest file the Shelf project accepts may be lower than 100 MB (Storage global file size limit).' }) }] }
     }
@@ -101,7 +101,7 @@ Deno.serve(pipeline([withOAuthProtectedResource(), withSupabase({ auth: 'user' }
       const paths: string[] = Array.isArray(storage_paths) ? storage_paths.filter(Boolean) : []
       let leftover = 0
       for (let i = 0; i < paths.length; i += 100) {
-        const { error: rmError } = await supabase.storage.from('shelf_files').remove(paths.slice(i, i + 100))
+        const { error: rmError } = await supabase.storage.from('shelf-files').remove(paths.slice(i, i + 100))
         if (rmError) leftover += paths.slice(i, i + 100).length
       }
       return { content: [{ type: 'text', text: JSON.stringify(leftover ? { ...rest, note: 'Deleted, but some stored contents could not be cleared yet.' } : rest) }] }
@@ -111,7 +111,7 @@ Deno.serve(pipeline([withOAuthProtectedResource(), withSupabase({ auth: 'user' }
     const isText = TEXT_RE.test(meta.mime || '') || TEXT_EXT.test(meta.name || '')
     const isImage = /^image\/(png|jpe?g|gif|webp)$/i.test(meta.mime || '')
     if ((isText && meta.size <= MAX_TEXT) || (isImage && meta.size <= MAX_IMAGE)) {
-      const { data: blob, error: dlError } = await supabase.storage.from('shelf_files').download(storage_path)
+      const { data: blob, error: dlError } = await supabase.storage.from('shelf-files').download(storage_path)
       if (dlError || !blob) throw Error('Could not read the file contents')
       const bytes = new Uint8Array(await blob.arrayBuffer())
       if (isText) return { content: [{ type: 'text', text: JSON.stringify(meta) }, { type: 'text', text: new TextDecoder().decode(bytes) }] }
