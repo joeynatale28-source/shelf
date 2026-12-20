@@ -327,7 +327,7 @@ function applyData([folders, files, shares, swm, profiles, usage, albums, aphoto
   const albumBy = Object.fromEntries(S.albums.map((a) => [a.id, a]));
   swm.forEach((s) => { const a = s.item_type === 'album' && albumBy[s.item_id]; if (!a) return; if (!a.myPerm || rank[s.permission] > rank[a.myPerm]) a.myPerm = s.permission; a.sharedAt = Math.max(a.sharedAt || 0, ms(s.shared_at)); (a.via || (a.via = [])).push({ id: s.share_id, kind: s.kind }); });
   shares.forEach((s) => { const a = s.album_id && albumBy[s.album_id]; if (a && s.kind === 'person') a.shares.push({ id: s.id, email: s.grantee_email, uid: s.grantee_id, perm: s.permission, name: (people[s.grantee_id] || {}).name || '' }); });
-  const me = people[S.me.id]; if (me) S.me.name = me.name || S.me.email.split('@')[0];
+  const me = people[S.me.id]; if (me) S.me.name = sharedName() || me.name || S.me.email.split('@')[0];
   UI.loaded = true;
   saveBoot();
   refreshPub();
@@ -362,17 +362,28 @@ function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(i
 setInterval(sync, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
-// ---------- Profile picture (private "avatars" bucket, <your id>/avatar.*) ----------
+// ---------- Profile picture and name: one profile for the account Shelf shares with Daylight ----------
+// Daylight keeps the account's name and photo in the sign-in account itself (user_metadata.full_name / avatar_url, the
+// photo at avatars/<your id>/avatar.png). Shelf reads and writes the same two fields, so a change in either app shows in
+// both. Daylight only trusts a photo stored under your own id; Shelf uses the same rule. A photo set in Shelf before
+// this (private shelf-avatars bucket) is still shown when the account has none.
 const AVATAR_PX = 256;
-let avatarKey = null;
+let avatarKey = null, META = {};
+const sharedAvatar = () => { const u = META && META.avatar_url; return typeof u === 'string' && /^https:\/\//.test(u) && S.me.id && u.indexOf('/' + S.me.id + '/') !== -1 ? u : null; };
+const sharedName = () => String((META && (META.full_name || META.name)) || '').trim().slice(0, 60);
 async function refreshAvatar() {
   const me = S.people[S.me.id]; if (!me) return;
-  const key = me.avatar || null;
+  const shared = sharedAvatar();
+  const key = shared || me.avatar || null;
   if (key === avatarKey) return;
   avatarKey = key;
   const old = S.me.avatarUrl; let url = null, data = null;
   if (key) {
-    try { const r = await sb.storage.from('shelf-avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; url = URL.createObjectURL(data); }
+    try {
+      if (shared) { const r = await fetch(shared, { cache: 'no-cache' }); if (!r.ok) throw Error('avatar ' + r.status); data = await r.blob(); }
+      else { const r = await sb.storage.from('shelf-avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; }
+      url = URL.createObjectURL(data);
+    }
     catch (e) { console.warn('avatar', e); avatarKey = null; }
   }
   if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
@@ -391,7 +402,7 @@ function pickAvatar() {
   inp.click();
 }
 // Square crop from the middle, scaled to 256 px, so any photo size works
-async function avatarBlob(file) {
+async function avatarBlob(file, png) {
   let src;
   try { src = await createImageBitmap(file); }
   catch (e) { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('bad image')); im.src = URL.createObjectURL(file); }); }
@@ -400,6 +411,7 @@ async function avatarBlob(file) {
   const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
   g.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, c.width, c.height);
   if (src.close) src.close();
+  if (png) return { blob: await new Promise((r) => c.toBlob(r, 'image/png')), ext: 'png', type: 'image/png' }; // the account photo, as Daylight saves it
   const webp = await new Promise((r) => c.toBlob(r, 'image/webp', 0.9));
   if (webp && webp.type === 'image/webp') return { blob: webp, ext: 'webp', type: 'image/webp' };
   const jpg = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
@@ -407,26 +419,34 @@ async function avatarBlob(file) {
 }
 async function setAvatar(file) {
   let out;
-  try { out = await avatarBlob(file); } catch (e) { return toast('Couldn’t read that image. Try a JPG, PNG or WebP.'); }
+  try { out = await avatarBlob(file, true); } catch (e) { return toast('Couldn’t read that image. Try a JPG, PNG or WebP.'); }
   toast('Uploading your photo…');
-  const path = `${S.me.id}/avatar-${Date.now()}.${out.ext}`;
-  const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
+  const path = `${S.me.id}/avatar.png`, store = sb.storage.from('avatars');
   try {
-    const { error } = await sb.storage.from('shelf-avatars').upload(path, out.blob, { contentType: out.type, upsert: false }); if (error) throw error;
-    const row = await q(sb.from('shelf_profiles').update({ avatar_path: path }).eq('id', S.me.id).select('avatar_path,avatar_updated_at').single());
-    if (oldPath && oldPath !== path) sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {});
-    S.people[S.me.id].avatar = row.avatar_path + '?' + (row.avatar_updated_at || '');
+    const { error } = await store.upload(path, out.blob, { upsert: true, contentType: 'image/png', cacheControl: '3600' }); if (error) throw error;
+    const pub = store.getPublicUrl(path).data.publicUrl, url = pub + (pub.indexOf('?') === -1 ? '?' : '&') + 'v=' + Date.now();
+    const r = await sb.auth.updateUser({ data: { avatar_url: url } }); if (r.error) throw r.error;
+    META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: url };
+    await dropShelfAvatar();
     await refreshAvatar();
-    toast('Profile photo updated');
-  } catch (e) { sb.storage.from('shelf-avatars').remove([path]).catch(() => {}); fail(e, 'Couldn’t update your photo'); }
+    toast('Profile photo updated in Shelf and Daylight');
+  } catch (e) { fail(e, 'Couldn’t update your photo'); }
 }
-async function removeAvatar() {
+// The photo from before Shelf shared Daylight's profile (private shelf-avatars bucket): gone once the account has one
+async function dropShelfAvatar() {
   const oldPath = S.people[S.me.id] && S.people[S.me.id].avatar ? S.people[S.me.id].avatar.split('?')[0] : null;
   if (!oldPath) return;
+  try { await q(sb.from('shelf_profiles').update({ avatar_path: null }).eq('id', S.me.id)); sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {}); S.people[S.me.id].avatar = null; } catch (e) { console.warn('avatar', e); }
+}
+async function removeAvatar() {
   try {
-    await q(sb.from('shelf_profiles').update({ avatar_path: null }).eq('id', S.me.id));
-    sb.storage.from('shelf-avatars').remove([oldPath]).catch(() => {});
-    S.people[S.me.id].avatar = null; await refreshAvatar();
+    if (sharedAvatar()) {
+      const r = await sb.auth.updateUser({ data: { avatar_url: null } }); if (r.error) throw r.error;
+      META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: null };
+      sb.storage.from('avatars').remove([`${S.me.id}/avatar.png`]).catch(() => {});
+    }
+    await dropShelfAvatar();
+    await refreshAvatar();
     toast('Profile photo removed');
   } catch (e) { fail(e, 'Couldn’t remove your photo'); }
 }
@@ -1312,8 +1332,9 @@ function itemsBlock(list, opts = {}) {
     ${files.length ? `${opts.noHeads ? '' : '<div class="sec-h">Files</div>'}<div class="cgrid" ${folders.length && opts.noHeads ? 'style="margin-top:12px"' : ''}>${lazyJoin(files, (x) => fileCard(x, opts.sub && opts.sub(x)))}</div>` : ''}`;
 }
 // Empty states are one quiet line where the content would be: no illustration, nothing around it moves
+// Empty states: Daylight's empty-state pattern (a quiet icon badge, a title, one line of help, at most two actions), centered
 function emptyHtml(icon, title, sub, btns = '', cls = '') {
-  return `<div class="empty-line ${cls}"><span><b>${title}.</b> ${sub}</span>${btns ? `<span class="btns">${btns.replace(/class="btn( primary)?"/g, 'class="btn sm$1"')}</span>` : ''}</div>`;
+  return `<div class="es ${cls}" role="status"><span class="es-badge">${ic(icon || 'info')}</span><div class="es-title">${title}</div>${sub ? `<p class="es-sub">${sub}</p>` : ''}${btns ? `<div class="es-btns">${btns}</div>` : ''}</div>`;
 }
 function crumbsHtml(id) {
   const c = id === 'root' ? [] : chain(id);
@@ -2642,7 +2663,11 @@ async function saveSettings() {
   if (!name) { toast('Display name can’t be empty'); return false; }
   const btn = SET && SET.wrap.querySelector('[data-s="save"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   if (name !== S.me.name) {
-    try { await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id)); }
+    try {
+      await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id));
+      const r = await sb.auth.updateUser({ data: { full_name: name } }); // the account's name, shared with Daylight
+      if (!r.error && r.data && r.data.user) META = r.data.user.user_metadata || META;
+    }
     catch (e) { fail(e, 'Couldn’t save settings'); if (SET) syncBar(); return false; }
     S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
   }
@@ -3454,6 +3479,8 @@ function softRoute() {
 }
 async function enterApp(user) {
   if (!user) return;
+  if (S.me.id === user.id) { const prev = JSON.stringify([sharedName(), sharedAvatar()]); META = user.user_metadata || {}; if (JSON.stringify([sharedName(), sharedAvatar()]) !== prev && UI.loaded) { if (sharedName()) S.me.name = sharedName(); refreshAvatar(); renderSide(); } }
+  else META = user.user_metadata || {};
   const warm = S.me.id === user.id && S.me.warm;
   if (S.me.id === user.id && !warm) { if (!recovering()) hideAuth(); return; }
   let known = warm;
