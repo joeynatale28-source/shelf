@@ -1746,3 +1746,20 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
   :root.side-rail #side .side-label { display: none; }
   :root.side-rail #side .side-row { height: 46px; min-height: 46px; padding: 9px 0; }
 }
+
+/* ---------- App switcher (Dec 20): the brand is a selector; its menu lists Joey's apps (APPS in app.js) ---------- */
+#side .app-switch { padding-right: 10px; }
+#side .app-chev { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--ink2); flex: none; margin-left: 2px; transition: color 160ms var(--dl-ease); }
+#side .app-chev .svg { width: 14px; height: 14px; }
+#side .app-switch:hover .app-chev, #side .app-switch[aria-expanded="true"] .app-chev { color: var(--ink); }
+#side .app-switch[aria-expanded="true"] { background: var(--side-hover); }
+#side .app-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.menu.apps { min-width: 248px; }
+.menu .mi.mapp { min-height: 52px; gap: 12px; padding: 0 12px 0 10px; }
+.menu .mapp-ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; overflow: hidden; }
+.menu .mapp-ic img { width: 30px; height: 30px; display: block; }
+.menu .mapp .ml { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.menu .mapp .ml b { font-size: 14px; font-weight: 600; color: var(--ink); }
+.menu .mapp .ml span { font-size: 12px; color: var(--ink2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu .mapp .mck { margin-left: auto; color: var(--ink); }
+@media (min-width: 861px) { :root.side-rail #side .app-chev { display: none; } :root.side-rail #side .app-switch { padding: 2px; margin: 0; } }
