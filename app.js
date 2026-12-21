@@ -1641,13 +1641,16 @@ function searchView() {
   const all2 = byName.concat(hits.map((h) => h.x));
   const drive = all2.filter((x) => x.lib !== 'photos'), pics = all2.filter((x) => x.lib === 'photos');
   SEARCH_IDS = drive.concat(pics).filter((x) => x.type === 'file').map((x) => x.id);
-  const n = all2.length;
+  // Albums match by name (and photos inside them by the album's name, so "Louie" finds the Louie album and its photos)
+  const albumHits = SF.lib === 'drive' || !['any', 'image', 'video'].includes(SF.type) || SF.date !== 'any' ? [] : S.albums.filter((a) => a.name.toLowerCase().includes(q) && (!SF.starred || a.starred));
+  const n = all2.length + albumHits.length;
   const sub = (x) => `${esc(pathOf(x))} · ${why.get(x.id) || fmtDate(x.modified)}`;
   const scope = SF.lib === 'drive' ? 'Drive' : SF.lib === 'photos' ? 'Photos' : 'Drive and Photos';
   const head = `<div class="page-head"><div class="grow"><h1 class="ell" title="Results for “${esc(UI.q)}”">Results for “${esc(UI.q)}”</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${plural(n, 'item')} in ${scope}`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>${sfBar()}`;
   if (!n && !loading) return head + emptyHtml('search', 'No matches', sfOn() ? 'Try clearing a filter, or a different word.' : 'Try a different word, or check the spelling.');
   const group = (label, list) => list.length ? `<div class="sec-h lib-h">${label} <em>${list.length}</em></div>${itemsBlock(list, { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
-  return head + `<div id="smart-res">${group('Drive', drive)}${group('Photos', pics)}</div>`;
+  const albumsHtml = albumHits.length ? `<div class="sec-h lib-h">Albums <em>${albumHits.length}</em></div><div class="agrid">${albumHits.map(albumTile).join('')}</div>` : '';
+  return head + `<div id="smart-res">${albumsHtml}${group('Drive', drive)}${group('Photos', pics)}</div>`;
 }
 function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Indexing \d+ more).*$/, '') + searchStatus(); }
 
