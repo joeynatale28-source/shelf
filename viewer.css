@@ -112,3 +112,6 @@ mark.dv-hl.cur { background: rgba(255, 140, 0, .8); box-shadow: 0 0 0 2px #E26A0
   .pdfv-pages { padding: 8px 8px 24px; gap: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .pdfv-fx, .pdfv-thumbs { transition: none; } }
+
+/* Word pages: text without a font of its own uses Word's default look (Calibri, or a metric twin), never the app's Inter */
+.docv-page > section.docx { font-family: Calibri, Carlito, Arial, Helvetica, sans-serif; }

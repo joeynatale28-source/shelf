@@ -266,6 +266,48 @@ function suggestName(x) {
   return `${word} ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}${ext.toLowerCase()}`;
 }
 
+// ---------- Files with no extension: what they really are, from their first bytes ----------
+// "Contract" with no .pdf, a PNG saved as "Logo": the name and the stored type (application/octet-stream) say nothing,
+// so Shelf reads the first 4 KB once (range request), remembers the answer on this device, and previews them properly.
+const SNIFF_KEY = 'shelf.sniff.v1', SNIFF = new Map(); let sniffRun = false;
+try { const j = JSON.parse(localStorage.getItem(SNIFF_KEY) || '{}'); Object.keys(j).forEach((k) => SNIFF.set(k, j[k])); } catch (e) {}
+const needsSniff = (x) => x.type === 'file' && !/\.[a-z0-9]{1,6}$/i.test(x.name) && (!x.mime || x.mime === 'application/octet-stream') && x.size > 0;
+function sniffBytes(b, text) {
+  const has = (sig, at = 0) => sig.every((v, i) => b[at + i] === v);
+  if (has([0x25, 0x50, 0x44, 0x46])) return { kind: 'pdf', label: 'PDF' };
+  if (has([0x89, 0x50, 0x4e, 0x47])) return { kind: 'image', label: 'PNG image', mime: 'image/png' };
+  if (has([0xff, 0xd8, 0xff])) return { kind: 'image', label: 'JPEG image', mime: 'image/jpeg' };
+  if (has([0x47, 0x49, 0x46, 0x38])) return { kind: 'image', label: 'GIF image', mime: 'image/gif' };
+  if (has([0x52, 0x49, 0x46, 0x46]) && has([0x57, 0x45, 0x42, 0x50], 8)) return { kind: 'image', label: 'WebP image', mime: 'image/webp' };
+  if (has([0x66, 0x74, 0x79, 0x70], 4)) { const brand = String.fromCharCode(...b.slice(8, 12)); return /hei|mif|avi/.test(brand) ? { kind: 'image', label: 'HEIC image' } : { kind: 'video', label: 'Video' }; }
+  if (has([0x50, 0x4b, 0x03, 0x04])) {
+    if (/word\//.test(text)) return { kind: 'doc', fmt: 'docx', label: 'Word document' };
+    if (/xl\//.test(text)) return { kind: 'sheet', fmt: 'xlsx', label: 'Excel spreadsheet' };
+    if (/ppt\//.test(text)) return { kind: 'slides', fmt: 'pptx', label: 'PowerPoint presentation' };
+    return { kind: 'zip', label: 'ZIP archive' };
+  }
+  if (/^<roblox[!\s]/.test(text)) return { kind: 'file', label: 'Roblox place file', why: 'Roblox place files open in Roblox Studio.' };
+  if (/^\{\\rtf/.test(text)) return { kind: 'doc', fmt: 'rtf', label: 'Rich Text document' };
+  if (/^\s*(<!doctype html|<html)/i.test(text)) return { kind: 'text', label: 'HTML' };
+  const printable = b.slice(0, 1024).every((c) => c === 9 || c === 10 || c === 13 || (c >= 32 && c !== 127) || c >= 128);
+  if (printable) return { kind: 'text', label: 'Text' };
+  return { kind: 'file', label: 'File' };
+}
+async function sniffPump() {
+  if (sniffRun) return; sniffRun = true;
+  try {
+    const list = every().filter((x) => needsSniff(x) && live(x) && !SNIFF.has(x.id)); let changed = false;
+    for (const x of list) {
+      try {
+        const u = await signedUrl(x); const r = await fetch(u, { headers: { Range: 'bytes=0-4095' } }); if (!r.ok) continue;
+        const b = new Uint8Array(await r.arrayBuffer()).slice(0, 4096), res = sniffBytes(b, new TextDecoder('latin1').decode(b));
+        SNIFF.set(x.id, res); x.kind = res.kind; changed = true;
+      } catch (e) {}
+    }
+    if (changed) { try { localStorage.setItem(SNIFF_KEY, JSON.stringify(Object.fromEntries([...SNIFF].slice(-2000)))); } catch (e) {} if (UI.loaded && !menuEl) renderContent(); if (V) drawViewer(); }
+  } finally { sniffRun = false; }
+}
+
 // ---------- Photo details (capture date, camera, place) and duplicate fingerprints ----------
 // Read once per photo from the file itself (media-meta.js, a few KB by range request), kept on this device, and saved to
 // the account (shelf_file_thumbs.taken_at / meta / sha256) when the server has those columns, so every device has them.
@@ -324,7 +366,7 @@ function fromFolder(r) {
   return { id: r.id, type: 'folder', name: r.name, owner: r.owner, parentDb: r.parent_id, color: r.color, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
 }
 function fromFile(r) {
-  return { id: r.id, type: 'file', name: r.name, owner: r.owner, uploadedBy: r.uploaded_by, created: ms(r.created_at), parentDb: r.folder_id, size: Number(r.size) || 0, mime: r.mime, kind: kindOf(r.name, r.mime), path: r.storage_path, lib: r.library === 'photos' ? 'photos' : 'drive', w: r.width, h: r.height, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
+  return { id: r.id, type: 'file', name: r.name, owner: r.owner, uploadedBy: r.uploaded_by, created: ms(r.created_at), parentDb: r.folder_id, size: Number(r.size) || 0, mime: r.mime, kind: (SNIFF.get(r.id) || {}).kind || kindOf(r.name, r.mime), path: r.storage_path, lib: r.library === 'photos' ? 'photos' : 'drive', w: r.width, h: r.height, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
 }
 let loadSeq = 0;
 async function loadAll() {
@@ -343,7 +385,7 @@ async function loadAll() {
   ]);
   if (seq !== loadSeq) return false;
   if (thumbs) { applyThumbs(thumbs); thumbsReady = true; kickBackfill(); }
-  setTimeout(metaPump, 1500);
+  setTimeout(metaPump, 1500); setTimeout(sniffPump, 300);
   markThumbsKnown();
   if (guard && (WGEN !== g0 || INFLIGHT)) { setTimeout(sync, 1500); return false; } // a change of yours landed meanwhile: read again
   // Nothing changed on the server since the last read (and nothing was written from here): keep the page exactly as it is
@@ -1447,7 +1489,7 @@ let imgN = 0;
 // Documents get a clean file-type tile (no made-up page content): the type's icon, its name and extension
 // Documents whose first page Shelf can draw (PDF, Word, Excel, PowerPoint, OpenDocument, CSV, RTF), up to a size worth downloading for it
 const DOC_THUMB_MAX = 30 * MB;
-const docFmt = (x) => (x.kind === 'pdf' ? 'pdf' : window.ShelfViewer ? ShelfViewer.docFormat(x.name, x.mime || '') : null);
+const docFmt = (x) => (x.kind === 'pdf' ? 'pdf' : (SNIFF.get(x.id) || {}).fmt || (window.ShelfViewer ? ShelfViewer.docFormat(x.name, x.mime || '') : null));
 const docThumbable = (x) => x.type === 'file' && x.size > 0 && x.size <= DOC_THUMB_MAX && !!docFmt(x);
 const KIND_LABEL = { pdf: 'PDF', doc: 'Document', sheet: 'Spreadsheet', slides: 'Slides', text: 'Text', audio: 'Audio', video: 'Video', zip: 'Archive', image: 'Image', file: 'File' };
 function docPreview(x) {
@@ -2144,6 +2186,7 @@ function noPreviewWhy(x) {
   if (docFmt(x) && x.size > 60 * MB) return 'This file is too large to preview here.';
   const old = { doc: 'older Word (.doc)', xls: 'older Excel (.xls)', ppt: 'older PowerPoint (.ppt)', pages: 'Apple Pages', numbers: 'Apple Numbers', key: 'Apple Keynote' }[ext];
   if (old) return `Shelf can’t preview ${old} files in the browser.`;
+  const sn = SNIFF.get(x.id); if (sn && sn.why) return `${sn.label}. ${sn.why}`;
   const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', slides: 'presentation', zip: 'archive', text: 'large text file' }[x.kind] || 'file';
   return `No preview for this ${what}.`;
 }
@@ -2360,7 +2403,7 @@ function infoHtml(x) {
   const row = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
   const who = (id) => esc(id === S.me.id ? `${S.me.name || 'You'} (you)` : personName(id));
   const type = isClip(x) ? 'Photo (short clip)' : ({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation', zip: 'Archive' }[x.kind] || 'File');
-  const ext = x.name.includes('.') ? x.name.split('.').pop().toUpperCase() : '';
+  const ext = /\.[a-z0-9]{1,6}$/i.test(x.name) ? x.name.split('.').pop().toUpperCase() : (SNIFF.get(x.id) ? 'no extension · ' + SNIFF.get(x.id).label : '');
   let out = row('Name', esc(x.name));
   if (isPhoto) {
     const rot = m.orient >= 5 && m.orient <= 8, w = (rot ? m.h : m.w) || x.w, h = (rot ? m.w : m.h) || x.h;
