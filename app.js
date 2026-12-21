@@ -1047,8 +1047,32 @@ const vio = 'IntersectionObserver' in window ? new IntersectionObserver((es) => 
 // A preview's address is its page plus ?view=<file id>, e.g. #/drive/<folder>?view=<file>: Back closes it, and a
 // copied address opens the same file again (for anyone signed in who can see it).
 const hashBase = () => location.hash.replace(/\?.*$/, '');
+// The address without its ?view= part (a search keeps its ?q= and filters), and the search's own settings
+const hashNoView = () => { const i = location.hash.indexOf('?'); if (i < 0) return location.hash; const p = new URLSearchParams(location.hash.slice(i + 1)); p.delete('view'); const t = p.toString(); return location.hash.slice(0, i) + (t ? '?' + t : ''); };
+const hashParams = () => { const i = location.hash.indexOf('?'); return new URLSearchParams(i < 0 ? '' : location.hash.slice(i + 1)); };
+function searchHash() {
+  const p = new URLSearchParams(); p.set('q', UI.q);
+  if (SF.lib !== 'all') p.set('in', SF.lib); if (SF.type !== 'any') p.set('type', SF.type); if (SF.starred) p.set('starred', '1'); if (SF.date !== 'any') p.set('date', SF.date);
+  return '#/search?' + p.toString().replace(/\+/g, '%20');
+}
+// Search has its own address (#/search?q=…): the first letter adds one history step (Back returns to the page you
+// searched from), every change after it replaces that step, and the address reloads or shares the same results
+let SEARCH_FROM = null, SEARCH_PUSHED = false;
+function syncSearchHash() {
+  if (!UI.loaded || V) return;
+  const want = searchHash();
+  if (hashBase() !== '#/search') { SEARCH_FROM = location.hash; history.pushState(null, '', want); SEARCH_PUSHED = true; }
+  else if (location.hash !== want) history.replaceState(null, '', want);
+  VIEW_BASE = hashNoView();
+}
+function endSearch() {
+  UI.q = ''; const qi = $('#q'); if (qi) qi.value = ''; SF = SF_DEF();
+  if (hashBase() !== '#/search') return render();
+  if (SEARCH_PUSHED) { SEARCH_PUSHED = false; history.back(); return; }
+  history.replaceState(null, '', SEARCH_FROM && !/^#\/search/.test(SEARCH_FROM) ? SEARCH_FROM : '#/drive'); route();
+}
 const hashView = () => { const m = location.hash.match(/[?&]view=([^&]+)/); return m ? decodeURIComponent(m[1]) : null; };
-const ROUTES = ['drive', 'photos', 's', 'i', 'shared', 'starred', 'recent', 'trash'];
+const ROUTES = ['drive', 'photos', 's', 'i', 'shared', 'starred', 'recent', 'trash', 'search'];
 function parseHash() {
   const parts = hashBase().replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   const [a, b, c] = parts;
@@ -1060,6 +1084,7 @@ function parseHash() {
     if (!b || ['starred', 'favorites', 'albums', 'library'].includes(b)) return { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
     return { view: 'missing', what: 'page' };
   }
+  if (a === 'search') return { view: 'search' };
   if (a === 's' && b) return { view: 'link', token: b };
   if (a === 'i' && b) return { view: 'item', id: b };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
@@ -1072,6 +1097,7 @@ function rawRoute() {
   if (a === 'drive') return { view: 'drive', id: b || 'root' };
   if (a === 'photos') return b === 'album' && c ? { view: 'photos', tab: 'album', album: c } : b === 'duplicates' ? { view: 'photos', tab: 'duplicates' } : { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
+  if (a === 'search') return { view: 'drive', id: 'root' };
   return { view: 'missing', what: 'page' };
 }
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
@@ -1102,16 +1128,27 @@ function route() {
     else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('You don’t have access to that item, or it was deleted'), 60); }
   }
   if (r.view === 'shared' && !hasSharedWithMe()) { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; }
+  if (r.view === 'search') {
+    // A search address (typed, reloaded, shared or reached with Back): the results over the page it was made from
+    const p = hashParams(), q = (p.get('q') || '').trim();
+    if (!q) { history.replaceState(null, '', '#/drive'); return route(); }
+    SF = SF_DEF(); const lib = p.get('in'), type = p.get('type'), date = p.get('date');
+    if (['drive', 'photos'].includes(lib)) SF.lib = lib; if (SF_TYPES.some((t) => t[0] === type)) SF.type = type; if (SF_DATES.some((t) => t[0] === date)) SF.date = date; SF.starred = p.get('starred') === '1';
+    UI.q = q; const s = $('#q'); if (s && s.value.trim() !== q) s.value = q;
+    if (!UI.route || UI.route.view === 'search' || UI.route.view === 'missing') UI.route = { view: 'drive', id: 'root' };
+    UI.sel.clear(); dropMenus(); document.body.classList.remove('side-open');
+    render(); $('#content').scrollTop = 0; VIEW_BASE = hashNoView(); syncViewerToHash(); return;
+  }
   UI.route = r; UI.sel.clear(); dropMenus();
-  if (UI.q) { UI.q = ''; const s = $('#q'); if (s) s.value = ''; }
+  if (UI.q) { UI.q = ''; SF = SF_DEF(); SEARCH_PUSHED = false; const s = $('#q'); if (s) s.value = ''; }
   document.body.classList.remove('side-open');
   render(); $('#content').scrollTop = 0;
-  VIEW_BASE = hashBase(); syncViewerToHash();
+  VIEW_BASE = hashNoView(); syncViewerToHash();
 }
 // Back/forward between a page and a preview on it only opens or closes the preview: the page underneath stays put
 let VIEW_BASE = null;
 function onHash() {
-  if (UI.loaded && VIEW_BASE !== null && hashBase() === VIEW_BASE && !/^#\/(s|i)\//.test(location.hash)) return syncViewerToHash();
+  if (UI.loaded && VIEW_BASE !== null && hashNoView() === VIEW_BASE && !/^#\/(s|i)\//.test(location.hash)) return syncViewerToHash();
   route();
 }
 function syncViewerToHash() {
@@ -1120,7 +1157,7 @@ function syncViewerToHash() {
   if (!id) { if (V) closeViewer(true); return; }
   if (V && V.ids[V.index] === id) return;
   const x = it(id);
-  if (!x || !live(x) || x.type !== 'file' || (x.lib === 'photos' && !mine(x))) { history.replaceState(null, '', hashBase()); if (V) closeViewer(true); setTimeout(() => toast('That file isn’t available. It may have been deleted, or you don’t have access.'), 60); return; }
+  if (!x || !live(x) || x.type !== 'file' || (x.lib === 'photos' && !mine(x))) { history.replaceState(null, '', hashNoView()); if (V) closeViewer(true); setTimeout(() => toast('That file isn’t available. It may have been deleted, or you don’t have access.'), 60); return; }
   if (x.lib === 'photos' && (UI.route.view === 'photos' || UI.route.view === 'starred')) { const list = UI.route.view === 'photos' ? photoList(UI.route) : starredPhotos(); const i = list.findIndex((y) => y.id === id); return openViewer(i > -1 ? list.map((y) => y.id) : [id], Math.max(0, i), { album: UI.route.tab === 'album' ? UI.route.album : null }); }
   openFile(id);
 }
@@ -1129,7 +1166,7 @@ function setTitle() {
   const x = V && it(V.ids[V.index]); const r = UI.route;
   if (x) { document.title = `${x.name} · Shelf`; return; }
   if (!S.me.id || !UI.loaded) { document.title = 'Shelf'; return; }
-  if (UI.q) { document.title = `Search · Shelf`; return; }
+  if (UI.q) { document.title = `“${UI.q}” · Search · Shelf`; return; }
   const al = r.tab === 'album' && albumOf(r.album);
   const t = r.view === 'drive' ? (r.id === 'root' ? 'My Drive' : (it(r.id) || {}).name || 'My Drive') : r.view === 'photos' ? (al ? al.name : r.tab === 'favorites' ? 'Starred photos' : r.tab === 'albums' ? 'Albums' : r.tab === 'duplicates' ? 'Duplicates' : 'Photos')
     : ({ shared: 'Shared with me', starred: 'Starred', recent: 'Recent', trash: 'Trash', missing: 'Not found' })[r.view] || 'Shelf';
@@ -1222,9 +1259,9 @@ function buildToolbar() {
   // search starts or ends
   let qRaf = 0;
   q.addEventListener('input', () => {
-    if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = !!UI.q; if (v === UI.q) return; UI.q = v; if (was !== !!v) renderSide(); renderContent(); });
+    if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = !!UI.q; if (v === UI.q) return; if (!v) return endSearch(); UI.q = v; if (was !== !!v) renderSide(); renderContent(); });
   });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menuEl) { q.value = ''; UI.q = ''; SF = SF_DEF(); q.blur(); render(); } });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menuEl) { q.blur(); endSearch(); } });
 }
 function updateToolbar() {
   const v = UI.route.view;
@@ -1280,7 +1317,7 @@ function renderContent() {
   lastView = vk;
   c.dataset.view = UI.q ? 'search' : r.view;
   if (!UI.loaded) return c.innerHTML = skeletonView();
-  if (UI.q) { c.innerHTML = searchView(); setTitle(); return pumpRest(); }
+  if (UI.q) { c.innerHTML = searchView(); syncSearchHash(); setTitle(); return pumpRest(); }
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);
   else if (r.view === 'shared') c.innerHTML = sharedView();
@@ -1300,7 +1337,7 @@ function selBarHtml() {
   return `<button class="icon-btn sm" data-act="sel-clear" aria-label="Exit selection" title="Exit selection (Esc)">${ic('x')}</button>
     <b class="sel-n" aria-live="polite">${n ? `${n} selected` : 'Select photos'}</b>
     <button class="btn sm ghost sel-all" data-act="sel-all" ${ids.length ? '' : 'disabled'}>${all ? 'Deselect all' : 'Select all'}</button>
-    <span class="sel-acts">${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'star', 'Star') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
+    <span class="sel-acts">${B('sel-dl', 'download', 'Download')}${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'star', 'Star') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
 }
 function syncSel() {
   const main = $('#main'); if (!main) return;
@@ -1661,7 +1698,7 @@ function photosView(r) {
     if (!a) return `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button></nav></div></div>` + emptyHtml('album', 'Album not available', 'It was deleted, or you no longer have access to it.');
     const own = ownAlbum(a), edit = canEditAlbum(a);
     const who = own ? (pubOf(a) ? ' · Link on' : '') : ` · Shared by ${esc(personName(a.owner))} · ${edit ? 'You can edit' : 'You can view'}`;
-    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<button class="crumb cur" data-act="album-menu" data-id="${a.id}">${esc(a.name)} ${ic('chevD', 'xs')}</button></nav><div class="sub" style="padding-left:0">${countLabel(list)}${who}</div></div>
+    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<span class="crumb cur" aria-current="page">${esc(a.name)}</span></nav><div class="sub" style="padding-left:0">${countLabel(list)}${who}</div></div>
       ${own ? starBtn(a.id, a.starred, a.name, 'album-star').replace('star-btn', 'star-btn lg') : ''}
       ${own ? `<button class="btn" data-act="album-share" data-id="${a.id}">${ic('share')}Share</button>` : ''}
       ${edit ? `<button class="btn" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>` : ''}<button class="icon-btn" data-act="album-menu" data-id="${a.id}" aria-label="Album actions">${ic('more')}</button></div>`;
@@ -2038,6 +2075,27 @@ async function downloadZip(f) {
   } catch (e) { fail(e, 'Couldn’t make the zip'); }
 }
 
+// Several files at once (a selection, an album): one file downloads as itself, more come as one .zip
+async function downloadMany(list, zipName) {
+  list = list.filter((x) => x && x.type === 'file' && live(x));
+  if (!list.length) return;
+  if (list.length === 1) return download(list[0].id);
+  const total = list.reduce((a, y) => a + (y.size || 0), 0);
+  if (total > 2 * GB) return toast('That’s over 2 GB. Download fewer at a time.');
+  toast(`Preparing “${zipName}.zip” · ${plural(list.length, 'file')}`);
+  try {
+    const entries = [], seen = new Set(); let skipped = 0;
+    for (const y of list) {
+      const base = dlName(y.name); let nm = base, n = 1;
+      while (seen.has(nm.toLowerCase())) { const i = base.lastIndexOf('.'); nm = i > 0 ? `${base.slice(0, i)} (${n})${base.slice(i)}` : `${base} (${n})`; n++; }
+      seen.add(nm.toLowerCase());
+      try { entries.push({ name: nm, data: new Uint8Array(await (await fetchObject(y)).arrayBuffer()) }); } catch (e) { skipped++; }
+    }
+    saveBlob(makeZip(entries), dlName(zipName) + '.zip');
+    toast(skipped ? `Downloaded “${zipName}.zip” · ${plural(skipped, 'file')} couldn’t be read` : `Downloaded “${zipName}.zip”`);
+  } catch (e) { fail(e, 'Couldn’t make the zip'); }
+}
+
 // ---------- Document viewer: viewer.js (ShelfViewer), shared with the public link page ----------
 const calmMotion = () => document.body.classList.contains('calm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
 const loadPdfjs = () => window.ShelfViewer.loadPdfjs();
@@ -2054,13 +2112,13 @@ function openViewer(ids, index, ctx = {}) {
 // The open file goes in the address: the first file adds a history step (so Back closes it), stepping replaces it
 function noteViewHash(id) {
   if (!V || !UI.loaded || /^#\/(s|i)\//.test(location.hash)) return;
-  const want = hashBase() + '?view=' + encodeURIComponent(id); if (location.hash === want) return;
+  const base = hashNoView(), want = base + (base.includes('?') ? '&' : '?') + 'view=' + encodeURIComponent(id); if (location.hash === want) return;
   if (hashView()) history.replaceState(null, '', want); else { history.pushState(null, '', want); V.pushed = true; }
-  VIEW_BASE = hashBase();
+  VIEW_BASE = hashNoView();
 }
 function closeViewer(fromHash) {
   if (!V) return;
-  if (fromHash !== true && hashView()) { if (V.pushed) { V.pushed = false; history.back(); } else history.replaceState(null, '', hashBase()); } // the address goes back to the page
+  if (fromHash !== true && hashView()) { if (V.pushed) { V.pushed = false; history.back(); } else history.replaceState(null, '', hashNoView()); } // the address goes back to the page
   const el = V.el; if (V.pdf) V.pdf.destroy(); if (V.video) V.video.destroy();
   const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null; setTitle();
   // Fade out instead of vanishing
@@ -2379,6 +2437,7 @@ function drawViewer() {
       own && !isPhoto && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
       innerWidth < 720 && { label: 'Download', icon: 'download', run: () => download(x.id) }, // the header has the Download button on bigger screens
       own ? (pubOf(x) ? { label: 'Copy public link', icon: 'link', run: () => copy(pubUrl(pubOf(x)), 'Link copied') } : { label: 'Get a public link…', icon: 'link', run: () => shareDialog(x.id) }) : { label: 'Copy link', icon: 'link', hint: 'For people with access', run: () => copy(shareUrl(x), 'Link copied') },
+      album && ownAlbum(album) && { label: UI.covers[album.id] === x.id ? 'This is the album cover' : `Use as cover of “${album.name}”`, icon: 'album', disabled: UI.covers[album.id] === x.id, run: () => { UI.covers[album.id] = x.id; noteView(); render(); toast(`Cover of “${album.name}” set`); } },
       album && canEditAlbum(album) && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
       !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
@@ -2454,6 +2513,7 @@ function albumActions(aid, at) {
     { head: `Shared by ${personName(a.owner)} · ${canEditAlbum(a) ? 'can edit' : 'can view'}` },
     canEditAlbum(a) && !onPage && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
     canEditAlbum(a) && { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
+    { label: 'Download album', icon: 'download', disabled: !albumPhotos(a).length, run: () => downloadMany(albumPhotos(a), a.name) },
     { sep: true },
     { label: 'Remove from Shared with you', icon: 'x', danger: true, run: () => leaveAlbum(a) },
   ]);
@@ -2462,6 +2522,11 @@ function albumActions(aid, at) {
     !onPage && { label: 'Share', icon: 'share', hint: shareHint(a), run: () => shareDialog(a) },
     !onPage && { label: a.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => starAlbum(aid) },
     { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
+    { label: 'Download album', icon: 'download', disabled: !albumPhotos(a).length, run: () => downloadMany(albumPhotos(a), a.name) },
+    { sep: true },
+    { head: 'Order' },
+    ...[['new', 'Newest first'], ['old', 'Oldest first'], ['added', 'Order added']].map(([k, l]) => ({ label: l, check: albumOrder(a) === k, run: () => { if (k === 'new') delete UI.albumSort[a.id]; else UI.albumSort[a.id] = k; noteView(); render(); } })),
+    UI.covers[a.id] && { label: 'Use automatic cover', icon: 'album', run: () => { delete UI.covers[a.id]; noteView(); render(); toast('The cover picks itself again'); } },
     { sep: true },
     { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted${pubOf(a) ? ' and its public link stops working' : ''}. The photos stay in your library.`, ok: 'Delete album', run: async () => {
       try { await q(sb.from('shelf_albums').delete().eq('id', a.id)); S.albums.splice(S.albums.indexOf(a), 1); go('#/photos/albums'); toast(`Deleted album “${a.name}”`); } catch (e) { fail(e, 'Couldn’t delete the album'); }
@@ -3452,7 +3517,7 @@ const ACT = {
   restore: (b) => restore(b.dataset.id),
   forever: (b) => forever(b.dataset.id),
   'empty-trash': () => emptyTrash(),
-  'clear-search': () => { UI.q = ''; $('#q').value = ''; SF = SF_DEF(); render(); },
+  'clear-search': () => endSearch(),
   'sf-lib': (b) => openMenu(b, [['all', 'Drive and Photos'], ['drive', 'Drive'], ['photos', 'Photos']].map(([v, l]) => ({ label: l, check: SF.lib === v, run: () => { SF.lib = v; renderContent(); } }))),
   'sf-type': (b) => openMenu(b, SF_TYPES.map(([v, l]) => ({ label: l, check: SF.type === v, run: () => { SF.type = v; renderContent(); } }))),
   'sf-date': (b) => openMenu(b, SF_DATES.map(([v, l]) => ({ label: l, check: SF.date === v, run: () => { SF.date = v; renderContent(); } }))),
@@ -3463,6 +3528,7 @@ const ACT = {
   'sel-mode': () => { if (selecting()) UI.sel.clear(); else UI.selMode = true; syncSel(); },
   'sel-all': () => { const ids = selectable(); if (ids.every((id) => UI.sel.has(id))) ids.forEach((id) => UI.sel.delete(id)); else ids.forEach((id) => UI.sel.add(id)); syncSel(); },
   'sel-album': (b) => albumMenu(b, [...UI.sel]),
+  'sel-dl': () => { const ids = [...UI.sel], a = UI.route.tab === 'album' && albumOf(UI.route.album); downloadMany(ids.map(it), a ? `${a.name} (${ids.length})` : `Shelf photos (${ids.length})`); },
   'dup-select': () => { UI.selMode = true; UI.sel.clear(); UI.selMode = true; photoMeta().groups.forEach((g) => g.filter(live).slice(1).forEach((x) => UI.sel.add(x.id))); syncSel(); },
   'sel-fav': async () => {
     const xs = [...UI.sel].map(it).filter(mine); const allFav = xs.every((x) => x.starred); UI.sel.clear();
