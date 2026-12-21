@@ -17,15 +17,41 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700&display=swap">
 <script>
-/* Paint the saved theme before anything shows, so light mode never flashes dark. */
-try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t = c.theme === 'light' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; if (t === 'light') { document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; [16, 32, 192, 180].forEach(function (n) { var l = document.getElementById('fav-' + n); if (l) l.href = 'assets/favicon-light-' + n + '.png?v=10'; }); } if (localStorage.getItem('shelf.rail') === '1') document.documentElement.classList.add('side-rail'); if (/^#[0-9A-Fa-f]{6}$/.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent); } catch (e) {}
+/* Paint the saved theme before anything shows, so light mode never flashes dark. The look shared with Daylight
+   (cookie jn-look: theme + accent, see "One look with Daylight" in app.js) wins over this device's copy when it's newer. */
+try {
+  var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), mode = ['system', 'light', 'dark'].indexOf(c.theme) > -1 ? c.theme : 'dark', acc = c.accent;
+  var lm = document.cookie.match(/(?:^|;\s*)jn-look=([^;]*)/), lp = lm ? decodeURIComponent(lm[1]).split('|') : null;
+  if (lp && ['system', 'light', 'dark'].indexOf(lp[0]) > -1 && (Number(lp[2]) || 0) >= (c.lookAt || 0)) { mode = lp[0]; acc = lp[1] || '#4C8DFF'; }
+  var t = mode === 'light' || (mode === 'system' && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+  if (t === 'light') { document.querySelector('meta[name="theme-color"]').content = '#F6F5F1'; [16, 32, 192, 180].forEach(function (n) { var l = document.getElementById('fav-' + n); if (l) l.href = 'assets/favicon-light-' + n + '.png?v=10'; }); }
+  if (localStorage.getItem('shelf.rail') === '1') document.documentElement.classList.add('side-rail');
+  if (/^#[0-9A-Fa-f]{6}$/.test(acc || '')) document.documentElement.style.setProperty('--accent', acc.toUpperCase() === '#4C8DFF' ? (t === 'light' ? '#1A73E8' : '#8AB4F8') : acc);
+} catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=34">
+<link rel="stylesheet" href="styles.css?v=35">
 <link rel="stylesheet" href="viewer.css?v=2">
 </head>
 <body>
-<!-- Shown from the very first paint until Shelf knows whether you are signed in (then it fades away) -->
-<div class="boot" id="boot"><div class="boot-card"><span class="brand-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span><span class="spin" role="progressbar" aria-label="Loading Shelf"></span></div></div>
+<!-- Shown from the very first paint until Shelf knows whether you are signed in (then it fades away). Signed in on this
+     device: skeleton bars in the shape of Shelf (sidebar and files), the same loading look as Daylight. Never a lone spinner. -->
+<div class="boot" id="boot" aria-busy="true" aria-label="Loading Shelf"></div>
+<script>
+window.SHELF_BOOT_SK = function () {
+  var signed = false; try { var t = JSON.parse(localStorage.getItem('sb-pqnhcxtbaadzchtfufit-auth-token') || 'null'); signed = !!(t && (t.user || t.currentSession)); } catch (e) {}
+  if (!signed) return '';
+  var sk = function (st) { return '<i class="sk" style="' + st + '"></i>'; }, rows = '', cards = '', i;
+  for (i = 0; i < 5; i++) rows += '<div class="bsk-row">' + sk('width:20px;height:20px;border-radius:6px') + '<span class="bsk-lbl">' + sk('height:12px;width:' + [74, 58, 66, 60, 48][i] + 'px') + '</span></div>';
+  for (i = 0; i < 8; i++) cards += '<div class="bsk-card">' + sk('flex:1;border-radius:10px;min-height:0') + '<div class="bsk-meta">' + sk('height:12px;width:' + (54 + (i * 17) % 34) + '%') + sk('height:10px;width:' + (30 + (i * 11) % 22) + '%') + '</div></div>';
+  return '<div class="bsk" aria-hidden="true"><div class="bsk-side"><div class="bsk-brand"><span class="brand-tile"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span><span class="bsk-lbl"><b>Shelf</b><em>Drive and Photos</em></span></div>' +
+    sk('width:122px;height:46px;border-radius:22px;margin:4px 0 18px') + rows + '<div class="bsk-grow"></div><div class="bsk-lbl">' + sk('height:12px;width:64px') + sk('height:10px;width:132px;margin-top:10px') + sk('height:4px;width:100%;margin-top:12px') + '</div>' +
+    '<div class="bsk-me">' + sk('width:36px;height:36px;border-radius:50%') + '<span class="bsk-lbl">' + sk('height:11px;width:96px') + sk('height:9px;width:132px;margin-top:7px') + '</span></div></div>' +
+    '<div class="bsk-main"><div class="bsk-bar">' + sk('height:34px;width:min(560px,60%);border-radius:999px') + '<span style="flex:1"></span>' + sk('height:34px;width:110px;border-radius:999px') + sk('height:34px;width:96px;border-radius:999px') + '</div>' +
+    '<div class="bsk-title">' + sk('height:22px;width:120px') + '</div><div class="bsk-grid">' + cards + '</div></div></div>';
+};
+document.getElementById('boot').innerHTML = window.SHELF_BOOT_SK();
+</script>
 <div class="app" id="app">
   <aside class="side" id="side" aria-label="Navigation"></aside>
   <main class="main" id="main" aria-label="Content">
@@ -42,10 +68,10 @@ try { var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), t =
 <input type="file" id="pick-photos" accept="image/*,video/*,.heic,.heif,.mov,.mp4,.m4v" multiple hidden>
 <input type="file" id="pick-folder" webkitdirectory multiple hidden>
 <script src="vendor/supabase-2.120.0.js"></script>
-<script src="data.js?v=13"></script>
+<script src="data.js?v=14"></script>
 <script src="build.js?v=1"></script>
 <script src="smart.js?v=5"></script>
 <script src="viewer.js?v=3"></script>
-<script src="app.js?v=42"></script>
+<script src="app.js?v=43"></script>
 </body>
 </html>

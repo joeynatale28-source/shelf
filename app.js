@@ -47,6 +47,10 @@ const P = {
   plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
   key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".6" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  monitor: '<rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  tick: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -145,7 +149,8 @@ function cleanCfg(src) {
   const def = window.SHELF_SETTINGS();
   if (src && typeof src === 'object') Object.keys(def).forEach((k) => { if (k in src && typeof src[k] === typeof def[k]) def[k] = src[k]; });
   // Only known settings are kept: older builds stored sample domains and connections here.
-  if (def.theme !== 'light') def.theme = 'dark';
+  if (!['light', 'dark', 'system'].includes(def.theme)) def.theme = 'dark';
+  if (typeof def.lookAt !== 'number' || !(def.lookAt >= 0)) def.lookAt = 0;
   if (!/^#[0-9A-Fa-f]{6}$/.test(def.accent || '')) def.accent = '#4C8DFF';
   if (!['grid', 'list'].includes(def.defaultLayout)) def.defaultLayout = 'grid';
   if (!['drive', 'photos'].includes(def.startPage)) def.startPage = 'drive';
@@ -298,7 +303,7 @@ function snapLoad(uid) {
 }
 function snapClear() { clearTimeout(snapT); DATA.sig = ''; DATA.gen = -1; if ('indexedDB' in window) try { indexedDB.deleteDatabase('shelf-data'); } catch (e) {} }
 // Public links load alongside, without holding up the page; badges and Settings fill in when they arrive.
-function refreshPub() { loadPub().then((ch) => { ensureLinkThumbs(); if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } }); }
+function refreshPub() { loadPub().then((ch) => { ensureLinkThumbs(); if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET) drawSettings(); } }); }
 function applyData([folders, files, shares, swm, profiles, usage, albums, aphotos]) {
   const items = {};
   folders.forEach((r) => { items[r.id] = fromFolder(r); });
@@ -332,7 +337,7 @@ function applyData([folders, files, shares, swm, profiles, usage, albums, aphoto
   saveBoot();
   refreshPub();
 }
-async function refreshUsage() { try { const u = await q(sb.from('shelf_storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
+async function refreshUsage() { try { const u = await q(sb.from('shelf_storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET) drawSettings(); } } catch (e) {} }
 // Pick up changes made by other people (shares, revokes, edits) without a reload
 let syncing = false, syncAgain = false;
 async function sync() {
@@ -362,7 +367,7 @@ function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(i
 setInterval(sync, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
-// ---------- Profile picture and name: one profile for the account, shared with Daylight and Recall ----------
+// ---------- Profile picture and name: one profile for the account, shared with Daylight ----------
 // The photo is a 256 px PNG at avatars/<your id>/avatar.png (public bucket, ?v= busts caches). Only a photo stored under
 // your own id counts, in all three apps. A photo set in Shelf before this (private shelf-avatars bucket) is still shown
 // when the account has none. Where the profile is kept and how it stays live: see account_profiles below.
@@ -387,7 +392,7 @@ async function refreshAvatar() {
   }
   if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
   S.me.avatarUrl = url; if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
-  renderSide(); if (SET && SET.sec === 'general') drawSettings();
+  renderSide(); if (SET) drawSettings();
   // Keep a small copy for the next reload (the avatar is a 256 px WebP, a few KB)
   if (BOOT && BOOT.uid === S.me.id) {
     BOOT.avatarKey = key; BOOT.avatarData = null;
@@ -427,7 +432,7 @@ async function setAvatar(file) {
     await saveAccountProfile({ avatar: url });
     await dropShelfAvatar();
     await refreshAvatar();
-    toast('Profile photo updated in Shelf, Daylight and Recall');
+    toast('Profile photo updated in Shelf and Daylight');
   } catch (e) { fail(e, 'Couldn’t update your photo'); }
 }
 // The photo from before Shelf shared Daylight's profile (private shelf-avatars bucket): gone once the account has one
@@ -448,7 +453,7 @@ async function removeAvatar() {
   } catch (e) { fail(e, 'Couldn’t remove your photo'); }
 }
 
-// ---------- One profile for Daylight, Shelf and Recall (public.account_profiles on main, live) ----------
+// ---------- One profile for Daylight and Shelf (public.account_profiles on main, live) ----------
 // Name, photo and email live in one row per account. Every app reads it, writes it through account_profile_save(),
 // and listens to it over Realtime, so a change made in any of the three shows here at once (and the other way round).
 // If that table isn't there (an older database), Shelf falls back to the account's metadata as before.
@@ -465,7 +470,7 @@ function applyAccountProfile(p) {
   if (DRAFT && DRAFT.name === oldName) DRAFT.name = S.me.name; // an untouched name field follows the change
   if (BOOT && BOOT.uid === S.me.id) { BOOT.name = S.me.name; BOOT.email = S.me.email; saveBoot(true); }
   if (!UI.loaded) return;
-  refreshAvatar(); renderSide(); if (SET && SET.sec === 'general') drawSettings();
+  refreshAvatar(); renderSide(); if (SET) drawSettings();
 }
 async function loadAccountProfile() {
   if (!S.me.id) return;
@@ -479,7 +484,7 @@ function watchAccountProfile() {
 }
 function unwatchAccountProfile() { if (PROF_CH) { try { sb.removeChannel(PROF_CH); } catch (e) {} PROF_CH = null; } }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAccountProfile(); });
-// Save the name and/or photo for all three apps. f = { name } | { avatar } | { clearAvatar: true }
+// Save the name and/or photo for both apps. f = { name } | { avatar } | { clearAvatar: true }
 async function saveAccountProfile(f) {
   const r = await sb.rpc('account_profile_save', { p_full_name: f.name != null ? f.name : null, p_avatar_url: f.avatar || null, p_clear_avatar: !!f.clearAvatar });
   if (!r.error) { applyAccountProfile(r.data); return; }
@@ -536,7 +541,7 @@ async function pullSettings() {
     const st = row.settings || {};
     CFG = cleanCfg(st.cfg); applyView(st.view);
     SYNC = { ...SYNC, uid: S.me.id, at: row.updated_at, pending: false, view: viewSnap(), ready: true }; saveCfg();
-    applyCfg();
+    applyCfg(); adoptLook();
     if (SET) { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; drawSettings(); }
     if (UI.loaded) render();
   } catch (e) { console.warn('settings pull', e); }
@@ -1619,7 +1624,7 @@ function openMenu(at, items, opts = {}) {
     }
     const b = document.createElement('button'); b.className = `mi ${o.danger ? 'danger' : ''}`; b.setAttribute('role', 'check' in o ? 'menuitemradio' : 'menuitem'); if ('check' in o) b.setAttribute('aria-checked', !!o.check);
     if (o.disabled) b.disabled = true;
-    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
+    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}${o.ext ? `<span class="mk mext">${ic('external', 'sm')}</span>` : ''}`; if (o.title) b.title = o.title;
     b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
     m.appendChild(b);
   });
@@ -2640,7 +2645,9 @@ document.addEventListener('drop', async (e) => {
 // ---------- Settings ----------
 // Edits are staged in DRAFT and only kept when Save Changes is pressed. Theme, thumbnail size and reduce motion
 // preview right away; Discard (or closing without saving) puts the saved settings back.
-const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'lock'], ['about', 'About & data', 'info']];
+// One scrolling page with a rail, as in Daylight: the rail jumps to a section and follows the scroll.
+const SECTIONS = [['profile', 'Profile', 'user'], ['appearance', 'Appearance', 'sun'], ['general', 'General', 'gear'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['security', 'Security', 'lock'], ['about', 'About & data', 'info']];
+const SEC_DRAW = () => ({ profile: setProfile, appearance: setAppearance, general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, security: setSecurity, about: setAbout });
 // The address assistants connect to. Settings shows it by name ("Shelf MCP server") with a Copy button, never as the
 // raw backend URL on screen.
 const MCP_URL = SB_URL + '/functions/v1/shelf-mcp'; // Daylight's MCP is /functions/v1/mcp on the same project
@@ -2650,51 +2657,71 @@ const urlBreaks = (u) => esc(u).replace(/([/.])(?=[^/])/g, '$1<wbr>');
 let SET = null, DRAFT = null;
 const cfgCopy = (c) => JSON.parse(JSON.stringify(c));
 const isDirty = () => !!DRAFT && (JSON.stringify(DRAFT.cfg) !== JSON.stringify(CFG) || DRAFT.name.trim() !== S.me.name);
-function openSettings(sec = 'general') {
+function openSettings(sec = 'profile') {
   closeMenu();
-  if (SET) { SET.sec = sec; return drawSettings(); }
+  if (sec === 'general' && !SET) sec = 'profile'; // older links
+  if (SET) { goSection(sec); return; }
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
   const wrap = document.createElement('div');
   wrap.innerHTML = `<div class="scrim"></div><div class="settings" role="dialog" aria-modal="true" aria-label="Settings"><nav class="settings-rail"></nav><div class="settings-pane"></div><button class="icon-btn settings-close" aria-label="Close settings">${ic('x')}</button></div>`;
   wrap.style.cssText = `position:relative;z-index:${100 + layers.length}`;
   $('#layer').appendChild(wrap);
   const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); };
+  // As in Daylight: with unsaved changes, closing points at the Save pill (one pulse) instead of opening another popup
   const close = () => {
+    const f = document.activeElement; if (f && f.tagName === 'INPUT' && wrap.contains(f)) f.blur();
     if (!isDirty()) return shut();
-    openDialog({ title: 'Discard unsaved changes?', body: '<p>You changed settings without saving them.</p>',
-      foot: '<button class="btn ghost" data-cancel>Keep editing</button><button class="btn" data-discard>Discard</button><button class="btn primary" data-save>Save changes</button>',
-      onMount: (d, c) => { d.querySelector('[data-discard]').onclick = () => { c(); shut(); toast('Changes discarded'); }; d.querySelector('[data-save]').onclick = async () => { c(); if (await saveSettings()) shut(); }; } });
+    const b = wrap.querySelector('.set-bar'); if (b) { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); }
   };
   layers.push({ close, el: wrap, settings: true });
   wrap.querySelector('.scrim').onclick = close; wrap.querySelector('.settings-close').onclick = close;
-  SET = { wrap, sec, close };
-  wrap.querySelector('.settings-rail').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) { SET.sec = b.dataset.sec; drawSettings(); } };
+  SET = { wrap, sec, close, pin: 0 };
+  wrap.querySelector('.settings-rail').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) goSection(b.dataset.sec, true); };
   const pane = wrap.querySelector('.settings-pane');
   pane.addEventListener('click', settingsClick);
   pane.addEventListener('input', settingsInput);
   pane.addEventListener('change', (e) => { if (e.target.hasAttribute('data-accent-custom')) drawSettings(); });
+  let tick = 0;
+  pane.addEventListener('scroll', () => { if (tick) return; tick = requestAnimationFrame(() => { tick = 0; spySection(); }); }, { passive: true });
   drawSettings();
+  goSection(sec);
+}
+// The rail follows the section at the top of the page; the last one wins once the page is scrolled to the end
+function spySection() {
+  if (!SET || Date.now() < SET.pin) return;
+  const pane = SET.wrap.querySelector('.settings-pane'), edge = pane.scrollTop + 40; let cur = SECTIONS[0][0];
+  $$('.set-sec', pane).forEach((el) => { if (el.offsetTop <= edge) cur = el.dataset.sec; });
+  if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) cur = SECTIONS[SECTIONS.length - 1][0];
+  railSel(cur);
+}
+function railSel(sec) {
+  if (!SET) return; SET.sec = sec;
+  $$('.settings-rail [data-sec]', SET.wrap).forEach((b) => { const on = b.dataset.sec === sec; b.classList.toggle('sel', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+}
+function goSection(sec, smooth) {
+  if (!SET) return; const pane = SET.wrap.querySelector('.settings-pane'), el = pane.querySelector(`.set-sec[data-sec="${sec}"]`); if (!el) return;
+  railSel(sec); SET.pin = Date.now() + (smooth ? 700 : 120);
+  pane.scrollTo({ top: Math.max(0, el.offsetTop - 28), behavior: smooth && !calmMotion() ? 'smooth' : 'auto' });
 }
 const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-tog="${key}" ${extra}></button>`;
 const seg = (key, val, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-seg="${key}" data-v="${v}" role="radio" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
 // One save pattern in every section (Daylight's): a floating Save pill appears only once something changed.
 // Actions that act right away (sign out, disconnect, links, photo upload) say so with a toast and never use it.
 function saveBar() {
-  const d = isDirty(), noName = !!DRAFT && !DRAFT.name.trim();
-  const note = noName ? 'Enter a display name to save' : 'Unsaved changes';
+  const d = isDirty(), noName = !!DRAFT && !DRAFT.name.trim(), saved = !!SET && SET.saved > Date.now();
+  if (saved && !d) return `<div class="set-bar pill in saved" role="status" aria-live="polite"><span class="sb-note">Changes saved</span><button class="btn sm primary" disabled>${ic('tick')}Saved</button></div>`;
+  const note = noName ? 'Enter your name to save' : 'You have unsaved changes';
   return `<div class="set-bar pill${d ? ' dirty in' : ''}${noName ? ' bad' : ''}" ${d ? '' : 'hidden'} role="region" aria-label="Unsaved changes"><span class="sb-note">${note}</span><button class="btn sm ghost" data-s="discard">Discard</button><button class="btn sm primary" data-s="save" ${noName ? 'disabled' : ''}>Save changes</button></div>`;
 }
 function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
 function drawSettings() {
   const { wrap, sec } = SET;
-  wrap.querySelector('.settings-rail').innerHTML = `<div class="sr-title">Settings</div>` + SECTIONS.map(([k, l, i]) => `<button class="nav ${k === sec ? 'sel' : ''}" data-sec="${k}" title="${l}">${ic(i)}<span class="lbl">${l}</span></button>`).join('');
-  const pane = wrap.querySelector('.settings-pane');
-  const same = pane.dataset.sec === sec, keep = same ? pane.scrollTop : 0;
-  pane.dataset.sec = sec;
-  // Switching sections: the new one eases in from the top; redrawing the same section keeps its place with no motion
-  pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, security: setSecurity, about: setAbout })[sec]()}</div>${saveBar()}`;
+  wrap.querySelector('.settings-rail').innerHTML = `<div class="sr-title">Settings</div>` + SECTIONS.map(([k, l, i]) => `<button class="nav ${k === sec ? 'sel' : ''}" data-sec="${k}" title="${l}"${k === sec ? ' aria-current="true"' : ''}>${ic(i)}<span class="lbl">${l}</span></button>`).join('');
+  const pane = wrap.querySelector('.settings-pane'), keep = pane.scrollTop, D = SEC_DRAW();
+  // Redraws keep the page where it is (only what changed looks different)
+  pane.innerHTML = `<div class="pane-inner">${SECTIONS.map(([k]) => `<section class="set-sec" data-sec="${k}" aria-label="${esc(SECTIONS.find((x) => x[0] === k)[1])}">${D[k]()}</section>`).join('')}</div>${saveBar()}`;
   pane.scrollTop = keep;
-  if (sec === 'connections' && !CONN.loaded && !CONN.loading) loadConnections();
+  if (!CONN.loaded && !CONN.loading) loadConnections();
 }
 async function saveSettings() {
   if (!DRAFT) return false;
@@ -2703,7 +2730,7 @@ async function saveSettings() {
   const btn = SET && SET.wrap.querySelector('[data-s="save"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   if (name !== S.me.name) {
     try {
-      await saveAccountProfile({ name }); // the account's name, shared with Daylight and Recall
+      await saveAccountProfile({ name }); // the account’s name, shared with Daylight
       await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id));
     }
     catch (e) { fail(e, 'Couldn’t save settings'); if (SET) syncBar(); return false; }
@@ -2711,23 +2738,34 @@ async function saveSettings() {
   }
   const layoutChanged = DRAFT.cfg.defaultLayout !== CFG.defaultLayout;
   const pageChanged = layoutChanged || DRAFT.cfg.showExtensions !== CFG.showExtensions; // theme, accent, size and motion are CSS only
+  const lookChanged = DRAFT.cfg.theme !== CFG.theme || String(DRAFT.cfg.accent).toUpperCase() !== String(CFG.accent).toUpperCase();
+  if (lookChanged) DRAFT.cfg.lookAt = Date.now();
   CFG = cfgCopy(DRAFT.cfg); applyCfg();
+  if (lookChanged) writeLook(CFG.lookAt); // Daylight opens in this theme too
   if (layoutChanged) UI.layout = CFG.defaultLayout;
   SYNC.pending = true; SYNC.localAt = Date.now(); saveCfg();
   const synced = await pushSettings(); // saved to your account, so every device you sign in on gets it
   viewJson = JSON.stringify(viewSnap());
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
-  renderSide(); if (pageChanged) renderContent(); if (SET) drawSettings();
-  toast(synced ? 'Settings saved' : 'Saved here. Shelf will sync it to your account when it’s back online');
+  renderSide(); if (pageChanged) renderContent();
+  // Same feedback as Daylight: the pill says Saved for a moment, then slides away
+  if (SET) { SET.saved = Date.now() + 900; drawSettings(); setTimeout(() => { if (SET && SET.saved && SET.saved <= Date.now()) { const b = SET.wrap.querySelector('.set-bar'); if (b) { b.classList.add('out'); setTimeout(syncBar, 180); } } }, 950); }
+  if (!synced) toast('Saved on this device. Shelf will sync it to your account when it’s back online');
   return true;
 }
-function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); toast('Changes discarded'); }
+function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); }
+// Profile: the account's name and photo, shared with Daylight (account_profiles). Same layout as Daylight's Profile.
+function setProfile() {
+  const has = !!S.me.avatarUrl;
+  return `<h2>Profile</h2><p class="lede">Your name and photo. Changing them here changes them in Daylight too.</p>
+  <div class="set-group"><div class="id-grid">${meAv('s44', initials(DRAFT.name || S.me.name))}
+      <label class="idf"><span class="idf-k">Full name</span><input class="inp idf-in" data-cfg="name" value="${esc(DRAFT.name)}" maxlength="60" autocomplete="name" placeholder="Your name" aria-label="Full name"></label>
+      <div class="idf"><span class="idf-k">Email</span><div class="idf-lock" title="Your sign-in address for Shelf and Daylight. Change it under Security.">${ic('lock')}<span>${esc(S.me.email)}</span></div></div></div>
+    <div class="pic-acts"><button class="btn sm" data-s="avatar">${has ? 'Change photo' : 'Upload photo'}</button>${has ? '<button class="btn sm ghost" data-s="avatar-remove">Remove photo</button>' : ''}</div></div>`;
+}
 function setGeneral() {
   const c = DRAFT.cfg;
-  return `<h2>General</h2><p class="lede">Your profile and how Shelf opens.</p>
-  <div class="set-group"><div class="identity">${meAv('s56', initials(DRAFT.name || S.me.name))}<div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div>
-      <div class="pic-acts"><button class="btn sm" data-s="avatar">${S.me.avatarUrl ? 'Change photo' : 'Upload photo'}</button>${S.me.avatarUrl ? '<button class="btn sm ghost" data-s="avatar-remove">Remove</button>' : ''}</div></div>
-    <div class="set-row"><div class="k"><b>Display name</b><span>Shown in the sidebar and when you share</span></div><input class="inp inline" data-cfg="name" value="${esc(DRAFT.name)}" maxlength="60" aria-label="Display name"></div></div>
+  return `<h2>General</h2><p class="lede">How Shelf opens and shows your files.</p>
   <div class="set-group"><div class="set-group-title">Drive</div>
     <div class="set-row"><div class="k"><b>Start page</b><span>What opens when you launch Shelf</span></div>${seg('startPage', c.startPage, [['drive', 'My Drive'], ['photos', 'Photos']])}</div>
     <div class="set-row"><div class="k"><b>Default layout</b><span>Grid or list for files and folders</span></div>${seg('defaultLayout', c.defaultLayout, [['grid', 'Grid'], ['list', 'List']])}</div>
@@ -2761,7 +2799,7 @@ function setSharing() {
 // One list of every public link. "Edit link" opens the item's share dialog (limits, expiry, turn off).
 function setSharedList() {
   const loading = !PUB.list;
-  if (loading) loadPub().then(() => { if (SET && SET.sec === 'sharing') drawSettings(); });
+  if (loading) loadPub().then(() => { if (SET) drawSettings(); });
   const rows = (PUB.list || []).filter((l) => l.kind === 'view').map((l) => ({ l, x: l.item_type === 'album' ? albumOf(l.item_id) : it(l.item_id) }));
   const icon = (r) => r.l.item_type === 'album' ? ic('album', 'fi') : r.l.item_type === 'folder' ? folderIc((r.x || {}).color) : ic(kindOf(r.l.item_name, r.l.item_kind || ''), 'fi');
   const list = rows.map((r) => `<div class="set-row">${icon(r)}<div class="k"><b class="ell">${esc(r.l.item_name)}</b><span>${esc(pubSummary(r.l))}${r.l.item_trashed ? ' · In Trash, so the link shows “not available”' : ''}</span></div>
@@ -2799,7 +2837,7 @@ async function loadConnections() {
     CONN.loaded = true;
   } catch (e) { CONN.err = errMsg(e); }
   CONN.loading = false;
-  if (SET && SET.sec === 'connections') drawSettings();
+  if (SET) drawSettings();
 }
 function liveConnections() {
   const names = {};
@@ -2853,13 +2891,17 @@ function openConnect(ai) {
     foot: '<button class="btn primary" data-cancel>Done</button>',
     onMount: (d) => { d.querySelector('[data-c]').onclick = () => copy(MCP_URL, 'Copied the Shelf address'); } });
 }
-const themeCard = (v, label, cur) => `<button class="theme-card ${cur === v ? 'sel' : ''}" data-seg="theme" data-v="${v}" role="radio" aria-checked="${cur === v}"><div class="tc-preview tc-${v}"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div><div class="tc-label">${label}${cur === v ? ' <small>On</small>' : ''}</div></button>`;
+// Theme cards as in Daylight's Settings: System, Light and Dark, each with a preview, an icon, a caption and a check.
+const THEMES = [['system', 'monitor', 'System', 'Follows your device'], ['light', 'sun', 'Light', 'Bright, white surfaces'], ['dark', 'moon', 'Dark', 'Soft dark, easy at night']];
+const tcMock = (k) => `<div class="tc-half tc-${k}"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div>`;
+const themeCard = ([v, icon, label, cap], cur) => `<button class="theme-card ${cur === v ? 'sel' : ''}" data-seg="theme" data-v="${v}" role="radio" aria-checked="${cur === v}" aria-label="Theme: ${label}"><span class="tc-check" aria-hidden="true">${ic('tick')}</span><div class="tc-preview">${v === 'system' ? tcMock('light') + tcMock('dark') : tcMock(v)}</div><div class="tc-label">${ic(icon)}${label}</div><div class="tc-cap">${cap}</div></button>`;
 function setAppearance() {
   const c = DRAFT.cfg;
-  return `<h2>Appearance</h2><p class="lede">Pick a theme. It previews right away and stays once you save.</p>
-  <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${themeCard('dark', 'Dark', c.theme)}${themeCard('light', 'Light', c.theme)}</div></div>
+  return `<h2>Appearance</h2><p class="lede">How Shelf looks. Changes preview right away. Save to keep them. Daylight uses the same theme and accent.</p>
+  <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${THEMES.map((t) => themeCard(t, c.theme)).join('')}</div>
+    <p class="set-help">System follows your device’s light or dark setting. Pick Light or Dark to keep Shelf in that theme all the time.</p></div>
   <div class="set-group"><div class="set-group-title">Accent color</div>
-    <div class="set-row stack"><div class="k"><span>Used for the selected item, buttons, links, the storage bar and focus rings.</span></div>
+    <div class="set-row stack"><div class="k"><span>Used for switches, the selected item and focus rings. The same in Daylight.</span></div>
       <div class="accent-sw" role="radiogroup" aria-label="Accent color">${ACCENTS.map(([h, n]) => `<button class="swatch ${c.accent.toUpperCase() === h ? 'on' : ''}" style="--sw:${h};--sw-check:${onAccent(h)}" data-seg="accent" data-v="${h}" role="radio" aria-checked="${c.accent.toUpperCase() === h}" aria-label="${n}" title="${n}"></button>`).join('')}
         <label class="swatch custom ${ACCENTS.some(([h]) => h === c.accent.toUpperCase()) ? '' : 'on'}" style="--sw:${esc(c.accent)};--sw-check:${onAccent(c.accent)}" title="Custom color"><input type="color" value="${esc(c.accent)}" data-accent-custom aria-label="Custom accent color"><span>${ic('plus', 'xs')}</span></label>
         <span class="sw-name">${esc((ACCENTS.find(([h]) => h === c.accent.toUpperCase()) || [0, 'Custom ' + c.accent.toUpperCase()])[1])}</span></div></div></div>
@@ -2904,7 +2946,7 @@ function setSecurity() {
     <div class="set-row"><div class="k"><b>This device</b><span>${esc(deviceLabel())} · signed in as ${esc(S.me.email)}</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
     <div class="set-row"><div class="k"><b>Other devices</b><span>Sign out every other browser and device where you’re signed in to Shelf. This one stays signed in.</span></div><button class="btn sm danger" data-s="signout-others">Sign out others</button></div></div>
   <div class="set-group"><div class="set-group-title">Sign-in</div>
-    <div class="set-row"><div class="k"><b>Email</b><span>${esc(S.me.email)} · the same in Daylight and Recall</span></div><button class="btn sm" data-s="email">Change email</button></div>
+    <div class="set-row"><div class="k"><b>Email</b><span>${esc(S.me.email)} · the same in Daylight</span></div><button class="btn sm" data-s="email">Change email</button></div>
     <div class="set-row"><div class="k"><b>Password</b><span>Choose a new password for ${esc(S.me.email)}</span></div><button class="btn sm" data-s="password">${ic('key')}Change password</button></div>
     <div class="set-row"><div class="k"><b>Passkeys</b><span>Not available yet: Shelf’s sign-in service doesn’t support passkeys for this account type.</span></div></div></div>
   <div class="set-group"><div class="set-group-title">AI access</div>
@@ -2966,12 +3008,14 @@ const contrast = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(
 // stand-in wherever it would otherwise disappear: selected pills, the storage meter, switches, swatch rings.
 function applyAccent(hex) {
   const r = document.documentElement.style, light = document.documentElement.dataset.theme === 'light';
+  if (String(hex).toUpperCase() === LOOK_BLUE) hex = light ? '#1A73E8' : '#8AB4F8'; // the default blue is Daylight's, per theme
   r.setProperty('--accent', hex); r.setProperty('--on-accent', onAccent(hex));
   const low = Math.min(contrast(hex, light ? '#F6F5F1' : '#121212'), contrast(hex, light ? '#FFFEFA' : '#1E1E1E')) < 1.6;
   document.documentElement.dataset.accent = low ? 'low' : 'ok';
 }
+const prefersLight = () => !!(window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
 function applyTheme(t) {
-  const light = t === 'light';
+  const light = t === 'light' || (t === 'system' && prefersLight());
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = light ? '#F6F5F1' : '#121212';
   // The favicon follows the app's theme. Browsers only notice a new icon reliably when the <link> is replaced.
@@ -2982,6 +3026,44 @@ function applyTheme(t) {
     const c = l.cloneNode(); c.setAttribute('href', href); l.replaceWith(c);
   });
 }
+// ---------- One look with Daylight ----------
+// Theme (System, Light or Dark) and accent are shared with Daylight (calendar.joeynatale.com) through a cookie on
+// joeynatale.com: both apps read it before they paint and write it when you save a change, so the theme you pick in
+// one is the theme the other opens in. Your Shelf settings keep a copy with the time it was picked (cfg.lookAt), so a
+// change saved on another device still wins when it's newer than this device's cookie.
+// Cookie jn-look = "<system|light|dark>|<#RRGGBB, empty for the default blue>|<ms>". Daylight: dashboard/daylight-look.js.
+const LOOK_BLUE = '#4C8DFF';
+function readLook() {
+  try {
+    const m = document.cookie.match(/(?:^|;\s*)jn-look=([^;]*)/); if (!m) return null;
+    const [mode, accent, at] = decodeURIComponent(m[1]).split('|');
+    if (!['system', 'light', 'dark'].includes(mode)) return null;
+    return { mode, accent: /^#[0-9A-F]{6}$/i.test(accent || '') ? accent.toUpperCase() : LOOK_BLUE, at: Number(at) || 0 };
+  } catch (e) { return null; }
+}
+function writeLook(at) {
+  try {
+    const acc = String(CFG.accent || LOOK_BLUE).toUpperCase(), dom = /(^|\.)joeynatale\.com$/.test(location.hostname) ? '; domain=joeynatale.com' : '';
+    document.cookie = `jn-look=${encodeURIComponent([CFG.theme, acc === LOOK_BLUE ? '' : acc, at != null ? at : (CFG.lookAt || 0)].join('|'))}; path=/; max-age=31536000; samesite=lax${dom}${location.protocol === 'https:' ? '; secure' : ''}`;
+  } catch (e) {}
+}
+const sameLook = (c) => !!c && c.mode === CFG.theme && c.accent === String(CFG.accent || LOOK_BLUE).toUpperCase();
+// Take the newer of this device's cookie (maybe set by Daylight) and Shelf's own copy. Never under an unsaved edit.
+function adoptLook() {
+  if (SET && isDirty()) return false;
+  const c = readLook();
+  const known = !!S.me.id && SYNC.uid === S.me.id && !!SYNC.ready; // your saved settings are loaded (not just defaults)
+  if (!c) { if (known) writeLook(CFG.lookAt || 0); return false; }
+  if (sameLook(c)) return false;
+  if ((CFG.lookAt || 0) > c.at) { if (known) writeLook(CFG.lookAt); return false; } // a tie goes to the cookie: the app opened first sets the shared look
+  CFG = { ...CFG, theme: c.mode, accent: c.accent, lookAt: c.at }; saveCfg(); applyCfg();
+  if (SET) { DRAFT = { cfg: cfgCopy(CFG), name: DRAFT ? DRAFT.name : S.me.name }; drawSettings(); }
+  if (S.me.id && SYNC.uid === S.me.id && SYNC.ready) queueSettings(true);
+  return true;
+}
+window.addEventListener('focus', adoptLook);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) adoptLook(); });
+if (window.matchMedia) matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if ((DRAFT ? DRAFT.cfg : CFG).theme === 'system') applyCfg(); });
 function applyCfg(c) {
   c = c || (DRAFT ? DRAFT.cfg : CFG);
   document.body.classList.toggle('compact', c.thumbSize === 'compact');
@@ -2996,7 +3078,7 @@ function settingsInput(e) {
 }
 function settingsClick(e) {
   const t = e.target.closest('button'); if (!t || t.disabled) return;
-  if (t.dataset.secGo) { SET.sec = t.dataset.secGo; return drawSettings(); }
+  if (t.dataset.secGo) { goSection(t.dataset.secGo, true); return; }
   if (t.dataset.seg) {
     DRAFT.cfg[t.dataset.seg] = t.dataset.seg === 'trashDays' ? Number(t.dataset.v) || 0 : t.dataset.v; applyCfg();
     // Plain segmented controls switch in place (the pill slides); theme and accent redraw their previews
@@ -3077,10 +3159,10 @@ function scopeMenu(b) {
     { label: 'Read and write', check: cur === 2, disabled: cur < 2, hint: cur < 2 ? 'Reconnect to raise' : 'Create, rename, move', run: () => set(2) },
     { label: 'Read, write and delete', check: cur === 3, disabled: cur < 3, hint: cur < 3 ? 'Reconnect to raise' : 'Also Trash and delete', run: () => set(3) }]);
 }
-// The account's email (one for Daylight, Shelf and Recall). Supabase emails a link to confirm the change; once it's
+// The account's email (one for Daylight and Shelf). Supabase emails a link to confirm the change; once it's
 // opened the new address shows in all three apps right away (account_profiles follows auth.users.email).
 function emailDialog() {
-  openDialog({ title: 'Change email', body: `<p>You sign in to Daylight, Shelf and Recall with this address. We’ll email a link to confirm it; nothing changes until you open it.</p>
+  openDialog({ title: 'Change email', body: `<p>You sign in to Shelf and Daylight with this address. We’ll email a link to confirm it; nothing changes until you open it.</p>
     <label class="field-l" for="ne1">New email</label><input id="ne1" class="inp" type="email" autocomplete="email" placeholder="${esc(S.me.email)}"><div class="err" id="ne-err" role="alert"></div>`,
     foot: '<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Send link</button>',
     onMount: (d, close) => {
@@ -3234,7 +3316,10 @@ const ACT = {
   more: (b) => itemMenu(b.dataset.id, b),
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
-  profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Log out', icon: 'signout', danger: true, run: signOut }], { beside: true }),
+  // Account menu, as in Daylight: above the profile row. Daylight is a plain link (no app switcher), in a new tab.
+  profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('profile') },
+    { label: 'Open Daylight', icon: 'calendar', ext: true, title: 'calendar.joeynatale.com', run: () => window.open('https://calendar.joeynatale.com/', '_blank', 'noopener') }, { sep: true },
+    { label: 'Log out', icon: 'signout', danger: true, run: signOut }]),
   'upload-photos': () => pickPhotos(curAlbum()),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
   'sort-menu': (b) => openMenu(b, [{ head: 'Sort by' }, ...[['name', 'Name'], ['date', 'Date ' + dateWord().toLowerCase()], ['size', 'Size']].map(([k, l]) => ({ label: l, check: UI.sort.key === k, run: () => { if (UI.sort.key !== k) { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); } })), { sep: true }, { label: 'Ascending', icon: 'chevU', check: UI.sort.dir > 0, run: () => { UI.sort.dir = 1; renderContent(); } }, { label: 'Descending', icon: 'chevD', check: UI.sort.dir < 0, run: () => { UI.sort.dir = -1; renderContent(); } }]),
@@ -3531,7 +3616,7 @@ async function paintWarm(id) {
 function showBoot() {
   if ($('#boot')) return;
   const b = document.createElement('div'); b.className = 'boot'; b.id = 'boot';
-  b.innerHTML = `<div class="boot-card">${BRAND}<span class="spin" role="progressbar" aria-label="Loading Shelf"></span></div>`;
+  b.innerHTML = window.SHELF_BOOT_SK ? window.SHELF_BOOT_SK() : '';
   document.body.appendChild(b);
 }
 // After fresh data replaces the copy from this device: same place, same scroll, only what changed
@@ -3606,6 +3691,6 @@ function onAuth(ev, session) {
 }
 
 // ---------- Start ----------
-buildToolbar(); applyCfg(); warmStart(); preloadArt();
+buildToolbar(); adoptLook(); applyCfg(); warmStart(); preloadArt();
 sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => onAuth(ev, session), 0); });
 })();

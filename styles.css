@@ -1751,3 +1751,95 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
   :root.side-rail #side .side-row { height: 46px; min-height: 46px; padding: 9px 0; }
 }
 
+
+/* ---------- Shared with Daylight (Dec 21): Settings, theme cards, profile, account menu, loading, floating bars ----------
+   Values measured from Daylight's live Settings so the two apps read as one system. */
+/* Settings: same geometry as Daylight (900 wide, 36px from the top and bottom), one scrolling page */
+.settings { top: 36px; bottom: 36px; transform: translateX(-50%); height: auto; max-height: none; width: min(900px, calc(100vw - 48px)); }
+.settings-pane { padding: 28px 36px 0; scroll-padding-top: 28px; }
+.settings-pane > .pane-inner { max-width: none; margin: 0; padding: 0; animation: none; }
+.set-sec { padding-bottom: 28px; }
+.set-sec + .set-sec { border-top: 1px solid var(--line); padding-top: 32px; }
+.set-sec:last-child { min-height: calc(100% - 56px); } /* the last section can scroll to the top, so the rail can select it */
+.settings-pane .pane-inner h2 { position: static; background: none; font-size: 20px; font-weight: 650; letter-spacing: -.022em; line-height: 24px; margin: 0 0 6px; padding: 0 48px 0 0; }
+.settings-pane .pane-inner .lede { font-size: 13.5px; line-height: 1.6; color: var(--ink2); margin: 0 0 18px; }
+.settings-rail .sr-title { font-size: 15px; font-weight: 600; letter-spacing: -.015em; padding: 2px 12px 16px; }
+.settings-rail .nav { height: 40px; border-radius: 9px; padding: 0 12px; gap: 11px; font-size: 13.5px; font-weight: 500; color: var(--ink2); }
+.settings-rail .nav.sel, :root[data-accent] .settings-rail .nav.sel { background: var(--set-sel); color: var(--ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.settings-rail .nav.sel > .svg { color: var(--ink); }
+:root[data-accent="low"] .settings-rail .nav.sel { box-shadow: inset 3px 0 0 var(--ink); }
+.set-help { margin: -4px 0 14px; font-size: 13px; line-height: 1.55; color: var(--ink2); }
+@media (max-width: 860px) { .settings { top: calc(8px + var(--sat)); bottom: 8px; width: calc(100vw - 16px); } .settings-pane { padding: 22px 16px 0; } }
+/* Save pill: Daylight's feedback (Saved with a check, then it slides away) and its one pulse when closing with unsaved changes */
+.set-bar.pill.saved .btn .svg { width: 14px; height: 14px; margin-right: 2px; }
+.set-bar.pill.saved .btn:disabled { opacity: 1; background: var(--ink); color: var(--bg); box-shadow: none; }
+.set-bar.pill.out { opacity: 0; transform: translateY(8px); transition: opacity 170ms var(--dl-ease), transform 170ms var(--dl-ease); }
+.set-bar.pill.nudge { animation: setNudge 1100ms var(--dl-ease) both; }
+@keyframes setNudge { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-pop); } 45% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 28%, transparent), var(--shadow-pop); } 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-pop); } }
+body.calm .set-bar.pill.nudge { animation: none; box-shadow: 0 0 0 2px var(--accent), var(--shadow-pop); }
+/* Theme cards: System, Light, Dark, as in Daylight */
+.theme-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 2px 0 16px; }
+.theme-card, :root[data-accent] .theme-card { position: relative; padding: 10px; border-radius: 14px; background: var(--set-group-bg); box-shadow: inset 0 0 0 1.5px var(--line2); transition: box-shadow 150ms var(--dl-ease), transform 150ms var(--dl-ease); }
+.theme-card:hover { transform: translateY(-1px); box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.theme-card.sel, :root[data-accent] .theme-card.sel { background: var(--set-group-bg); box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 1px var(--accent), 0 6px 18px color-mix(in srgb, var(--accent) 12%, transparent); }
+:root[data-accent="low"] .theme-card.sel { box-shadow: inset 0 0 0 1.5px var(--ink), 0 0 0 1px var(--ink); }
+.theme-card .tc-preview { display: flex; height: 78px; margin-bottom: 11px; border-radius: 9px; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(127,127,140,.22); }
+.tc-half { flex: 1; display: flex; min-width: 0; }
+.tc-half .tc-main { grid-template-columns: repeat(2, 1fr); }
+.theme-card .tc-preview > .tc-half:only-child .tc-main { grid-template-columns: repeat(3, 1fr); }
+.tc-check { position: absolute; top: 16px; right: 16px; z-index: 1; width: 20px; height: 20px; border-radius: 50%; display: none; place-items: center; background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px rgba(0,0,0,.28); }
+.tc-check .svg { width: 12px; height: 12px; stroke-width: 3; }
+.theme-card.sel .tc-check { display: grid; }
+:root[data-accent="low"] .tc-check { background: var(--ink); color: var(--bg); }
+.theme-card .tc-label { display: flex; align-items: center; justify-content: flex-start; gap: 6px; font-size: 14px; font-weight: 600; padding: 0 2px; }
+.theme-card .tc-label .svg { width: 15px; height: 15px; }
+.theme-card .tc-cap { padding: 2px 2px 0; font-size: 12.5px; color: var(--ink2); }
+@media (max-width: 640px) { .theme-cards { grid-template-columns: 1fr; } }
+/* Profile: Daylight's identity row (photo, full name, email) */
+.id-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; align-items: end; padding: 4px 0 12px; }
+.id-grid > .av { --s: 44px; }
+.idf { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.idf-k { font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; color: var(--ink2); }
+.idf .idf-in { height: 40px; border-radius: 10px; padding: 0 12px; font-size: 13.5px; }
+.idf-lock { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink3); font-size: 13px; min-width: 0; }
+.idf-lock .svg { width: 14px; height: 14px; flex: none; }
+.idf-lock span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.set-group > .pic-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 16px; }
+.set-group > .pic-acts .btn { height: 32px; padding: 0 13px; font-size: 12.5px; border-radius: var(--pill); }
+@media (max-width: 560px) { .id-grid { grid-template-columns: auto 1fr; } .id-grid .idf:last-child { grid-column: 1 / -1; } }
+/* Account menu: opens above the profile row inside the sidebar (as in Daylight), wide enough for the email */
+.menu.acct { min-width: 248px; }
+.menu.acct .who span { overflow-wrap: anywhere; white-space: normal; }
+.menu .mk.mext { margin-left: auto; color: var(--ink3); display: inline-flex; }
+/* Floating selection bar: centered on the window, like toasts and dialogs (not on the file pane) */
+.selbar.float { position: fixed; left: 50%; bottom: calc(18px + var(--sab)); z-index: 60; max-width: calc(100vw - 32px); }
+/* Loading: skeleton bars in Shelf's own shape, the same color and pulse as Daylight's (no lone spinner) */
+.sk, .ph.sk, .album .cover.sk { background: var(--skel-dl); animation: skPulse 1.2s ease-in-out infinite; }
+:root { --skel-dl: #2E2E2E; }
+:root[data-theme="light"] { --skel-dl: #ECEBE6; }
+@keyframes skPulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+body.calm .sk { animation: none; }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+.boot { display: block; place-items: normal; }
+.bsk { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); width: 100%; height: 100%; }
+.bsk i.sk { display: block; flex: none; border-radius: 6px; }
+.bsk-side { display: flex; flex-direction: column; padding: 14px 24px 12px; background: var(--side); border-right: 1px solid var(--side-line); min-height: 0; overflow: hidden; }
+.bsk-brand { display: flex; align-items: center; gap: 12px; height: 38px; padding: 2px 4px 12px 10px; }
+.bsk-brand .brand-tile { margin: 0; width: 38px; height: 38px; flex: none; }
+.bsk-brand .brand-tile img { width: 100%; height: 100%; }
+.bsk-brand b { display: block; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
+.bsk-brand em { display: block; font-style: normal; font-size: 12px; color: var(--ink2); }
+.bsk-row { display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 10px; }
+.bsk-grow { flex: 1; }
+.bsk-side > .bsk-lbl { padding: 0 10px 18px; }
+.bsk-me { display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 10px; border-top: 1px solid var(--side-line); padding-top: 12px; }
+.bsk-main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.bsk-bar { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 10px 28px; }
+.bsk-title { padding: 22px 28px 26px; }
+.bsk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 14px; padding: 0 28px; }
+.bsk-card { display: flex; flex-direction: column; height: 188px; padding: 10px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); }
+.bsk-meta { display: flex; flex-direction: column; gap: 7px; padding: 12px 4px 2px; }
+:root.side-rail .bsk-side { padding: 9px 8px 10px; align-items: center; }
+:root.side-rail .bsk-side .bsk-lbl, :root.side-rail .bsk-side > i.sk { display: none; }
+:root.side-rail .bsk-brand { padding: 4px 0 12px; }
+@media (max-width: 860px) { .bsk { grid-template-columns: minmax(0, 1fr); } .bsk-side { display: none; } .bsk-bar, .bsk-title, .bsk-grid { padding-left: 16px; padding-right: 16px; } .bsk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
