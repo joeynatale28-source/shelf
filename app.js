@@ -1956,7 +1956,10 @@ async function star(id, quiet) {
   const v = !x.starred;
   if (await patch(x, { starred: v }, () => { x.starred = v; }, () => { x.starred = !v; }) && !quiet) toast(v ? `Added “${x.name}” to Starred` : `Removed “${x.name}” from Starred`);
 }
-function rename(id, suggest) {
+// Rename a run of generated names one after another, each with a name from its date
+const GEN_UP = []; let genT = null;
+function renameGen(ids) { const id = ids.find((i) => it(i) && isGenName(it(i).name)); if (!id) return; rename(id, suggestName(it(id)), () => renameGen(ids.filter((i) => i !== id))); }
+function rename(id, suggest, next) {
   const x = it(id);
   promptDialog({ title: x.type === 'folder' ? 'Rename folder' : x.lib === 'photos' ? (x.kind === 'video' ? 'Rename video' : 'Rename photo') : 'Rename file', label: 'Name', value: suggest || x.name, ok: 'Rename', selectStem: x.type !== 'folder',
     text: suggest ? `“${x.name}” is a generated name. Here’s one from ${hasTaken(x) ? 'when it was taken' : 'when it was added'}; change it to anything you like.` : '',
@@ -1965,7 +1968,7 @@ function rename(id, suggest) {
       const old = x.name; if (v === old) return;
       const kind = x.kind;
       if (await patch(x, { name: v }, () => { x.name = v; if (x.type === 'file') x.kind = kindOf(v, x.mime); }, () => { x.name = old; x.kind = kind; }))
-        toast(`Renamed to “${v}”`, () => patch(x, { name: old }, () => { x.name = old; if (x.type === 'file') x.kind = kindOf(old, x.mime); }, () => { x.name = v; }));
+        { if (next) setTimeout(next, 250); toast(`Renamed to “${v}”`, () => patch(x, { name: old }, () => { x.name = old; if (x.type === 'file') x.kind = kindOf(old, x.mime); }, () => { x.name = v; })); }
     } });
 }
 async function trash(id, quiet) {
@@ -2870,6 +2873,17 @@ async function uploadOne(u) {
     }
     u.state = 'done'; u.loaded = u.size;
     renderSide(); renderContent();
+    // A made-up name (a UUID from an export or another app): read the photo's own date, then offer a real name
+    if (isGenName(x.name) && mine(x)) {
+      clearTimeout(genT); GEN_UP.push(x.id);
+      genT = setTimeout(async () => {
+        const ids = GEN_UP.splice(0).filter((id) => it(id) && live(it(id)) && isGenName(it(id).name)); if (!ids.length) return;
+        if (window.ShelfMeta) for (const id of ids) { const y = it(id); if (PMETA.has(id) || (y.kind !== 'image' && y.kind !== 'video')) continue; try { PMETA.set(id, { ...(await ShelfMeta.read(await signedUrl(y), { name: y.name, mime: y.mime })), v: 1 }); metaSaveServer(id); } catch (e) {} }
+        metaChanged();
+        const first = it(ids[0]);
+        toast(ids.length === 1 ? `“${first.name}” has a generated name` : `${ids.length} uploads have generated names`, () => renameGen(ids), ids.length === 1 ? 'Rename' : 'Rename them');
+      }, 1500);
+    }
   } catch (e) {
     if (u.state !== 'canceled') { u.state = 'error'; u.err = errMsg(e); }
     if (row) { try { await q(sb.storage.from(BUCKET).remove([row.storage_path])); } catch (er) {} try { await q(sb.from('shelf_files').delete().eq('id', row.id)); } catch (er) {} }
