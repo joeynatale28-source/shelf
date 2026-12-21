@@ -206,7 +206,7 @@ function chain(id) { const out = []; let c = it(id); let g = 0; while (c && g++ 
 function isInside(id, ancestorId) { let c = it(id); let g = 0; while (c && g++ < 64) { if (c.id === ancestorId) return true; c = it(c.parent); } return false; }
 const person = (id) => S.people[id] || { name: '', email: '' };
 const personName = (id) => person(id).name || person(id).email || 'Someone';
-const ownerLabel = (x) => mine(x) ? 'me' : personName(x.owner);
+const ownerLabel = (x) => mine(x) ? 'Me' : personName(x.owner);
 function displayName(x) {
   if (x.type === 'folder' || CFG.showExtensions) return x.name;
   const i = x.name.lastIndexOf('.'); return i > 0 ? x.name.slice(0, i) : x.name;
@@ -1524,10 +1524,11 @@ function fileCard(x, sub) {
 function listRow(x, opts = {}) {
   const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' ? `<img ${isrc(x, 'mini-img')} alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
   const n = x.type === 'folder' ? kids(x.id).filter(live).length : 0;
-  const size = x.type === 'folder' ? (n === 1 ? '1 item' : `${n} items`) : fmtSize(x.size);
+  // The Size column is always a size (a folder's is what's inside it); how many items a folder holds goes in its second line
+  const size = x.type === 'folder' ? fmtSize(folderSize(x.id)) : fmtSize(x.size), count = x.type === 'folder' ? (n ? plural(n, 'item') : 'Empty') : '';
   const where = (opts.where ? ` · ${esc(pathOf(x, false))}` : '') + (opts.whyList && opts.whyList(x) ? ` · ${opts.whyList(x)}` : '');
   return `<div class="lrow" data-open="${x.id}" data-ctx="${x.id}" ${x.type === 'folder' ? `data-drop="${x.id}"` : ''} ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''}><button class="hit" aria-label="Open ${esc(x.name)}"></button>
-    <div class="n">${icon}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>${fmtDate(x.modified)} · ${size}${where}</small></span>${marks(x)}</div>
+    <div class="n">${icon}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>${fmtDate(x.modified)} · ${count || size}${where}</small></span>${marks(x)}</div>
     <div class="c ell" ${opts.where ? `title="${esc(pathOf(x))}"` : ''}>${esc(opts.where ? pathOf(x) : ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div><div class="c">${size}</div>
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div>`;
 }
@@ -1577,7 +1578,7 @@ function sharedView() {
   const list = sorted(all().filter((x) => x.sharedWithMe && !x.parent && live(x)));
   const head = `<div class="page-head"><div class="grow"><h1>Shared with me</h1><div class="sub">Files and folders other people shared with you${S.albums.some((a) => !ownAlbum(a)) ? ` · <button class="link-btn" data-go="#/photos/albums">Shared albums are in Photos</button>` : ''}</div></div>${sortBtn()}</div>`;
   if (!list.length) return head + emptyHtml('shared', 'Nothing shared with you', 'When someone shares a file or folder with you, it shows up here.');
-  if (UI.layout === 'list') return head + `<div class="list">${listHead('Shared by')}${list.map((x) => listRow(x).replace(`<div class="c">${esc(ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div>`, `<div class="c">${esc(ownerLabel(x))}</div><div class="c">${fmtDate(x.sharedAt)}</div>`)).join('')}</div>`;
+  if (UI.layout === 'list') return head + `<div class="list">${listHead('Shared by')}${list.map((x) => listRow(x).replace(`<div class="c">${fmtDate(x.modified)}</div>`, `<div class="c">${fmtDate(x.sharedAt || x.modified)}</div>`)).join('')}</div>`;
   return head + itemsBlock(list, { sub: (x) => `${esc(ownerLabel(x))} · ${x.myPerm === 'edit' ? 'Can edit' : 'Can view'}` });
 }
 function listPage(title, list, o) {
@@ -1601,7 +1602,8 @@ function recentView() {
   const list = sorted(recentList());
   const head = `<div class="page-head"><div class="grow"><h1>Recent</h1><div class="sub">Files and photos added or changed lately, in Drive and Photos</div></div>${sortBtn()}</div>`;
   if (!list.length) return head + emptyHtml('recent', 'No recent files', 'Files you open or change show up here.');
-  const sub = (x) => `${esc(pathOf(x))} · ${fmtDate(x.modified)}`;
+  // The date first, so a long folder path is what gets cut short, never the date
+  const sub = (x) => `${fmtDate(x.modified)} · ${esc(pathOf(x))}`;
   if (UI.sort.key !== 'date') return head + itemsBlock(list, { where: true, sub });
   const groups = [];
   list.forEach((x) => { const g = sameDay(x.modified, Date.now()) ? 'Today' : Date.now() - x.modified < 7 * 864e5 ? 'This week' : Date.now() - x.modified < 30 * 864e5 ? 'This month' : 'Earlier'; const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
@@ -2696,12 +2698,14 @@ function pubBlock(x, pub) {
   const chips = EXP.map(([n, lbl]) => `<button class="${v.days === n ? 'on' : ''}" data-pl="${pre}days-${n}" aria-pressed="${v.days === n}">${lbl}</button>`).join('')
     + (v.days === -1 && l ? `<button class="on" disabled>Until ${fmtDay(l.expires_at)}</button>` : '');
   const status = l ? `<div class="sh-status on"><i></i><b>Link is on</b><span>Created ${fmtDay(l.created_at)} · ${l.expires_at ? 'Expires ' + fmtDay(l.expires_at) : 'Never expires'}</span></div>` : '<div class="sh-status"><i></i><b>Link is off</b><span>Nothing is shared yet</span></div>';
-  return `<p class="sh-lede">Anyone with the link can ${v.dl ? 'view' : 'view and download'} ${what}. No account needed.</p>
+  // What people can do is one choice, shown once: the sentence above it always says the same as the selected option
+  const access = `<div class="pl-opt"><span class="pl-t"><b>People with the link can</b><small>${v.dl ? 'No Download button, and the server refuses download requests for this link.' : 'Open it and save their own copy.'}</small></span><div class="seg chips" role="radiogroup" aria-label="People with the link can">${[[false, 'View and download'], [true, 'View only']].map(([on, lbl]) => `<button role="radio" class="${v.dl === on ? 'on' : ''}" aria-checked="${v.dl === on}" ${v.dl === on ? '' : `data-pl="${pre}dl"`}>${lbl}</button>`).join('')}</div></div>`;
+  return `<p class="sh-lede">${v.dl ? `Anyone with the link can view ${what}, but not download it.` : `Anyone with the link can view and download ${what}.`} No account needed.</p>
     ${status}
     <div class="sh-link ${l ? '' : 'off'}"><span class="url" ${l ? `title="${esc(pubUrl(l))}"` : ''}>${l ? esc(pubUrl(l).replace(/^https?:\/\//, '')) : 'Your link will appear here'}</span>${l ? `<button class="btn primary sm" data-pl="copy-view">${ic('copy')}Copy link</button>` : ''}</div>
     ${l && l.item_trashed ? '<p class="pl-warn">It’s in Trash, so the link shows “not available” until you restore it.</p>' : ''}
     <div class="sh-group">Limits<span>${l ? 'Saved as you change them' : 'Applied when you create the link'}</span></div>
-    <div class="pl-opts">${sw(pre + 'dl', v.dl, 'View only', 'Shelf won’t hand out the file: no Download button, and the server refuses download requests for this link.')}${sw(pre + 'copy', v.copy, 'Discourage copying', 'Turns off text selection on the page. It can’t stop screenshots or someone saving what they can see.')}${sw(pre + 'print', v.print, 'Hide the Print button', 'Removes Print from the page. A browser’s own print or a screenshot still works.')}
+    <div class="pl-opts">${access}${sw(pre + 'copy', v.copy, 'Discourage copying', 'Turns off text selection on the page. It can’t stop screenshots or someone saving what they can see.')}${sw(pre + 'print', v.print, 'Hide the Print button', 'Removes Print from the page. A browser’s own print or a screenshot still works.')}
       <p class="pl-honest">Anyone with the link can still take screenshots or photos of what they see. Turn the link off to stop access completely.</p>
       <div class="pl-opt"><span class="pl-t"><b>Link expires</b><small>${l ? 'The link stops working after this.' : 'Optional. You can change it later.'}</small></span><div class="seg chips" role="group" aria-label="Link expires">${chips}</div></div></div>`;
 }
@@ -3119,11 +3123,13 @@ const AIS = [
     steps: ['Open Claude and go to Settings → Connectors.', 'Choose Add custom connector.', 'Paste the address you copied above.', 'Choose “Register automatically”.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
   { id: 'chatgpt', name: 'ChatGPT', re: /chatgpt|openai/i, logo: 'assets/ChatGPT-Logo.svg.webp', invert: true,
     steps: ['In ChatGPT, create a new connector.', 'Paste the address you copied above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+  { id: 'other', name: 'Another app', re: /(?!)/, logo: null, other: true, note: 'Any app that can add a remote MCP server with sign-in (OAuth), such as Cursor, VS Code or Claude Code',
+    steps: ['In the app, add a remote MCP server (it may be called a custom connector or MCP integration).', 'Paste the address you copied above.', 'If it asks how to sign in, choose OAuth and leave any Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
 ];
 // Fetch the assistant logos early so Settings → Connections never shows empty tiles
 function preloadArt() { setTimeout(() => AIS.forEach((a) => { const im = new Image(); im.decoding = 'async'; im.src = a.logo; }), 800); }
 const aiFor = (name) => AIS.find((a) => a.re.test(name || '')) || null;
-const aiTile = (ai, small, label) => ai ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt="" decoding="async"${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
+const aiTile = (ai, small, label) => ai && ai.logo ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt="" decoding="async"${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
 const levelOf = (g) => g.can_delete ? 'Read, write and delete' : g.can_write ? 'Read and write' : 'Read only';
 const CONN = { loaded: false, loading: false, grants: [], oauth: null, log: [], err: '' };
 async function loadConnections() {
@@ -3169,26 +3175,26 @@ function setConnections() {
     const on = conns.length > 0, g = conns[0];
     const past = CONN.grants.filter((x) => ai ? ai.re.test(x.client_name || '') : conns.some((c) => c.client_id === x.client_id));
     const last = lastFor((on ? conns : past).map((c) => c.client_id));
-    const sub = on ? `Connected ${fmtDate(ms(g.granted_at))} · ${levelOf(g)} · ${last ? 'Last activity ' + fmtAgo(last) : 'No activity yet'}` : (last ? `Disconnected · Last activity ${fmtAgo(last)}` : 'Not connected yet');
-    return `<div class="set-row ai-row">${aiTile(ai, false, label)}<div class="k"><b class="ai-name">${esc(label)}<span class="ai-badge ${on ? 'on' : ''}">${on ? 'Connected' : 'Not connected'}</span></b><span>${esc(sub)}</span></div>
-      ${on ? `<button class="btn sm" data-s="ai-scope" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}" aria-haspopup="menu">Access ${ic('chevD', 'xs')}</button><button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">Connect</button>` : ''}</div>`;
+    const sub = !on && ai && ai.other ? ai.note : on ? `Connected ${fmtDate(ms(g.granted_at))} · ${levelOf(g)} · ${last ? 'Last activity ' + fmtAgo(last) : 'No activity yet'}` : (last ? `Disconnected · Last activity ${fmtAgo(last)}` : 'Connect it with the address above');
+    return `<div class="set-row ai-row">${aiTile(ai, false, label)}<div class="k"><b class="ai-name">${esc(label)}${ai && ai.other && !on ? '' : `<span class="ai-badge ${on ? 'on' : ''}">${on ? 'Connected' : 'Not connected'}</span>`}</b><span>${esc(sub)}</span></div>
+      ${on ? `<button class="btn sm" data-s="ai-scope" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}" aria-haspopup="menu">Access ${ic('chevD', 'xs')}</button><button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">${ai.other ? 'How to connect' : `Connect ${esc(ai.name)}`}</button>` : ''}</div>`;
   };
   let rows = '';
   if (CONN.loaded) {
     AIS.forEach((ai) => { const conns = live1.filter((g) => ai.re.test(g._name)); conns.forEach((g) => used.add(g.client_id)); rows += row(ai, ai.name, conns); });
     live1.filter((g) => !used.has(g.client_id)).forEach((g) => { rows += row(null, 'Other connection' + (g._name ? ' · ' + g._name : ''), [g]); });
   }
-  return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
+  return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant or another MCP app work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
   <div class="set-group"><div class="set-group-title">Server address</div>
-    <div class="set-row">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<div class="k"><b>${MCP_NAME}</b><span>Paste this address into your assistant’s custom connector settings</span></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the ${MCP_NAME} address">${ic('copy')}Copy address</button></div></div>
-  <div class="set-group"><div class="set-group-title">Assistants</div>
+    <div class="set-row">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<div class="k"><b>${MCP_NAME}</b><code class="mcp-url" title="Paste this address into your app’s connector settings">${esc(MCP_URL)}</code></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the ${MCP_NAME} address">${ic('copy')}Copy address</button></div></div>
+  <div class="set-group"><div class="set-group-title">Apps</div>
     ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
       : !CONN.loaded ? AIS.map((ai) => `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}<span class="sk sk-line sm" style="width:72px"></span></b><span>${SK('180px', 'sm')}</span></div><span class="sk sk-pill"></span></div>`).join('') : rows}</div>
   <div class="set-group"><div class="set-group-title">Recent AI activity</div>
     ${CONN.log.length ? CONN.log.slice(0, CONN.more ? 30 : 10).map((l) => { const ai = aiFor(l.client_name), ok = l.result === 'ok', where = auditWhere(l); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(l.client_name || (ai ? ai.name : 'An AI connection'))} · <code class="tool">${esc(l.tool || '')}</code>${where ? ` · ${esc(where)}` : ''} · ${fmtLong(ms(l.created_at))}</span></div><span class="ai-res ${ok ? 'ok' : 'no'}">${ok ? 'Done' : 'Refused'}</span></div>`; }).join('') + (CONN.log.length > 10 && !CONN.more ? '<div class="set-row"><button class="btn sm ghost" data-s="ai-more">Show more activity</button></div>' : '') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
 }
 function openConnect(ai) {
-  openDialog({ title: `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Server address</label><div class="copy-line"><span class="mcp-name">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<b>${MCP_NAME}</b></span><button class="btn" data-c>${ic('copy')}Copy address</button></div>
+  openDialog({ title: ai.other ? 'Connect another app' : `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Server address</label><div class="copy-line"><span class="mcp-name">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<b>${MCP_NAME}</b></span><button class="btn" data-c>${ic('copy')}Copy address</button></div>
     <ol class="ai-steps">${ai.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`,
     foot: '<button class="btn primary" data-cancel>Done</button>',
     onMount: (d) => { d.querySelector('[data-c]').onclick = () => copy(MCP_URL, 'Copied the Shelf address'); } });
