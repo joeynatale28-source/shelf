@@ -1782,3 +1782,10 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 .cover .ct .vplay { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
 .cover .ct .vplay .svg { width: 12px; height: 12px; }
 :is(.ph, .thumb, .ct).nofmt .vplay { display: none; }
+/* Info panel (Dec 21): secondary bits under a value, quiet "none" values, links to albums and folders */
+.kv dd small { display: block; margin-top: 2px; color: var(--ink3); font-size: 12px; }
+.kv dd .muted { color: var(--ink3); }
+.kv dd a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line, rgba(127,127,127,.4)); text-underline-offset: 2px; }
+.kv dd .link-btn { font: inherit; text-align: left; }
+.v-top .t b .v-rename { margin-left: 8px; vertical-align: 1px; }
+.ph .dupbadge { left: auto; right: 8px; top: 8px; bottom: auto; }
