@@ -363,11 +363,10 @@ function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(i
 setInterval(sync, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
-// ---------- Profile picture and name: one profile for the account Shelf shares with Daylight ----------
-// Daylight keeps the account's name and photo in the sign-in account itself (user_metadata.full_name / avatar_url, the
-// photo at avatars/<your id>/avatar.png). Shelf reads and writes the same two fields, so a change in either app shows in
-// both. Daylight only trusts a photo stored under your own id; Shelf uses the same rule. A photo set in Shelf before
-// this (private shelf-avatars bucket) is still shown when the account has none.
+// ---------- Profile picture and name: one profile for the account, shared with Daylight and Recall ----------
+// The photo is a 256 px PNG at avatars/<your id>/avatar.png (public bucket, ?v= busts caches). Only a photo stored under
+// your own id counts, in all three apps. A photo set in Shelf before this (private shelf-avatars bucket) is still shown
+// when the account has none. Where the profile is kept and how it stays live: see account_profiles below.
 const AVATAR_PX = 256;
 let avatarKey = null, META = {};
 const sharedAvatar = () => { const u = META && META.avatar_url; return typeof u === 'string' && /^https:\/\//.test(u) && S.me.id && u.indexOf('/' + S.me.id + '/') !== -1 ? u : null; };
@@ -426,11 +425,10 @@ async function setAvatar(file) {
   try {
     const { error } = await store.upload(path, out.blob, { upsert: true, contentType: 'image/png', cacheControl: '3600' }); if (error) throw error;
     const pub = store.getPublicUrl(path).data.publicUrl, url = pub + (pub.indexOf('?') === -1 ? '?' : '&') + 'v=' + Date.now();
-    const r = await sb.auth.updateUser({ data: { avatar_url: url } }); if (r.error) throw r.error;
-    META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: url };
+    await saveAccountProfile({ avatar: url });
     await dropShelfAvatar();
     await refreshAvatar();
-    toast('Profile photo updated in Shelf and Daylight');
+    toast('Profile photo updated in Shelf, Daylight and Recall');
   } catch (e) { fail(e, 'Couldn’t update your photo'); }
 }
 // The photo from before Shelf shared Daylight's profile (private shelf-avatars bucket): gone once the account has one
@@ -442,14 +440,54 @@ async function dropShelfAvatar() {
 async function removeAvatar() {
   try {
     if (sharedAvatar()) {
-      const r = await sb.auth.updateUser({ data: { avatar_url: null } }); if (r.error) throw r.error;
-      META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: null };
+      await saveAccountProfile({ clearAvatar: true });
       sb.storage.from('avatars').remove([`${S.me.id}/avatar.png`]).catch(() => {});
     }
     await dropShelfAvatar();
     await refreshAvatar();
     toast('Profile photo removed');
   } catch (e) { fail(e, 'Couldn’t remove your photo'); }
+}
+
+// ---------- One profile for Daylight, Shelf and Recall (public.account_profiles on main, live) ----------
+// Name, photo and email live in one row per account. Every app reads it, writes it through account_profile_save(),
+// and listens to it over Realtime, so a change made in any of the three shows here at once (and the other way round).
+// If that table isn't there (an older database), Shelf falls back to the account's metadata as before.
+let PROF_CH = null;
+function applyAccountProfile(p) {
+  if (!p || !S.me.id || p.id !== S.me.id) return;
+  const before = JSON.stringify([sharedName(), sharedAvatar(), S.me.email]);
+  META = { ...META, full_name: p.full_name || META.full_name || '', name: p.full_name || META.name || '', avatar_url: p.avatar_url || null };
+  if (p.email) S.me.email = p.email;
+  if (JSON.stringify([sharedName(), sharedAvatar(), S.me.email]) === before) return;
+  const oldName = S.me.name;
+  if (sharedName()) S.me.name = sharedName();
+  const me = S.people[S.me.id]; if (me) { me.name = S.me.name; me.email = S.me.email; }
+  if (DRAFT && DRAFT.name === oldName) DRAFT.name = S.me.name; // an untouched name field follows the change
+  if (BOOT && BOOT.uid === S.me.id) { BOOT.name = S.me.name; BOOT.email = S.me.email; saveBoot(true); }
+  if (!UI.loaded) return;
+  refreshAvatar(); renderSide(); if (SET && SET.sec === 'general') drawSettings();
+}
+async function loadAccountProfile() {
+  if (!S.me.id) return;
+  try { const r = await sb.from('account_profiles').select('id,email,full_name,avatar_url').eq('id', S.me.id).maybeSingle(); if (!r.error && r.data) applyAccountProfile(r.data); } catch (e) {}
+}
+function watchAccountProfile() {
+  unwatchAccountProfile(); if (!S.me.id) return;
+  PROF_CH = sb.channel('account-profile-' + S.me.id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'account_profiles', filter: 'id=eq.' + S.me.id }, (m) => applyAccountProfile(m && m.new))
+    .subscribe((st) => { if (st === 'SUBSCRIBED') loadAccountProfile(); }); // catch anything changed while connecting
+}
+function unwatchAccountProfile() { if (PROF_CH) { try { sb.removeChannel(PROF_CH); } catch (e) {} PROF_CH = null; } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAccountProfile(); });
+// Save the name and/or photo for all three apps. f = { name } | { avatar } | { clearAvatar: true }
+async function saveAccountProfile(f) {
+  const r = await sb.rpc('account_profile_save', { p_full_name: f.name != null ? f.name : null, p_avatar_url: f.avatar || null, p_clear_avatar: !!f.clearAvatar });
+  if (!r.error) { applyAccountProfile(r.data); return; }
+  if (!(r.error.code === 'PGRST202' || /account_profile_save/.test(r.error.message || ''))) throw r.error;
+  const data = {}; if (f.name != null) data.full_name = f.name; if (f.avatar) data.avatar_url = f.avatar; if (f.clearAvatar) data.avatar_url = null;
+  const u = await sb.auth.updateUser({ data }); if (u.error) throw u.error;
+  META = (u.data && u.data.user && u.data.user.user_metadata) || { ...META, ...data };
 }
 
 // ---------- Settings sync (account-wide, most recent change wins) ----------
@@ -2684,9 +2722,8 @@ async function saveSettings() {
   const btn = SET && SET.wrap.querySelector('[data-s="save"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   if (name !== S.me.name) {
     try {
+      await saveAccountProfile({ name }); // the account's name, shared with Daylight and Recall
       await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id));
-      const r = await sb.auth.updateUser({ data: { full_name: name } }); // the account's name, shared with Daylight
-      if (!r.error && r.data && r.data.user) META = r.data.user.user_metadata || META;
     }
     catch (e) { fail(e, 'Couldn’t save settings'); if (SET) syncBar(); return false; }
     S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
@@ -2886,6 +2923,7 @@ function setSecurity() {
     <div class="set-row"><div class="k"><b>This device</b><span>${esc(deviceLabel())} · signed in as ${esc(S.me.email)}</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
     <div class="set-row"><div class="k"><b>Other devices</b><span>Sign out every other browser and device where you’re signed in to Shelf. This one stays signed in.</span></div><button class="btn sm danger" data-s="signout-others">Sign out others</button></div></div>
   <div class="set-group"><div class="set-group-title">Sign-in</div>
+    <div class="set-row"><div class="k"><b>Email</b><span>${esc(S.me.email)} · the same in Daylight and Recall</span></div><button class="btn sm" data-s="email">Change email</button></div>
     <div class="set-row"><div class="k"><b>Password</b><span>Choose a new password for ${esc(S.me.email)}</span></div><button class="btn sm" data-s="password">${ic('key')}Change password</button></div>
     <div class="set-row"><div class="k"><b>Passkeys</b><span>Not available yet: Shelf’s sign-in service doesn’t support passkeys for this account type.</span></div></div></div>
   <div class="set-group"><div class="set-group-title">AI access</div>
@@ -3017,6 +3055,7 @@ function settingsClick(e) {
   else if (a === 'export-all') exportAll(t);
   else if (a === 'signout-others') confirmDialog({ title: 'Sign out other devices?', text: 'Every other browser and device signed in to Shelf will be signed out. This device stays signed in.', ok: 'Sign out others', run: async () => { try { const { error } = await sb.auth.signOut({ scope: 'others' }); if (error) throw error; toast('Signed out of your other devices'); } catch (er) { fail(er, 'Couldn’t sign out other devices'); } } });
   else if (a === 'password') passwordDialog();
+  else if (a === 'email') emailDialog();
   else if (a === 'ai-more') { CONN.more = true; drawSettings(); }
   else if (a === 'ai-scope') scopeMenu(t);
   else if (a === 'export') { saveBlob(new Blob([JSON.stringify(CFG, null, 2)], { type: 'application/json' }), 'shelf-settings.json'); toast('Exported shelf-settings.json'); }
@@ -3056,6 +3095,24 @@ function scopeMenu(b) {
     { label: 'Read only', check: cur === 1, hint: 'List, search, read', run: () => set(1) },
     { label: 'Read and write', check: cur === 2, disabled: cur < 2, hint: cur < 2 ? 'Reconnect to raise' : 'Create, rename, move', run: () => set(2) },
     { label: 'Read, write and delete', check: cur === 3, disabled: cur < 3, hint: cur < 3 ? 'Reconnect to raise' : 'Also Trash and delete', run: () => set(3) }]);
+}
+// The account's email (one for Daylight, Shelf and Recall). Supabase emails a link to confirm the change; once it's
+// opened the new address shows in all three apps right away (account_profiles follows auth.users.email).
+function emailDialog() {
+  openDialog({ title: 'Change email', body: `<p>You sign in to Daylight, Shelf and Recall with this address. We’ll email a link to confirm it; nothing changes until you open it.</p>
+    <label class="field-l" for="ne1">New email</label><input id="ne1" class="inp" type="email" autocomplete="email" placeholder="${esc(S.me.email)}"><div class="err" id="ne-err" role="alert"></div>`,
+    foot: '<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Send link</button>',
+    onMount: (d, close) => {
+      const a = d.querySelector('#ne1'), ok = d.querySelector('[data-ok]'), err = d.querySelector('#ne-err');
+      const val = () => a.value.trim().toLowerCase();
+      const chk = () => { ok.disabled = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val()) || val() === String(S.me.email || '').toLowerCase(); err.textContent = ''; };
+      a.oninput = chk; setTimeout(() => a.focus(), 30);
+      ok.onclick = async () => {
+        ok.disabled = true;
+        try { const { error } = await sb.auth.updateUser({ email: val() }, { emailRedirectTo: location.origin + location.pathname }); if (error) throw error; close(); toast(`Check ${val()} for a link to confirm the change`); }
+        catch (e) { err.textContent = authMsg(e); chk(); }
+      };
+    } });
 }
 function passwordDialog() {
   openDialog({ title: 'Change password', body: `<label class="field-l" for="np1">New password</label><input id="np1" class="inp" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
@@ -3451,7 +3508,7 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
 }
 function clearData() {
-  stopLive();
+  stopLive(); unwatchAccountProfile();
   BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); BSIZE.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; resetThumbsKnown(); BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
@@ -3532,7 +3589,7 @@ async function enterApp(user) {
   }
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
-  startLive();
+  startLive(); watchAccountProfile();
   setTimeout(autoEmptyTrash, 3000);
   loadBanner();
   maybeConsent();
