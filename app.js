@@ -71,7 +71,6 @@ const P = {
   full: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
   unfull: '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
   check2: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
-  chevUD: '<path d="m7 9 5-5 5 5"/><path d="m7 15 5 5 5-5"/>',
   collapse: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>', expand: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
   dotsV: '<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
@@ -1052,16 +1051,6 @@ function setRail(on) {
   closeMenu(); document.documentElement.classList.toggle('side-rail', on); renderSide();
   const f = $(on ? '#side .side-expand' : '#side .side-collapse'); if (f) f.focus({ preventScroll: true });
 }
-// ---------- App switcher ----------
-// Joey's apps, in menu order. They share one login (Supabase "main") and one origin (joeynatale28-source.github.io), so
-// moving between them needs no new sign-in. To add an app later (e.g. a quiz/study app), add one entry here.
-const APPS = [
-  { id: 'daylight', name: 'Daylight', sub: 'Personal calendar', url: 'https://joeynatale28-source.github.io/daylight/dashboard/', mark: 'assets/daylight-mark' },
-  { id: 'shelf', name: 'Shelf', sub: 'Drive and Photos', url: null, mark: 'assets/shelf-mark' }, // this app
-];
-function appsMenu(b) {
-  openMenu(b, APPS.map((a) => ({ app: a, current: !a.url, run: () => { if (a.url) location.assign(a.url); else { if (UI.q) { UI.q = ''; $('#q').value = ''; } go('#/drive'); } } })), { appsAt: true });
-}
 function renderSide() {
   queueMicrotask(noteView);
   const r = UI.route, q = UI.q, rail = railOn();
@@ -1073,7 +1062,7 @@ function renderSide() {
   $('#side').innerHTML = `
     <div class="side-top">
       <div class="brand-row">
-        <button class="brand-home app-switch" data-act="apps" aria-haspopup="menu" aria-expanded="false" aria-label="Switch app (current: Shelf)" title="Switch app"><span class="logo-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-mark-dark-128.png" alt=""><img class="mk-l" src="assets/shelf-mark-light-128.png" alt=""></span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span><span class="app-chev" aria-hidden="true">${ic('chevUD', 'xs')}</span></button>
+        <button class="brand-home" data-go="#/drive" aria-label="Shelf home" title="Shelf home"><span class="logo-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-mark-dark-128.png" alt=""><img class="mk-l" src="assets/shelf-mark-light-128.png" alt=""></span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span></button>
         <button class="icon-btn side-collapse" data-act="rail" data-v="1" aria-label="Collapse sidebar" title="Collapse sidebar">${ic('collapse', 'sm')}</button>
       </div>
       <button class="create-pill" data-act="new-menu" aria-haspopup="menu" aria-label="New" title="New">${ic('plus')}<span class="create-label">New</span><span class="create-chev" aria-hidden="true">${ic('chevD', 'xs')}</span></button>
@@ -1619,13 +1608,6 @@ function openMenu(at, items, opts = {}) {
       COLORS.forEach((c, i) => { const b = document.createElement('button'); b.className = `sw ${c ? '' : 'none'} ${o.value === c ? 'on' : ''}`; b.style.setProperty('--c', c || 'transparent'); b.innerHTML = '<i></i>'; b.title = COLOR_NAMES[i]; b.setAttribute('aria-label', COLOR_NAMES[i]); b.onclick = () => { closeMenu(); o.pick(c, i); }; row.appendChild(b); });
       m.appendChild(row); return;
     }
-    if (o.app) {
-      const a = o.app, b = document.createElement('button'); b.className = `mi mapp ${o.current ? 'on' : ''}`;
-      b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', !!o.current);
-      b.innerHTML = `<span class="mapp-ic" aria-hidden="true"><img class="mk-d" src="${a.mark}-dark-128.png" alt=""><img class="mk-l" src="${a.mark}-light-128.png" alt=""></span><span class="ml"><b>${esc(a.name)}</b><span>${esc(a.sub)}</span></span><span class="mck">${o.current ? ic('check', 'sm') : ''}</span>`;
-      b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
-      m.classList.add('apps'); m.appendChild(b); return;
-    }
     const b = document.createElement('button'); b.className = `mi ${o.danger ? 'danger' : ''}`; b.setAttribute('role', 'check' in o ? 'menuitemradio' : 'menuitem'); if ('check' in o) b.setAttribute('aria-checked', !!o.check);
     if (o.disabled) b.disabled = true;
     b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
@@ -1650,12 +1632,11 @@ function openMenu(at, items, opts = {}) {
   if (y + mh > vh - 8) { if (r.top - mh - 4 >= 8) { y = r.top - mh - 4; up = true; } else y = Math.max(8, vh - 8 - mh); }
   // Daylight's account menu: beside the sidebar (never over its rows), bottom-aligned with the trigger
   if (opts.beside && side && innerWidth > 860) { const sb = col.getBoundingClientRect(); x = Math.min(sb.right + 8, innerWidth - mw - 8); y = Math.max(8, Math.min(r.bottom - mh, vh - mh - 8)); up = true; }
-  if (opts.appsAt && side && innerWidth > 860 && document.documentElement.classList.contains('side-rail')) { x = Math.min(col.getBoundingClientRect().right + 8, innerWidth - mw - 8); y = Math.max(8, r.top); up = false; }
   m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(y) + 'px';
   // Grow out of the trigger
   const ox = Math.max(0, Math.min(mw, (isEl ? (r.left + r.right) / 2 : r.left) - x));
   m.style.transformOrigin = `${Math.round(ox)}px ${up ? '100%' : '0'}`;
-  const first = m.querySelector('.mi.mapp.on') || m.querySelector('.mi'); if (first) first.focus({ preventScroll: true });
+  const first = m.querySelector('.mi'); if (first) first.focus({ preventScroll: true });
 }
 
 // ---------- Dialogs ----------
@@ -3225,7 +3206,6 @@ const ACT = {
   more: (b) => itemMenu(b.dataset.id, b),
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
-  apps: (b) => appsMenu(b),
   profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Log out', icon: 'signout', danger: true, run: signOut }], { beside: true }),
   'upload-photos': () => pickPhotos(curAlbum()),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
@@ -3554,7 +3534,13 @@ async function enterApp(user) {
   if (!(await memberP)) { if (S.me.id !== user.id) return; const em = user.email || ''; clearData(); showAuth('nomember', em); hideBoot(); return; }
   if (S.me.id !== user.id) return;
   let fresh;
-  try { [fresh] = await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
+  try {
+    [fresh] = await Promise.all([loadAll(), pullSettings()]); cleanupStale();
+    // First paint on this device: the profile photo and the font are part of it, so nothing swaps in a moment later
+    // (initials then photo, fallback font then Inter). Never waits long: a slow photo just arrives after.
+    const av = refreshAvatar();
+    if (!UI.snap) await Promise.race([Promise.all([av, document.fonts ? document.fonts.ready : null]), new Promise((r) => setTimeout(r, 1200))]);
+  }
   catch (e) {
     if (UI.snap) { toast(`Showing your files from your last visit. ${errMsg(e)}`); return; } // offline: the copy on this device stays usable
     if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return;
