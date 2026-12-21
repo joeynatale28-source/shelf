@@ -372,6 +372,35 @@ const AVATAR_PX = 256;
 let avatarKey = null, META = {};
 const sharedAvatar = () => { const u = META && META.avatar_url; return typeof u === 'string' && /^https:\/\//.test(u) && S.me.id && u.indexOf('/' + S.me.id + '/') !== -1 ? u : null; };
 const sharedName = () => String((META && (META.full_name || META.name)) || '').trim().slice(0, 60);
+// One profile for Daylight, Shelf and Recall: public.account_profiles (id, email, full_name, avatar_url) is the shared record. An edit in
+// any app lands there (a trigger copies the account's auth metadata into it); Shelf loads it, listens for changes over Realtime, and
+// looks again when the tab regains focus or every 30 s while visible (in case a socket dropped).
+let profChan = null, profPoll = 0, profUid = null, profListening = false;
+function applyAccountProfile(p) {
+  if (!p || !S.me.id || p.id !== S.me.id) return false;
+  const name = String(p.full_name || '').trim().slice(0, 60), av = typeof p.avatar_url === 'string' ? p.avatar_url : null;
+  const prev = JSON.stringify([sharedName(), sharedAvatar(), S.me.email]);
+  META = { ...META, full_name: name || META.full_name, avatar_url: av };
+  if (p.email) S.me.email = p.email;
+  if (JSON.stringify([sharedName(), sharedAvatar(), S.me.email]) === prev) return false;
+  if (sharedName()) { S.me.name = sharedName(); if (S.people[S.me.id]) S.people[S.me.id].name = S.me.name; }
+  refreshAvatar(); renderSide(); if (SET && SET.sec === 'general') drawSettings();
+  return true;
+}
+async function fetchAccountProfile() {
+  const r = await sb.from('account_profiles').select('id,email,full_name,avatar_url').eq('id', S.me.id).maybeSingle();
+  return r && !r.error ? r.data : null;
+}
+function stopProfileSync() { clearInterval(profPoll); profPoll = 0; profUid = null; if (profChan) { try { sb.removeChannel(profChan); } catch (e) {} profChan = null; } }
+function startProfileSync() {
+  const uid = S.me.id; if (!uid || (profUid === uid && profChan)) return;
+  stopProfileSync(); profUid = uid;
+  const refetch = () => { if (S.me.id !== uid) return; fetchAccountProfile().then(applyAccountProfile, () => {}); };
+  try { profChan = sb.channel('account-profile-' + uid).on('postgres_changes', { event: '*', schema: 'public', table: 'account_profiles', filter: 'id=eq.' + uid }, (m) => applyAccountProfile(m && m.new)).subscribe(); } catch (e) { profChan = null; }
+  profPoll = setInterval(() => { if (!document.hidden) refetch(); }, 30000);
+  if (!profListening) { profListening = true; document.addEventListener('visibilitychange', () => { if (!document.hidden && profUid) refetch(); }); window.addEventListener('focus', () => { if (profUid) refetch(); }); }
+  refetch();
+}
 async function refreshAvatar() {
   const me = S.people[S.me.id]; if (!me) return;
   const shared = sharedAvatar();
@@ -3451,7 +3480,7 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
 }
 function clearData() {
-  stopLive();
+  stopLive(); stopProfileSync();
   BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); BSIZE.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; resetThumbsKnown(); BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
@@ -3532,7 +3561,7 @@ async function enterApp(user) {
   }
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
-  startLive();
+  startLive(); startProfileSync();
   setTimeout(autoEmptyTrash, 3000);
   loadBanner();
   maybeConsent();
