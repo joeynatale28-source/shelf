@@ -887,7 +887,7 @@ function noteDur(id, d) {
   clearTimeout(durT); durT = setTimeout(() => { try { localStorage.setItem(DUR_KEY, JSON.stringify(Object.fromEntries([...DUR].slice(-800)))); } catch (e) {} }, 500);
 }
 const vbadgeIn = (id) => `${ic('play', 'xs filled')}${DUR.get(id) ? `<i>${fmtDur(DUR.get(id))}</i>` : ''}`;
-const vbadge = (x) => `<span class="vbadge" data-vb="${x.id}" ${!DUR.has(x.id) || isClip(x) ? 'hidden' : ''}>${vbadgeIn(x.id)}</span>`; // shown once the length is known and it's a real video
+const vbadge = (x) => `${isClip(x) ? '' : `<span class="vplay" aria-hidden="true">${ic('play', 'filled')}</span>`}<span class="vbadge" data-vb="${x.id}" ${isClip(x) ? 'hidden' : ''}>${vbadgeIn(x.id)}</span>`; // every real video shows a play mark (and its length once known)
 async function videoUrl(x) { const c = VURL.get(x.id); if (c && c.t > Date.now() - 8 * 60e3) return c.u; const u = await signedUrl(x); VURL.set(x.id, { u, t: Date.now() }); return u; }
 function loadVid(v) {
   const x = it(v.dataset.vid); if (!x) return;
@@ -2003,10 +2003,40 @@ async function fillStage(x) {
   } catch (e) { if (still()) el.querySelector('span').textContent = errMsg(e); }
 }
 // ---------- Video player (Shelf's own controls: play/pause, scrub bar, time, volume, fullscreen) ----------
+// The player box takes the video's shape from the start (from its saved thumbnail size), shows the still as its poster,
+// and keeps its controls on the picture. iPhone videos are often HEVC: browsers without an HEVC decoder (Chrome on many
+// computers, Firefox) play the sound but no picture. Shelf notices (no picture size, or no frames after a moment) and
+// converts the video to H.264 on this device (video-worker.js), keeps the result in this browser's cache, and plays that.
+const VCONV_CACHE = 'shelf-video-v1', FFCORE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/';
+const convKey = (x) => `https://shelf.cache/mp4/${encodeURIComponent(x.path)}?s=${x.size}`;
+async function convCached(x) { try { if (!('caches' in window)) return null; const r = await (await caches.open(VCONV_CACHE)).match(convKey(x)); return r ? await r.blob() : null; } catch (e) { return null; } }
+const VCONV = new Map(); // file id -> { p: promise of Blob, prog: 0..1, subs: Set }
+function convertVideo(x) {
+  if (VCONV.has(x.id)) return VCONV.get(x.id);
+  const job = { prog: 0, subs: new Set() };
+  job.p = (async () => {
+    const hit = await convCached(x); if (hit) return hit;
+    const url = await signedUrl(x);
+    const buf = await new Promise((res, rej) => {
+      const w = new Worker('video-worker.js?v=1');
+      w.onmessage = ({ data }) => { if ('p' in data) { job.prog = data.p; job.subs.forEach((f) => f(data.p)); return; } w.terminate(); data.ok ? res(data.buf) : rej(new Error(data.error)); };
+      w.onerror = (e) => { w.terminate(); rej(new Error(e.message || 'worker')); };
+      w.postMessage({ url, name: x.name, core: FFCORE });
+    });
+    const blob = new Blob([buf], { type: 'video/mp4' });
+    try { if ('caches' in window) await (await caches.open(VCONV_CACHE)).put(convKey(x), new Response(blob, { headers: { 'Content-Type': 'video/mp4' } })); } catch (e) {}
+    return blob;
+  })();
+  job.p.catch(() => VCONV.delete(x.id));
+  VCONV.set(x.id, job); return job;
+}
 function mountVideo(x, url) {
-  const root = document.createElement('div'); root.className = 'vplayer paused'; root.tabIndex = -1;
-  root.innerHTML = `<video playsinline preload="metadata"${POSTER.has(x.id) ? ` poster="${POSTER.get(x.id)}"` : ''}></video>
-    <button class="vp-big" data-p="toggle" aria-label="Play">${ic('play', 'filled')}</button>
+  const root = document.createElement('div'); root.className = 'vplayer paused fresh'; root.tabIndex = -1;
+  const known = TH.get(x.id) || {}, kw = x.w || known.w || 0, kh = x.h || known.h || 0;
+  const poster = POSTER.get(x.id) || THUMBS.get(x.id) || '';
+  root.innerHTML = `<video playsinline preload="metadata"${poster ? ` poster="${poster}"` : ''}></video>
+    <button class="vp-big" data-p="toggle" aria-label="Play video">${ic('play', 'filled')}</button>
+    <div class="vp-conv" hidden role="status"><span class="vp-conv-t">Getting this video ready for this browser…</span><span class="vp-conv-bar"><i></i></span><small>iPhone videos use HEVC, which this browser can’t show. Shelf converts it on this device, once.</small></div>
     <div class="vp-ctl">
       <div class="vp-scrub" role="slider" aria-label="Seek" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span class="vp-track"><i class="vp-buf"></i><i class="vp-fill"></i></span><span class="vp-knob"></span><span class="vp-tip"></span></div>
       <div class="vp-row">
@@ -2019,8 +2049,9 @@ function mountVideo(x, url) {
       </div>
     </div>`;
   const v = root.querySelector('video'), scrub = root.querySelector('.vp-scrub'), fill = root.querySelector('.vp-fill'), buf = root.querySelector('.vp-buf'), knob = root.querySelector('.vp-knob'), tip = root.querySelector('.vp-tip');
-  const cur = root.querySelector('.vp-time b'), tot = root.querySelector('.vp-time span'), vol = root.querySelector('.vp-vol');
-  let dragging = false, hideT = null;
+  const cur = root.querySelector('.vp-time b'), tot = root.querySelector('.vp-time span'), vol = root.querySelector('.vp-vol'), conv = root.querySelector('.vp-conv');
+  if (!poster && (TH.has(x.id) || x.kind === 'video')) thumbUrl(x).then((u) => { if (u && !v.getAttribute('poster')) v.poster = u; }, () => {});
+  let dragging = false, hideT = null, gone = false, converting = false, checkT = null;
   const vs = (() => { try { return JSON.parse(localStorage.getItem('shelf.vol') || 'null'); } catch (e) { return null; } })();
   if (vs) { v.volume = vs.v; v.muted = !!vs.m; }
   const dur = () => (isFinite(v.duration) ? v.duration : 0);
@@ -2031,26 +2062,49 @@ function mountVideo(x, url) {
   };
   const paintBuf = () => { const d = dur(); if (!d || !v.buffered.length) return; buf.style.width = Math.min(100, v.buffered.end(v.buffered.length - 1) / d * 100) + '%'; };
   const paintVol = () => { const m = v.muted || v.volume === 0; root.querySelector('[data-p="mute"]').innerHTML = ic(m ? 'mute' : 'vol'); root.querySelector('[data-p="mute"]').setAttribute('aria-label', m ? 'Unmute' : 'Mute'); vol.value = m ? 0 : v.volume; vol.style.setProperty('--v', (m ? 0 : v.volume) * 100 + '%'); };
-  const paintPlay = () => { const p = v.paused; root.classList.toggle('paused', p); $$('[data-p="toggle"]', root).forEach((b) => { b.setAttribute('aria-label', p ? 'Play' : 'Pause'); }); root.querySelector('.vp-btn[data-p="toggle"]').innerHTML = ic(p ? 'play' : 'pause', p ? 'filled' : ''); };
+  // One play control on screen: the big button only before the first play (and after the end); the bar has the rest
+  const paintPlay = () => { const p = v.paused; root.classList.toggle('paused', p); const b = root.querySelector('.vp-btn[data-p="toggle"]'); b.setAttribute('aria-label', p ? 'Play' : 'Pause'); b.innerHTML = ic(p ? 'play' : 'pause', p ? 'filled' : ''); };
   const wake = () => { root.classList.remove('idle'); clearTimeout(hideT); if (!v.paused && !dragging) hideT = setTimeout(() => root.classList.add('idle'), 2200); };
-  const toggle = () => { if (v.paused || v.ended) v.play().catch(() => {}); else v.pause(); };
+  const toggle = () => { if (converting) return; if (v.paused || v.ended) v.play().catch(() => {}); else v.pause(); };
   const seekTo = (t) => { const d = dur(); if (!d) return; v.currentTime = Math.max(0, Math.min(d, t)); paint(v.currentTime); };
   const atX = (cx) => { const r = scrub.getBoundingClientRect(); return Math.max(0, Math.min(1, (cx - r.left) / r.width)) * dur(); };
+  // The box is the picture's size (fitted to the stage), so the controls sit on the picture, never below an empty area
   const fit = () => {
-    const host = root.parentElement; if (!host || !v.videoWidth || root.classList.contains('fs')) { root.style.width = root.style.height = ''; return; }
+    const host = root.parentElement, vw = v.videoWidth || kw, vh = v.videoHeight || kh;
+    if (!host || !vw || !vh || root.classList.contains('fs')) { root.style.width = root.style.height = ''; root.classList.toggle('sized', false); return; }
     const cs = getComputedStyle(host), W = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = host.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    const k = Math.min(W / v.videoWidth, H / v.videoHeight); if (!(k > 0)) return;
-    root.style.width = Math.floor(v.videoWidth * k) + 'px'; root.style.height = Math.floor(v.videoHeight * k) + 'px'; root.classList.add('sized');
+    const k = Math.min(W / vw, H / vh); if (!(k > 0)) return;
+    root.style.width = Math.floor(vw * k) + 'px'; root.style.height = Math.floor(vh * k) + 'px'; root.classList.add('sized');
   };
   const ro = 'ResizeObserver' in window ? new ResizeObserver(fit) : null;
-  requestAnimationFrame(() => { if (ro && root.parentElement) ro.observe(root.parentElement); });
-  v.addEventListener('loadedmetadata', () => { fit(); tot.textContent = fmtDur(dur()); scrub.setAttribute('aria-valuemax', Math.round(dur())); noteDur(x.id, dur()); paint(); });
+  requestAnimationFrame(() => { fit(); if (ro && root.parentElement) ro.observe(root.parentElement); });
+  // No picture this browser can decode: convert (or fall back to the Download card if that fails too)
+  const noPicture = () => {
+    if (converting || gone || root.dataset.conv === 'done') return;
+    converting = true; const at = v.currentTime || 0; try { v.pause(); } catch (e) {}
+    root.classList.add('converting'); conv.hidden = false; root.classList.remove('fresh');
+    const bar = conv.querySelector('i'), t = conv.querySelector('.vp-conv-t');
+    const job = convertVideo(x); const on = (p) => { bar.style.width = Math.round(p * 100) + '%'; t.textContent = `Getting this video ready for this browser… ${Math.round(p * 100)}%`; };
+    on(job.prog); job.subs.add(on);
+    job.p.then((blob) => {
+      job.subs.delete(on); if (gone) return;
+      converting = false; root.dataset.conv = 'done'; root.classList.remove('converting'); conv.hidden = true;
+      if (v.src.startsWith('blob:')) URL.revokeObjectURL(v.src);
+      v.src = URL.createObjectURL(blob); v.addEventListener('loadedmetadata', () => { try { v.currentTime = at; } catch (e) {} v.play().catch(() => {}); }, { once: true });
+    }, (e) => { job.subs.delete(on); console.warn('video convert', e); if (!gone) viewerFallback(root); });
+  };
+  // Sound but no frames: Chrome without HEVC reports a 0×0 picture; some browsers report a size but never draw a frame
+  const frames = () => { try { if (v.getVideoPlaybackQuality) return v.getVideoPlaybackQuality().totalVideoFrames; if ('webkitDecodedFrameCount' in v) return v.webkitDecodedFrameCount; } catch (e) {} return -1; };
+  const checkPicture = () => { clearTimeout(checkT); checkT = setTimeout(() => { if (!gone && !v.paused && v.currentTime > 0.4 && (v.videoWidth === 0 || frames() === 0)) noPicture(); }, 900); };
+  v.addEventListener('loadedmetadata', () => { fit(); tot.textContent = fmtDur(dur()); scrub.setAttribute('aria-valuemax', Math.round(dur())); noteDur(x.id, dur()); paint(); if (!v.videoWidth && v.duration > 0 && root.dataset.conv !== 'done') noPicture(); });
   v.addEventListener('timeupdate', () => { if (!dragging) paint(); });
   v.addEventListener('progress', paintBuf);
-  v.addEventListener('play', () => { paintPlay(); wake(); }); v.addEventListener('pause', () => { paintPlay(); wake(); }); v.addEventListener('ended', () => { paintPlay(); root.classList.remove('idle'); });
+  v.addEventListener('play', () => { root.classList.remove('fresh'); paintPlay(); wake(); }); v.addEventListener('pause', () => { paintPlay(); wake(); }); v.addEventListener('ended', () => { paintPlay(); root.classList.add('fresh'); root.classList.remove('idle'); });
+  v.addEventListener('playing', checkPicture);
   v.addEventListener('volumechange', () => { paintVol(); try { localStorage.setItem('shelf.vol', JSON.stringify({ v: v.volume, m: v.muted })); } catch (e) {} });
   v.addEventListener('waiting', () => root.classList.add('buffering')); v.addEventListener('playing', () => root.classList.remove('buffering'));
-  v.addEventListener('error', () => viewerFallback(root), { once: true });
+  // A format the browser refuses outright (HEVC in Firefox): convert it too; anything else gets the Download card
+  v.addEventListener('error', () => { if (converting || gone) return; const err = v.error && v.error.code; if (root.dataset.conv !== 'done' && (err === 3 || err === 4) && /\.(mov|mp4|m4v|hevc)$/i.test(x.name)) noPicture(); else viewerFallback(root); });
   v.addEventListener('click', toggle);
   v.addEventListener('dblclick', () => root.querySelector('[data-p="full"]').click());
   root.addEventListener('pointermove', wake); root.addEventListener('pointerleave', () => { if (!v.paused) root.classList.add('idle'); });
@@ -2076,7 +2130,9 @@ function mountVideo(x, url) {
   const end = () => { if (!dragging) return; dragging = false; root.classList.remove('scrubbing'); wake(); };
   scrub.addEventListener('pointerup', end); scrub.addEventListener('pointercancel', end);
   scrub.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); seekTo(v.currentTime + (e.key === 'ArrowRight' ? 5 : -5)); } });
-  v.src = url; paintVol(); paintPlay();
+  // Converted here before: play that copy straight away; otherwise stream the original
+  convCached(x).then((hit) => { if (gone) return; if (hit) { root.dataset.conv = 'done'; v.src = URL.createObjectURL(hit); } else v.src = url; });
+  paintVol(); paintPlay();
   return {
     root, id: x.id,
     // Space / K play-pause, J / L jump 10 s, M mute, F full screen (arrow keys keep moving between files)
@@ -2089,7 +2145,7 @@ function mountVideo(x, url) {
       if (k === 'f') { root.querySelector('[data-p="full"]').click(); return true; }
       return false;
     },
-    destroy() { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {} document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); clearTimeout(hideT); if (ro) ro.disconnect(); },
+    destroy() { gone = true; clearTimeout(checkT); try { v.pause(); if (v.src.startsWith('blob:')) URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load(); } catch (e) {} document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); clearTimeout(hideT); if (ro) ro.disconnect(); },
   };
 }
 // A file the browser can't show (HEIC in Chrome, some MOV codecs): a clean card with Download instead of a broken preview

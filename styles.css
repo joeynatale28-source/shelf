@@ -945,7 +945,7 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 .vp-big { position: absolute; left: 50%; top: 50%; width: 68px; height: 68px; margin: -34px 0 0 -34px; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.55); color: #fff; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: opacity var(--mid) var(--ease), transform var(--fast) var(--ease); }
 .vp-big .svg { width: 28px; height: 28px; margin-left: 3px; stroke-width: 0; }
 .vp-big:hover { transform: scale(1.05); }
-.vplayer:not(.paused) .vp-big { opacity: 0; pointer-events: none; transform: scale(.9); }
+.vplayer:not(.paused) .vp-big, .vplayer:not(.fresh) .vp-big, .vplayer.converting .vp-big { opacity: 0; pointer-events: none; transform: scale(.9); }
 .vplayer.buffering:not(.paused) .vp-big { opacity: 1; background: transparent; backdrop-filter: none; }
 .vplayer.buffering:not(.paused) .vp-big .svg { display: none; }
 .vplayer.buffering:not(.paused) .vp-big::after { content: ""; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; animation: spin .8s linear infinite; }
@@ -1763,3 +1763,22 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 .menu .mapp .ml span { font-size: 12px; color: var(--ink2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu .mapp .mck { margin-left: auto; color: var(--ink); }
 @media (min-width: 861px) { :root.side-rail #side .app-chev { display: none; } :root.side-rail #side .app-switch { padding: 2px; margin: 0; } }
+
+/* Video player (Dec 21): the box is the picture's shape from the first paint (poster = the saved still), one play control
+   at a time, and a quiet progress card while an HEVC video is converted for this browser */
+.vplayer { background: #000; }
+.vplayer:not(.sized) { width: min(100%, 960px); aspect-ratio: 16 / 9; height: auto; max-height: 100%; }
+.vplayer video[poster] { object-fit: contain; }
+.vplayer.converting .vp-ctl { opacity: .35; pointer-events: none; }
+.vp-conv { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 32px)); padding: 16px 18px; border-radius: var(--pop-r-sm, 12px); background: rgba(0, 0, 0, .72); color: #fff; display: grid; gap: 10px; text-align: center; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.vp-conv[hidden] { display: none; }
+.vp-conv-t { font-size: 13.5px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.vp-conv small { font-size: 12px; color: rgba(255, 255, 255, .72); line-height: 1.4; }
+.vp-conv-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .22); overflow: hidden; }
+.vp-conv-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 2px; transition: width .3s linear; }
+/* Video tiles: a play mark in the middle so a video never passes for a photo (badge keeps the length) */
+.vplay { position: absolute; left: 50%; top: 50%; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .5); color: #fff; z-index: 1; pointer-events: none; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.vplay .svg { width: 16px; height: 16px; margin-left: 2px; stroke-width: 0; }
+.cover .ct .vplay { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
+.cover .ct .vplay .svg { width: 12px; height: 12px; }
+:is(.ph, .thumb, .ct).nofmt .vplay { display: none; }
