@@ -80,7 +80,7 @@ const P = {
   print: '<path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/>',
 };
 const ic = (name, cls = '') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || P.file}</svg>`;
-const folderIc = (color, cls = 'fi') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true" style="color:${color || 'var(--ink2)'}"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" fill-opacity=".22"/></svg>`;
+const folderIc = (color, cls = 'fi') => `<svg class="svg ${cls} fold" viewBox="0 0 24 24" aria-hidden="true"${color ? ` style="--fc:${color}"` : ''}><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" fill-opacity=".22"/></svg>`;
 const COLORS = [null, '#4C8DFF', '#4DBDB3', '#7CB86A', '#E0AE57', '#E5534B', '#E57FA6', '#A58BEF'];
 const COLOR_NAMES = ['No color', 'Blue', 'Teal', 'Green', 'Amber', 'Red', 'Pink', 'Purple'];
 
@@ -205,6 +205,8 @@ function isInside(id, ancestorId) { let c = it(id); let g = 0; while (c && g++ <
 const person = (id) => S.people[id] || { name: '', email: '' };
 const personName = (id) => person(id).name || person(id).email || 'Someone';
 const ownerLabel = (x) => mine(x) ? 'me' : personName(x.owner);
+// Long names wrap at their own separators (after _ - . and spaces), not in the middle of a word
+const nameBreaks = (n) => esc(n).replace(/([_\-.])(?=[^\s])/g, '$1<wbr>');
 function displayName(x) {
   if (x.type === 'folder' || CFG.showExtensions) return x.name;
   const i = x.name.lastIndexOf('.'); return i > 0 ? x.name.slice(0, i) : x.name;
@@ -391,11 +393,12 @@ async function fetchAccountProfile() {
   const r = await sb.from('account_profiles').select('id,email,full_name,avatar_url').eq('id', S.me.id).maybeSingle();
   return r && !r.error ? r.data : null;
 }
-function stopProfileSync() { clearInterval(profPoll); profPoll = 0; profUid = null; if (profChan) { try { sb.removeChannel(profChan); } catch (e) {} profChan = null; } }
+let profKnown = false; // the shared account profile (name, photo) has been read since sign-in
+function stopProfileSync() { profKnown = false; clearInterval(profPoll); profPoll = 0; profUid = null; if (profChan) { try { sb.removeChannel(profChan); } catch (e) {} profChan = null; } }
 function startProfileSync() {
   const uid = S.me.id; if (!uid || (profUid === uid && profChan)) return;
   stopProfileSync(); profUid = uid;
-  const refetch = () => { if (S.me.id !== uid) return; fetchAccountProfile().then(applyAccountProfile, () => {}); };
+  const refetch = () => { if (S.me.id !== uid) return; fetchAccountProfile().then((p) => { const first = !profKnown; profKnown = true; if (!applyAccountProfile(p) && first) refreshAvatar(); }, () => { if (!profKnown) { profKnown = true; refreshAvatar(); } }); };
   try { profChan = sb.channel('account-profile-' + uid).on('postgres_changes', { event: '*', schema: 'public', table: 'account_profiles', filter: 'id=eq.' + uid }, (m) => applyAccountProfile(m && m.new)).subscribe(); } catch (e) { profChan = null; }
   profPoll = setInterval(() => { if (!document.hidden) refetch(); }, 30000);
   if (!profListening) { profListening = true; document.addEventListener('visibilitychange', () => { if (!document.hidden && profUid) refetch(); }); window.addEventListener('focus', () => { if (profUid) refetch(); }); }
@@ -406,6 +409,9 @@ async function refreshAvatar() {
   const shared = sharedAvatar();
   const key = shared || me.avatar || null;
   if (key === avatarKey) return;
+  // Until the shared account profile has been read, "no photo" only means "not known yet": keep the picture from
+  // the last visit instead of flashing the initials
+  if (!key && !profKnown && S.me.avatarUrl) return;
   avatarKey = key;
   const old = S.me.avatarUrl; let url = null, data = null;
   if (key) {
@@ -414,7 +420,7 @@ async function refreshAvatar() {
       else { const r = await sb.storage.from('shelf-avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; }
       url = URL.createObjectURL(data);
     }
-    catch (e) { console.warn('avatar', e); avatarKey = null; }
+    catch (e) { console.warn('avatar', e); avatarKey = null; if (old) return; } // a failed refresh keeps the picture you already see (never back to initials)
   }
   if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
   S.me.avatarUrl = url; if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
@@ -422,9 +428,17 @@ async function refreshAvatar() {
   // Keep a small copy for the next reload (the avatar is a 256 px WebP, a few KB)
   if (BOOT && BOOT.uid === S.me.id) {
     BOOT.avatarKey = key; BOOT.avatarData = null;
-    if (data && data.size < 120 * KB) { try { BOOT.avatarData = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(data); }); } catch (e) {} }
+    // Any size of picture: a 160 px copy is kept, so a reload paints the photo at once instead of the initials
+    if (data) { try { BOOT.avatarData = await smallAvatar(data); } catch (e) {} }
     saveBoot(true);
   }
+}
+async function smallAvatar(blob) {
+  if (blob.size < 24 * KB) return await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+  const bmp = await createImageBitmap(blob); const n = 160, k = Math.max(n / bmp.width, n / bmp.height);
+  const c = document.createElement('canvas'); c.width = n; c.height = n;
+  c.getContext('2d').drawImage(bmp, (n - bmp.width * k) / 2, (n - bmp.height * k) / 2, bmp.width * k, bmp.height * k); bmp.close && bmp.close();
+  const d = c.toDataURL('image/webp', 0.85); return d.startsWith('data:image/webp') ? d : c.toDataURL('image/jpeg', 0.85);
 }
 function pickAvatar() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
@@ -943,6 +957,13 @@ const vio = 'IntersectionObserver' in window ? new IntersectionObserver((es) => 
 // A preview's address is its page plus ?view=<file id>, e.g. #/drive/<folder>?view=<file>: Back closes it, and a
 // copied address opens the same file again (for anyone signed in who can see it).
 const hashBase = () => location.hash.replace(/\?.*$/, '');
+// Settings sections have their own address too: <page>?settings=storage reopens Storage on reload or from a link
+const hashSettings = () => { const m = location.hash.match(/[?&]settings=([a-z]+)/); return m && SECTIONS.some((x) => x[0] === m[1]) ? m[1] : null; };
+function noteSettingsHash(sec) {
+  if (!UI.loaded || /^#\/(s|i)\//.test(location.hash)) return;
+  const base = hashBase() || '#/drive', want = sec ? `${base}?settings=${sec}` : base;
+  if (location.hash !== want && (sec || hashSettings())) history.replaceState(null, '', want);
+}
 const hashView = () => { const m = location.hash.match(/[?&]view=([^&]+)/); return m ? decodeURIComponent(m[1]) : null; };
 const ROUTES = ['drive', 'photos', 's', 'i', 'shared', 'starred', 'recent', 'trash'];
 function parseHash() {
@@ -1006,8 +1027,11 @@ function route() {
 // Back/forward between a page and a preview on it only opens or closes the preview: the page underneath stays put
 let VIEW_BASE = null;
 function onHash() {
+  const ss = UI.loaded ? hashSettings() : null;
+  if (ss && hashBase() === VIEW_BASE) return openSettings(ss); // same page: only Settings opens (or changes section)
   if (UI.loaded && VIEW_BASE !== null && hashBase() === VIEW_BASE && !/^#\/(s|i)\//.test(location.hash)) return syncViewerToHash();
   route();
+  if (ss) openSettings(ss);
 }
 function syncViewerToHash() {
   if (!UI.loaded) return;
@@ -1016,7 +1040,7 @@ function syncViewerToHash() {
   if (V && V.ids[V.index] === id) return;
   const x = it(id);
   if (!x || !live(x) || x.type !== 'file' || (x.lib === 'photos' && !mine(x))) { history.replaceState(null, '', hashBase()); if (V) closeViewer(true); setTimeout(() => toast('That file isn’t available. It may have been deleted, or you don’t have access.'), 60); return; }
-  if (x.lib === 'photos' && (UI.route.view === 'photos' || UI.route.view === 'starred')) { const list = UI.route.view === 'photos' ? photoList(UI.route) : starredPhotos(); const i = list.findIndex((y) => y.id === id); return openViewer(i > -1 ? list.map((y) => y.id) : [id], Math.max(0, i), { album: UI.route.tab === 'album' ? UI.route.album : null }); }
+  if (x.lib === 'photos' && (UI.route.view === 'photos' || UI.route.view === 'starred')) { const list = UI.route.view === 'photos' ? photoList(UI.route) : sorted(starredPhotos()); const i = list.findIndex((y) => y.id === id); return openViewer(i > -1 ? list.map((y) => y.id) : [id], Math.max(0, i), { album: UI.route.tab === 'album' ? UI.route.album : null }); }
   openFile(id);
 }
 // The browser tab says where you are: the page, or the open file's name
@@ -1088,7 +1112,8 @@ function renderSide() {
     </nav>
     <div class="side-bottom">
       <div class="side-label" id="side-storage-h">Storage</div>
-      <button class="side-storage" aria-describedby="side-storage-h" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used" title="Storage">
+      <button class="side-storage" aria-describedby="side-storage-h" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used" title="${esc(storageSplitLabel())}">
+        <span class="st-rail" aria-hidden="true">${ic('disk')}</span>
         <span class="st-text">${fmtSize(u)} of 15 GB used</span>
         <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span>
       </button>
@@ -1130,7 +1155,7 @@ function updateToolbar() {
   const canAdd = driveV && (UI.route.id === 'root' || canEdit(it(UI.route.id) || {}));
   const al = photosV && UI.route.tab === 'album' ? albumOf(UI.route.album) : null;
   $('#tb-new').hidden = !canAdd; $('#tb-up').hidden = !canAdd; $('#tb-upp').hidden = !photosV || (al && !canEditAlbum(al));
-  $('#layout-seg').hidden = hideLayout || (!UI.q && (v === 'missing' || (v === 'starred' && !starredDrive().length)));
+  $('#layout-seg').hidden = hideLayout || (!UI.q && (v === 'missing' || (v === 'starred' && !starredDrive().length && !starredPhotos().length)));
   $$('#layout-seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === UI.layout));
 }
 
@@ -1324,17 +1349,18 @@ function marks(x, noStar) {
 function folderMeta(f) {
   const k = kids(f.id).filter(live), n = k.length, sz = folderSize(f.id);
   const last = Math.max(f.modified || 0, ...k.map((x) => x.modified || 0));
-  return [n ? plural(n, 'item') : 'Empty', sz ? fmtSize(sz) : '', last ? fmtDate(last) : ''].filter(Boolean).join(' · ');
+  return [n ? plural(n, 'item') : 'Empty', sz ? fmtSize(sz) : ''].filter(Boolean).join(' · ');
 }
+function folderMetaFull(f) { const k = kids(f.id).filter(live); const last = Math.max(f.modified || 0, ...k.map((x) => x.modified || 0)); return [folderMeta(f), last ? 'Changed ' + fmtDate(last) : ''].filter(Boolean).join(' · '); }
 function folderCard(f) {
   return `<div class="fcard ${mine(f) && f.starred ? 'starred' : ''}" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} aria-label="Folder ${esc(f.name)}"><button class="hit" aria-label="Open folder ${esc(f.name)}"></button>
-    ${folderIc(f.color)}<span class="nm-w"><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><small class="fmeta">${folderMeta(f)}</small></span>${marks(f, true)}${mine(f) ? `<span class="fc-acts">${shareBtn(f.id, f.name)}${starBtn(f.id, f.starred, f.name)}</span>` : ''}
+    ${folderIc(f.color)}<span class="nm-w"><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><small class="fmeta" title="${esc(folderMetaFull(f))}">${folderMeta(f)}</small></span><span class="tile-marks">${marks(f)}</span>
     <button class="icon-btn sm" data-act="more" data-id="${f.id}" aria-label="More actions for ${esc(f.name)}">${ic('more')}</button></div>`;
 }
 function fileCard(x, sub) {
   return `<div class="card" data-open="${x.id}" data-ctx="${x.id}" ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''} aria-label="${esc(x.name)}"><button class="hit" aria-label="Open ${esc(x.name)}"></button>
-    <div class="thumb">${thumbHtml(x)}${mine(x) ? `<div class="tile-acts">${shareBtn(x.id, x.name, 'share-item', 'below')}${starBtn(x.id, x.starred, x.name, 'star', 'below')}</div>` : ''}</div>
-    <div class="card-b"><div class="t"><b title="${esc(x.name)}">${esc(displayName(x))}</b><span>${sub || (fmtDate(x.modified) + ' · ' + fmtSize(x.size))}</span></div>${marks(x, true)}
+    <div class="thumb">${thumbHtml(x)}</div>
+    <div class="card-b"><div class="t"><b title="${esc(x.name)}">${nameBreaks(displayName(x))}</b><span>${sub || (fmtDate(x.modified) + ' · ' + fmtSize(x.size))}</span></div><span class="tile-marks">${marks(x)}</span>
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div></div>`;
 }
 function listRow(x, opts = {}) {
@@ -1405,11 +1431,11 @@ function listPage(title, list, o) {
 const starredDrive = () => all().filter((x) => x.starred && mine(x) && live(x));
 const starredPhotos = () => photos().filter((x) => x.starred);
 function starredView() {
-  const d = sorted(starredDrive()), p = starredPhotos();
-  const head = `<div class="page-head"><div class="grow"><h1>Starred</h1><div class="sub">${[d.length ? `${plural(d.length, 'item')} in Drive` : '', p.length ? `${countLabel(p)} in Photos` : ''].filter(Boolean).join(' · ') || 'Drive and Photos'}</div></div>${d.length ? sortBtn() : ''}</div>`;
+  const d = sorted(starredDrive()), p = sorted(starredPhotos());
+  const head = `<div class="page-head"><div class="grow"><h1>Starred</h1><div class="sub">${[d.length ? `${plural(d.length, 'item')} in Drive` : '', p.length ? `${countLabel(p)} in Photos` : ''].filter(Boolean).join(' · ') || 'Drive and Photos'}</div></div>${d.length || p.length ? sortBtn() : ''}</div>`;
   if (!d.length && !p.length) return head + emptyHtml('star', 'Nothing starred yet', 'Star a file, folder or photo to find it here quickly.');
   return head + (d.length ? `<div class="sec-h lib-h">Drive <em>${d.length}</em></div>${itemsBlock(d, { where: true, noHeads: true, sub: (x) => esc(pathOf(x)) })}` : '')
-    + (p.length ? `<div class="sec-h lib-h">Photos <em>${p.length}</em></div><div class="pgrid">${p.map((x, i) => photoTile(x, i, true)).join('')}</div>` : '');
+    + (p.length ? `<div class="sec-h lib-h">Photos <em>${p.length}</em></div>${UI.layout === 'list' ? `<div class="list">${listHead('Location')}${p.map((x) => listRow(x, { where: true })).join('')}</div>` : `<div class="pgrid">${p.map((x, i) => photoTile(x, i, true)).join('')}</div>`}` : '');
 }
 // Recent covers both libraries: the latest files from Drive and Photos, each with where it lives
 const recentList = () => every().filter((x) => x.type === 'file' && mine(x) && live(x) && !isCompanion(x)).sort((a, b) => b.modified - a.modified).slice(0, 60);
@@ -1427,12 +1453,14 @@ function recentView() {
 function missingView(r) {
   const t = { folder: 'This folder isn’t available', album: 'This album isn’t available', page: 'Page not found' }[r.what] || 'Page not found';
   const sub = r.what === 'page' ? 'Shelf doesn’t have a page at this address.' : 'It may have been deleted or moved to Trash.';
-  return `<div class="page-head"><div class="grow"><h1>${t}</h1></div></div><div class="empty-line">${sub} <button class="link-btn" data-go="${r.what === 'album' ? '#/photos/albums' : '#/drive'}">${r.what === 'album' ? 'Go to Albums' : 'Go to My Drive'}</button></div>`;
+  return emptyHtml(r.what === 'album' ? 'album' : r.what === 'folder' ? 'drive' : 'search', t, sub, `<button class="btn primary" data-go="${r.what === 'album' ? '#/photos/albums' : '#/drive'}">${r.what === 'album' ? 'Go to Albums' : 'Go to My Drive'}</button>`, 'es-page');
 }
 function trashView() {
   const list = sorted(trashList());
-  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">Restore items, or delete them forever</div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
-  if (!list.length) return head + emptyHtml('trash', 'Trash is empty', 'Deleted files and folders wait here until you delete them forever.');
+  const days = Number(CFG.trashDays) || 0;
+  const rule = days ? `Items are deleted forever after ${days} days in Trash` : 'Items stay until you delete them forever. Auto-delete is off';
+  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">${rule} · <button class="link-btn" data-act="settings" data-sec="storage">${days ? 'Change' : 'Turn on'}</button></div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
+  if (!list.length) return head + emptyHtml('trash', 'Trash is empty', days ? `Deleted files and folders wait here for ${days} days, then they’re deleted forever.` : 'Deleted files and folders wait here until you delete them forever.');
   const h = (key, label) => `<button data-act="sort" data-k="${key}" class="${UI.sort.key === key ? 'on' : ''}">${label}${UI.sort.key === key ? ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs') : ''}</button>`;
   return head + `<div class="list trash"><div class="lhead">${h('name', 'Name')}${h('date', 'Deleted')}${h('size', 'Size')}<span></span></div>${list.map((x) => `
     <div class="lrow" data-ctx="${x.id}"><div class="n">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>Deleted ${fmtDate(x.trashedAt || x.modified)} · from ${esc(x.lib === 'photos' ? 'Photos' : x.parent === 'root' ? 'My Drive' : (it(x.parent) || {}).name || 'My Drive')}</small></span></div>
@@ -1526,9 +1554,10 @@ function albumTile(a) {
   const ps = a.photos.map(it).filter((x) => x && live(x) && !isCompanion(x)); const own = ownAlbum(a);
   const sub = own ? `${countLabel(ps)}${sharedOut(a) ? ` · ${shareBadge(a, true)}` : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
   const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
-  const acts = own ? `<div class="tile-acts">${shareBtn(a.id, a.name, 'album-share', 'below')}${starBtn(a.id, a.starred, a.name, 'album-star', 'below')}</div>` : '';
-  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" aria-label="Album ${esc(a.name)}"><button class="hit" aria-label="Open album ${esc(a.name)}"></button>${cover}${acts}
-    <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
+  // Same footer as every other tile: name and details, the star when it's starred, and an always-visible "…" (no hover-only buttons)
+  const mark = own && a.starred ? `<span class="tile-marks">${ic('star', 'star-ic filled')}</span>` : '';
+  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" aria-label="Album ${esc(a.name)}"><button class="hit" aria-label="Open album ${esc(a.name)}"></button>${cover}
+    <div class="album-b"><div class="t"><b title="${esc(a.name)}">${nameBreaks(a.name)}</b><span>${sub}</span></div>${mark}<button class="icon-btn sm" data-act="album-menu" data-id="${a.id}" aria-label="More actions for album ${esc(a.name)}">${ic('more')}</button></div></div>`;
 }
 function photosView(r) {
   const tabs = `<div class="seg ptabs" role="tablist" aria-label="Photos">${[['library', 'Library', 'photos'], ['favorites', 'Starred', 'star'], ['albums', 'Albums', 'album']].map(([k, l, icn]) => { const on = r.tab === k || (k === 'albums' && r.tab === 'album'); return `<button class="${on ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + (k === 'favorites' ? 'starred' : k)}" role="tab" aria-selected="${on}">${ic(icn)}<span>${l}</span></button>`; }).join('')}</div>`;
@@ -1537,7 +1566,7 @@ function photosView(r) {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;
     const minez = S.albums.filter(ownAlbum), others = S.albums.filter((a) => !ownAlbum(a));
     return head + `<div class="agrid">
-      <div class="album new" data-act="new-album"><button class="hit" aria-label="New album"></button><div class="cover">${ic('plus', 'lg')}</div><b>New album</b><span>Group photos together</span></div>
+      <div class="album new" data-act="new-album"><button class="hit" aria-label="New album"></button><div class="cover">${ic('plus', 'lg')}</div><div class="album-b"><div class="t"><b>New album</b><span>Group photos together</span></div></div></div>
       ${minez.map(albumTile).join('')}
     </div>${others.length ? `<div class="sec-h" style="margin-top:28px">Shared with you</div><div class="agrid">${others.map(albumTile).join('')}</div>` : ''}`;
   }
@@ -1649,7 +1678,12 @@ function openMenu(at, items, opts = {}) {
   let y = r.bottom + 4, up = false;
   if (y + mh > vh - 8) { if (r.top - mh - 4 >= 8) { y = r.top - mh - 4; up = true; } else y = Math.max(8, vh - 8 - mh); }
   // Daylight's account menu: beside the sidebar (never over its rows), bottom-aligned with the trigger
-  if (opts.beside && side && innerWidth > 860) { const sb = col.getBoundingClientRect(); x = Math.min(sb.right + 8, innerWidth - mw - 8); y = Math.max(8, Math.min(r.bottom - mh, vh - mh - 8)); up = true; }
+  // The account menu opens attached to the profile row: straight above it and as wide as it (beside the collapsed rail)
+  if (opts.beside && side && innerWidth > 860) {
+    if (document.documentElement.classList.contains('side-rail')) { const sb = col.getBoundingClientRect(); x = Math.min(sb.right + 8, innerWidth - mw - 8); y = Math.max(8, Math.min(r.bottom - mh, vh - mh - 8)); }
+    else { m.style.maxWidth = 'none'; m.style.width = Math.round(r.width) + 'px'; x = r.left; y = Math.max(8, r.top - m.offsetHeight - 6); }
+    up = true;
+  }
   if (opts.appsAt && side && innerWidth > 860 && document.documentElement.classList.contains('side-rail')) { x = Math.min(col.getBoundingClientRect().right + 8, innerWidth - mw - 8); y = Math.max(8, r.top); up = false; }
   m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(y) + 'px';
   // Grow out of the trigger
@@ -1727,7 +1761,7 @@ function openFile(id) {
   if (UI.q) ctx = SEARCH_IDS.map(it).filter((y) => live(y) && y.type === 'file');
   else if (r.view === 'drive') ctx = sorted(kids(r.id).filter((y) => live(y) && y.type === 'file'));
   else if (r.view === 'shared') ctx = sorted(all().filter((y) => y.sharedWithMe && live(y) && y.type === 'file'));
-  else if (r.view === 'starred') ctx = sorted(starredDrive().filter((y) => y.type === 'file'));
+  else if (r.view === 'starred') ctx = x.lib === 'photos' ? sorted(starredPhotos()) : sorted(starredDrive().filter((y) => y.type === 'file'));
   else if (r.view === 'recent') ctx = sorted(recentList());
   else ctx = [x];
   if (!ctx.includes(x)) ctx = [x];
@@ -2259,13 +2293,16 @@ function renameAlbum(a) {
 function addPhotosDialog(aid) {
   const a = albumOf(aid); const pick = new Set();
   const list = photos();
-  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: list.length ? `<p>Select photos from your library.</p><div class="pgrid pick-grid">${list.map((x) => `<div class="ph ${a.photos.includes(x.id) ? 'on in-album' : ''}" data-p="${x.id}" ${a.photos.includes(x.id) ? 'aria-disabled="true"' : ''} role="button" tabindex="0">${x.kind === 'video' ? vthumb(x) + `${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="lazy" decoding="async">`}${fbTile(x)}<span class="pick">${ic('check')}</span></div>`).join('')}</div>` : '<p>Your Photos library is empty. Upload photos straight into this album instead.</p>',
+  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: list.length ? `<p>Select photos from your library.</p><div class="pgrid pick-grid" role="group" aria-label="Photos in your library">${list.map((x) => { const inA = a.photos.includes(x.id); const lbl = `${x.kind === 'video' ? 'Video' : 'Photo'} ${x.name}, ${fmtDate(x.modified)}${inA ? ', already in this album' : ''}`; return `<div class="ph ${inA ? 'in-album' : ''}" data-p="${x.id}" role="checkbox" aria-checked="false" ${inA ? 'aria-disabled="true" tabindex="-1"' : 'tabindex="0"'} aria-label="${esc(lbl)}" title="${esc(lbl)}">${x.kind === 'video' ? vthumb(x) + `${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="lazy" decoding="async">`}${fbTile(x)}${inA ? `<span class="in-tag">${ic('check', 'xs')}In album</span>` : `<span class="pick">${ic('check')}</span>`}</div>`; }).join('')}</div>` : '<p>Your Photos library is empty. Upload photos straight into this album instead.</p>',
     foot: `<button class="btn ghost" data-upl>${ic('upload')}Upload new</button><span class="note" id="ap-n">${list.length ? 'Nothing selected' : ''}</span><button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Add</button>`,
     onMount: (d, close) => {
       d.querySelector('[data-upl]').onclick = () => { close(); pickPhotos(aid); };
       if (!list.length) return;
       const ok = d.querySelector('[data-ok]'), n = d.querySelector('#ap-n');
-      d.querySelector('.pgrid').onclick = (e) => { const t = e.target.closest('[data-p]'); if (!t || t.getAttribute('aria-disabled')) return; const id = t.dataset.p; pick.has(id) ? pick.delete(id) : pick.add(id); t.classList.toggle('on'); ok.disabled = !pick.size; ok.textContent = pick.size ? `Add ${pick.size}` : 'Add'; n.textContent = pick.size ? `${pick.size} selected` : 'Nothing selected'; };
+      const grid = d.querySelector('.pgrid');
+      const flip = (t) => { if (!t || t.getAttribute('aria-disabled')) return; const id = t.dataset.p; pick.has(id) ? pick.delete(id) : pick.add(id); t.classList.toggle('on', pick.has(id)); t.setAttribute('aria-checked', pick.has(id)); ok.disabled = !pick.size; ok.textContent = pick.size ? `Add ${pick.size}` : 'Add'; n.textContent = pick.size ? `${pick.size} selected` : 'Nothing selected'; };
+      grid.onclick = (e) => flip(e.target.closest('[data-p]'));
+      grid.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { const t = e.target.closest('[data-p]'); if (t) { e.preventDefault(); flip(t); } } };
       ok.onclick = () => { close(); addToAlbum(aid, [...pick]); };
     } });
 }
@@ -2663,12 +2700,13 @@ const isDirty = () => !!DRAFT && (JSON.stringify(DRAFT.cfg) !== JSON.stringify(C
 function openSettings(sec = 'general') {
   closeMenu();
   if (SET) { SET.sec = sec; return drawSettings(); }
+  if (!SECTIONS.some((x) => x[0] === sec)) sec = 'general';
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
   const wrap = document.createElement('div');
   wrap.innerHTML = `<div class="scrim"></div><div class="settings" role="dialog" aria-modal="true" aria-label="Settings"><nav class="settings-rail"></nav><div class="settings-pane"></div><button class="icon-btn settings-close" aria-label="Close settings">${ic('x')}</button></div>`;
   wrap.style.cssText = `position:relative;z-index:${100 + layers.length}`;
   $('#layer').appendChild(wrap);
-  const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); };
+  const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); noteSettingsHash(null); };
   const close = () => {
     if (!isDirty()) return shut();
     openDialog({ title: 'Discard unsaved changes?', body: '<p>You changed settings without saving them.</p>',
@@ -2677,7 +2715,7 @@ function openSettings(sec = 'general') {
   };
   layers.push({ close, el: wrap, settings: true });
   wrap.querySelector('.scrim').onclick = close; wrap.querySelector('.settings-close').onclick = close;
-  SET = { wrap, sec, close };
+  SET = { wrap, sec, close, base: hashBase() };
   wrap.querySelector('.settings-rail').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) { SET.sec = b.dataset.sec; drawSettings(); } };
   const pane = wrap.querySelector('.settings-pane');
   pane.addEventListener('click', settingsClick);
@@ -2694,6 +2732,15 @@ function saveBar() {
   const note = noName ? 'Enter a display name to save' : 'Unsaved changes';
   return `<div class="set-bar pill${d ? ' dirty in' : ''}${noName ? ' bad' : ''}" ${d ? '' : 'hidden'} role="region" aria-label="Unsaved changes"><span class="sb-note">${note}</span><button class="btn sm ghost" data-s="discard">Discard</button><button class="btn sm primary" data-s="save" ${noName ? 'disabled' : ''}>Save changes</button></div>`;
 }
+// The same confirmation in every section: the Save pill stays where it was for a moment and says it saved
+let savedT = 0;
+function flashSaved(synced) {
+  const b = SET && SET.wrap.querySelector('.set-bar'); if (!b) return;
+  clearTimeout(savedT);
+  b.hidden = false; b.className = 'set-bar pill in saved'; b.setAttribute('role', 'status');
+  b.innerHTML = `${ic('check', 'sm')}<span class="sb-note">${synced ? 'Settings saved' : 'Saved on this device. Shelf syncs it when you’re back online'}</span>`;
+  savedT = setTimeout(() => { if (SET && !isDirty()) syncBar(); }, 1800);
+}
 function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
 function drawSettings() {
   const { wrap, sec } = SET;
@@ -2701,6 +2748,7 @@ function drawSettings() {
   const pane = wrap.querySelector('.settings-pane');
   const same = pane.dataset.sec === sec, keep = same ? pane.scrollTop : 0;
   pane.dataset.sec = sec;
+  noteSettingsHash(sec);
   // Switching sections: the new one eases in from the top; redrawing the same section keeps its place with no motion
   pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, security: setSecurity, about: setAbout })[sec]()}</div>${saveBar()}`;
   pane.scrollTop = keep;
@@ -2728,8 +2776,8 @@ async function saveSettings() {
   const synced = await pushSettings(); // saved to your account, so every device you sign in on gets it
   viewJson = JSON.stringify(viewSnap());
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
-  renderSide(); if (pageChanged) renderContent(); if (SET) drawSettings();
-  toast(synced ? 'Settings saved' : 'Saved here. Shelf will sync it to your account when it’s back online');
+  renderSide(); if (pageChanged) renderContent(); if (SET) { drawSettings(); flashSaved(synced); }
+  else toast(synced ? 'Settings saved' : 'Saved here. Shelf will sync it to your account when it’s back online');
   return true;
 }
 function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); toast('Changes discarded'); }
@@ -2745,6 +2793,20 @@ function setGeneral() {
     <div class="set-row"><div class="k"><b>Show file extensions</b><span>Like .pdf and .jpg after file names</span></div>${tog('showExtensions', c.showExtensions)}</div>
     <div class="set-row"><div class="k"><b>Confirm before deleting forever</b><span>Ask first when you delete from Trash</span></div>${tog('confirmForever', c.confirmForever)}</div></div>`;
 }
+// What the storage total is made of, by where it lives, so the sidebar total and the folder sizes add up:
+// Drive (live files), Photos (incl. Live Photo motion files), Trash, and whatever the server counts beyond those.
+function libBytes() {
+  const mineFiles = every().filter((x) => mine(x) && x.type === 'file');
+  const sum = (f) => mineFiles.filter(f).reduce((a, x) => a + (x.size || 0), 0);
+  const drive = sum((x) => x.lib !== 'photos' && live(x)), photos = sum((x) => x.lib === 'photos' && live(x)), trash = sum((x) => !live(x));
+  const other = Math.max(0, used() - drive - photos - trash);
+  return { drive, photos, trash, other: other > used() * 0.005 ? other : 0 };
+}
+function storageSplitLabel() {
+  if (!UI.loaded) return 'Storage';
+  const l = libBytes();
+  return ['Drive ' + fmtSize(l.drive), 'Photos ' + fmtSize(l.photos), l.trash ? 'Trash ' + fmtSize(l.trash) : '', l.other ? 'Other ' + fmtSize(l.other) : ''].filter(Boolean).join(' · ');
+}
 function breakdown() {
   // Fixed, clearly different hues (not the accent, which can be any color, even white)
   const cats = [['Photos', '#4C8DFF', (x) => asPhoto(x)], ['Videos', '#A58BEF', (x) => x.kind === 'video' && !isClip(x)], ['Documents', '#E0AE57', (x) => ['pdf', 'doc', 'sheet', 'slides', 'text'].includes(x.kind)], ['Music', '#4DBDB3', (x) => x.kind === 'audio'], ['Other', 'var(--ink3)', () => true]];
@@ -2755,11 +2817,15 @@ function setStorage() {
   const u = used(); const b = breakdown();
   const trashSize = all().filter((x) => x.trashed && mine(x)).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0);
   // Both libraries, by real size (Live Photo motion files are part of their photo, so they're left out)
-  const big = every().filter((x) => mine(x) && x.type === 'file' && live(x) && !isCompanion(x)).sort((a, c) => c.size - a.size).slice(0, 8);
+  const big = every().filter((x) => mine(x) && x.type === 'file' && live(x) && !isCompanion(x)).sort((a, c) => c.size - a.size).slice(0, 5);
   return `<h2>Storage</h2><p class="lede">Everything you own counts, including Trash and files other people add to folders you own.</p>
   <div class="set-group"><div class="storage-num"><b>${fmtSize(u)}</b><span>of 15 GB used · ${Math.min(100, u / QUOTA * 100).toFixed(0)}%</span></div>
     <div class="big-meter">${b.filter((x) => x.s).map((x) => `<i style="width:${(x.s / QUOTA * 100).toFixed(2)}%;background:${x.c}" title="${x.n}: ${fmtSize(x.s)}"></i>`).join('')}</div>
-    <div class="legend">${b.map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
+    <div class="legend">${b.filter((x) => x.s).map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
+  <div class="set-group"><div class="set-group-title">Where it is</div>${(() => { const l = libBytes(); return [
+    ['drive', 'Drive', 'Files and folders in My Drive', l.drive, '#/drive'], ['photos', 'Photos', 'Photos and videos, with Live Photo motion', l.photos, '#/photos'],
+    ['trash', 'Trash', 'Still counts until it’s deleted forever', l.trash, '#/trash'], l.other ? ['disk', 'Other', 'Thumbnails and uploads that didn’t finish, counted by the server', l.other, ''] : null,
+  ].filter(Boolean).map(([icn, n, sub, v, href]) => `<div class="set-row">${ic(icn, 'fi')}<div class="k"><b>${n}</b><span>${sub}</span></div><span class="v num">${fmtSize(v)}</span>${href ? `<button class="btn sm ghost" data-s="go" data-href="${href}">Open</button>` : '<span class="btn-slot"></span>'}</div>`).join(''); })()}</div>
   <div class="set-group"><div class="set-group-title">Largest files</div>
     ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell" title="${esc(x.name)}">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${x.lib === 'photos' ? 'Photos' : 'Drive · ' + esc(pathOf(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
   <div class="set-group"><div class="set-group-title">Trash</div><div class="set-row"><div class="k"><b>In Trash now</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashList().length ? '' : 'disabled'}>Empty trash</button></div>
@@ -2881,17 +2947,19 @@ function setAppearance() {
 // Counts straight from your data: Drive files (and folders), Photos items (photos and videos; Live Photo motion is
 // part of its photo), and the storage the server counts.
 function libCounts() {
-  const d = all().filter((x) => mine(x) && live(x)), files = d.filter((x) => x.type === 'file').length, folders = d.filter((x) => x.type === 'folder').length;
+  // Counted the way you browse: everything reachable from My Drive (so the numbers match the folders you open)
+  let files = 0, folders = 0; const walk = (id) => kids(id).filter(live).forEach((x) => { if (x.type === 'folder') { folders++; walk(x.id); } else files++; }); walk('root');
   const ps = photos(), v = ps.filter((x) => x.kind === 'video').length;
   return { files, folders, photos: ps.length - v, videos: v, items: ps.length };
 }
 const dlName = (n) => String(n || 'file').replace(/[\/\\]/g, '_'); // names may hold "/", a saved file's can't
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+// The version is the app's release number (app.js?v=N in index.html, bumped by every release), plus the commit and
+// date when the deploy wrote build.js
 function buildLabel() {
-  const b = window.SHELF_BUILD;
-  if (!b || !b.sha) return 'Development build';
-  const d = b.date ? new Date(b.date + 'T12:00:00Z') : null;
-  return `Build ${esc(b.sha)}${d && !isNaN(d) ? ' · ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}`;
+  const sc = document.querySelector('script[src*="app.js"]'), m = sc && /[?&]v=(\d+)/.exec(sc.getAttribute('src'));
+  const b = window.SHELF_BUILD, d = b && b.date ? new Date(b.date + 'T12:00:00Z') : null;
+  return [`Version ${m ? '1.' + m[1] : '1'}`, b && b.sha ? esc(b.sha) : '', d && !isNaN(d) ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''].filter(Boolean).join(' · ');
 }
 function setAbout() {
   const c = libCounts();
@@ -2912,10 +2980,10 @@ function setAbout() {
 function setSecurity() {
   return `<h2>Security</h2><p class="lede">How you sign in, and where you’re signed in.</p>
   <div class="set-group"><div class="set-group-title">Sessions</div>
-    <div class="set-row"><div class="k"><b>This device</b><span>${esc(deviceLabel())} · signed in as ${esc(S.me.email)}</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
-    <div class="set-row"><div class="k"><b>Other devices</b><span>Sign out every other browser and device where you’re signed in to Shelf. This one stays signed in.</span></div><button class="btn sm danger" data-s="signout-others">Sign out others</button></div></div>
+    <div class="set-row"><div class="k"><b>This device</b><span>${esc(deviceLabel())} · signed in as ${esc(S.me.email)}</span></div><button class="btn sm danger" data-s="signout">${ic('signout')}Log out</button></div>
+    <div class="set-row"><div class="k"><b>Other devices</b><span>Log out every other browser and device. This one stays signed in.</span></div><button class="btn sm danger" data-s="signout-others">${ic('signout')}Log out others</button></div></div>
   <div class="set-group"><div class="set-group-title">Sign-in</div>
-    <div class="set-row"><div class="k"><b>Password</b><span>Choose a new password for ${esc(S.me.email)}</span></div><button class="btn sm" data-s="password">${ic('key')}Change password</button></div>
+    <div class="set-row"><div class="k"><b>Password</b><span>The password you sign in with</span></div><button class="btn sm" data-s="password">${ic('key')}Change password</button></div>
     <div class="set-row"><div class="k"><b>Passkeys</b><span>Not available yet: Shelf’s sign-in service doesn’t support passkeys for this account type.</span></div></div></div>
   <div class="set-group"><div class="set-group-title">AI access</div>
     <div class="set-row"><div class="k"><b>Connections</b><span>Assistants that can reach your Drive, and what each one can do</span></div><button class="btn sm" data-sec-go="connections">Review</button></div></div>`;
@@ -2976,8 +3044,11 @@ const contrast = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(
 // stand-in wherever it would otherwise disappear: selected pills, the storage meter, switches, swatch rings.
 function applyAccent(hex) {
   const r = document.documentElement.style, light = document.documentElement.dataset.theme === 'light';
-  r.setProperty('--accent', hex); r.setProperty('--on-accent', onAccent(hex));
   const low = Math.min(contrast(hex, light ? '#F6F5F1' : '#121212'), contrast(hex, light ? '#FFFEFA' : '#1E1E1E')) < 1.6;
+  // An accent that disappears on this theme's background (white on Light, near-black on Dark) is drawn in the text
+  // color instead, so primary buttons, switches and checks stay one readable style everywhere
+  const eff = low ? (light ? '#191817' : '#EDEDED') : hex;
+  r.setProperty('--accent', eff); r.setProperty('--on-accent', onAccent(eff));
   document.documentElement.dataset.accent = low ? 'low' : 'ok';
 }
 function applyTheme(t) {
@@ -3022,6 +3093,7 @@ function settingsClick(e) {
   else if (a === 'avatar-remove') removeAvatar();
   else if (a === 'discard') discardSettings();
   else if (a === 'show') { SET.close(); if (!SET) { if (x.lib === 'photos') { go('#/photos'); setTimeout(() => openViewer(photos().map((y) => y.id), Math.max(0, photos().findIndex((y) => y.id === x.id))), 60); } else { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); } } }
+  else if (a === 'go') { const h = t.dataset.href; SET.close(); if (!SET) go(h); }
   else if (a === 'trash') { trash(x.id); drawSettings(); }
   else if (a === 'empty') emptyTrash(() => SET && drawSettings());
   else if (a === 'share') shareDialog(x.id);
@@ -3044,7 +3116,7 @@ function settingsClick(e) {
     } });
   }
   else if (a === 'export-all') exportAll(t);
-  else if (a === 'signout-others') confirmDialog({ title: 'Sign out other devices?', text: 'Every other browser and device signed in to Shelf will be signed out. This device stays signed in.', ok: 'Sign out others', run: async () => { try { const { error } = await sb.auth.signOut({ scope: 'others' }); if (error) throw error; toast('Signed out of your other devices'); } catch (er) { fail(er, 'Couldn’t sign out other devices'); } } });
+  else if (a === 'signout-others') confirmDialog({ title: 'Log out other devices?', text: 'Every other browser and device signed in to Shelf will be logged out. This device stays signed in.', ok: 'Log out others', run: async () => { try { const { error } = await sb.auth.signOut({ scope: 'others' }); if (error) throw error; toast('Logged out of your other devices'); } catch (er) { fail(er, 'Couldn’t log out other devices'); } } });
   else if (a === 'password') passwordDialog();
   else if (a === 'ai-more') { CONN.more = true; drawSettings(); }
   else if (a === 'ai-scope') scopeMenu(t);
@@ -3286,7 +3358,7 @@ document.addEventListener('click', (e) => {
   if (ph) {
     const id = ph.dataset.photo;
     if (selecting() && ph.querySelector('.pick')) return toggleSel(id);
-    const list = UI.route.view === 'starred' ? starredPhotos() : photoList(UI.route); return openViewer(list.map((x) => x.id), list.findIndex((x) => x.id === id), { album: UI.route.tab === 'album' ? UI.route.album : null });
+    const list = UI.route.view === 'starred' ? sorted(starredPhotos()) : photoList(UI.route); return openViewer(list.map((x) => x.id), list.findIndex((x) => x.id === id), { album: UI.route.tab === 'album' ? UI.route.album : null });
   }
   const o = e.target.closest('[data-open]');
   if (o) openItem(o.dataset.open);
@@ -3561,6 +3633,7 @@ async function enterApp(user) {
   }
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
+  if (hashSettings() && !SET) openSettings(hashSettings());
   startLive(); startProfileSync();
   setTimeout(autoEmptyTrash, 3000);
   loadBanner();

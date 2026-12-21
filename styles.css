@@ -1697,7 +1697,6 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 .set-bar.pill { background: var(--menu-bg); box-shadow: inset 0 0 0 1px var(--menu-line), var(--shadow-pop); }
 /* The folder-color row keeps a 30px target per swatch inside a content-sized menu */
 .mswatch { grid-template-columns: repeat(8, 30px); padding: 2px 6px 6px; }
-=======
 /* Empty states (Dec 20): Daylight's .empty-state (badge 52px r16, title 15/600, sub 13 muted, max 340px), centered in the page */
 .es { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 56px 24px; margin: auto 0; min-height: min(420px, 60vh); color: var(--ink2); flex-shrink: 0; }
 .es-badge { width: 52px; height: 52px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); display: grid; place-items: center; color: var(--ink3); margin-bottom: 6px; }
@@ -1763,3 +1762,130 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 .menu .mapp .ml span { font-size: 12px; color: var(--ink2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu .mapp .mck { margin-left: auto; color: var(--ink); }
 @media (min-width: 861px) { :root.side-rail #side .app-chev { display: none; } :root.side-rail #side .app-switch { padding: 2px; margin: 0; } }
+
+/* ==============================================================================================
+   Evenness pass (Dec 21, Joey's signed-in review). One tile system, actions you can see (and tap), centered empty
+   states, an attached account menu, a readable rail, and a Settings dialog that fits its content.
+   Later blocks win, so this sits last.
+   ============================================================================================== */
+
+/* ---- One tile system: every grid uses the same column size, so folders, files, albums and photos line up ---- */
+:root { --tile-gap: 14px; }
+.fgrid, .cgrid, .agrid { grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb), 100%), 1fr)); gap: var(--tile-gap); }
+.agrid { row-gap: 18px; }
+.pgrid { grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb), 100%), 1fr)); gap: 4px; }
+.pgrid > .ph { content-visibility: visible; contain-intrinsic-size: none; }
+@media (min-width: 1500px) { .pgrid { grid-template-columns: repeat(auto-fill, minmax(var(--thumb), 1fr)); } }
+@media (max-width: 860px) {
+  .fgrid, .cgrid, .agrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .agrid { row-gap: 14px; }
+  .pgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+  body.compact .pgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 600px) and (max-width: 860px) { .fgrid, .cgrid, .agrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.pick-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)) !important; gap: 4px; }
+
+/* Folder cards: the same width as file cards, the full name line (no hover buttons squeezing it) */
+.fcard { height: 60px; padding: 0 4px 0 14px; gap: 12px; }
+.fcard .nm-w { flex: 1; min-width: 0; }
+.fcard .tile-marks { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--ink3); }
+.fcard .tile-marks:empty { display: none; }
+.fcard > .icon-btn { flex: none; }
+
+/* File cards: two lines for the name, broken between words, the same height on every card */
+.card-b { align-items: flex-start; padding: 9px 4px 10px 12px; gap: 6px; }
+.card-b .t b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; word-break: normal; height: 2.7em; line-height: 1.35; }
+.card-b .t span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-b .tile-marks { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-top: 2px; color: var(--ink3); }
+.card-b .tile-marks:empty { display: none; }
+.card-b > .icon-btn { margin-top: -4px; flex: none; }
+.tile-marks .star-ic { color: var(--star); width: 14px; height: 14px; }
+
+/* Album tiles: the same footer as file cards: name, details, the star when starred, an always-visible "…" */
+.album { display: flex; flex-direction: column; }
+.album .cover { width: 100%; }
+.album-b { display: flex; align-items: flex-start; gap: 6px; margin-top: 8px; min-width: 0; }
+.album-b .t { flex: 1; min-width: 0; }
+.album-b .t b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; margin: 0; font-size: 14px; font-weight: 500; line-height: 1.35; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+.album-b .t span { display: block; font-size: 12.5px; line-height: 1.4; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.album-b .tile-marks { display: inline-flex; margin-top: 3px; }
+.album-b > .icon-btn { margin: -4px -4px 0 0; flex: none; }
+.album.new .album-b { padding-right: 28px; }
+.album:hover, .album:focus-within { transform: none; }
+/* No more floating hover buttons on any tile (share and star live in the "…" menu and the right-click menu) */
+.tile-acts, .fc-acts { display: none !important; }
+
+/* Selected photo: the picture keeps its size; a ring in the accent and a filled check sit on top of it */
+.ph.on, :root[data-accent="low"] .ph.on { box-shadow: none; outline: 3px solid var(--accent); outline-offset: -3px; }
+.ph.on img, .ph.on video, .pgrid.selecting .ph.on:hover img, .pgrid.selecting .ph:hover img { transform: none; border-radius: 0; }
+.ph.on::after { opacity: 1; background: linear-gradient(to bottom, rgba(0,0,0,.28), transparent 34%); }
+.ph.on .pick { background: var(--accent); border-color: var(--accent); }
+.ph .pick .svg, .ph.on .pick .svg { color: var(--on-accent); }
+.ph .pick .svg { color: #fff; }
+.ph.on .pick .svg { color: var(--on-accent); }
+
+/* Photo picker (Add photos): photos already in the album are clearly not choosable */
+.pick-grid .ph.in-album { opacity: 1; cursor: not-allowed; }
+.pick-grid .ph.in-album > img, .pick-grid .ph.in-album > video { filter: grayscale(.6) brightness(.45); }
+.pick-grid .ph.in-album::after { display: none; }
+.pick-grid .ph .in-tag { position: absolute; left: 6px; bottom: 6px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px 0 6px; border-radius: var(--pill); background: rgba(18,18,18,.78); color: #EDEDED; font-size: 11.5px; font-weight: 550; }
+.pick-grid .ph .in-tag .svg { width: 12px; height: 12px; stroke-width: 2.5; }
+.pick-grid .ph:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pick-grid .ph.on { outline: 3px solid var(--accent); outline-offset: -3px; }
+
+/* Folder icons: no color = the accent (readable form); on Light every color is darkened enough to read */
+.svg.fold { color: var(--fc, var(--accent-ink)); }
+:root[data-theme="light"] .svg.fold { color: color-mix(in srgb, var(--fc, var(--accent-ink)) 74%, #000); }
+:root[data-theme="light"] .svg.fold path { fill-opacity: .3; }
+
+/* ---- Empty states: centered in the page, the 404 page too ---- */
+.es { align-self: stretch; width: 100%; margin: auto 0; }
+.es.es-page { min-height: min(520px, 70vh); }
+
+/* ---- Disabled controls: one look everywhere: the same control, dimmed, not clickable ---- */
+.btn[disabled], .btn.primary[disabled], .btn.danger[disabled], .btn.danger.solid[disabled], .icon-btn[disabled], .btn:disabled, .icon-btn:disabled { opacity: .4; pointer-events: none; filter: saturate(.5); }
+.btn.primary[disabled], .btn.primary:disabled { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.v-nav[disabled] { opacity: .3; }
+
+/* ---- Sidebar ---- */
+/* Account menu: attached above the profile row, as wide as it; the full email shows (wraps if it must) */
+.menu.acct { width: auto; }
+.mwho .who span { white-space: normal; overflow-wrap: anywhere; }
+/* Storage: the rail keeps it (an icon with a small meter), and the tooltip splits the total by library */
+#side .side-storage .st-rail { display: none; }
+@media (min-width: 861px) {
+  :root.side-rail #side .side-row > .svg, :root.side-rail #side .create-pill > .svg { width: 22px; height: 22px; }
+  :root.side-rail #side .side-bottom .side-storage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; width: 44px; height: 46px; margin: 4px auto 0; padding: 0; border-radius: 12px; }
+  :root.side-rail #side .side-storage:hover { background: var(--side-hover); }
+  :root.side-rail #side .side-bottom .side-storage .st-text { display: none; }
+  :root.side-rail #side .side-storage .st-rail { display: grid; place-items: center; color: var(--ink2); }
+  :root.side-rail #side .side-storage .st-rail .svg { width: 20px; height: 20px; }
+  :root.side-rail #side .side-storage .meter { width: 24px; height: 3px; margin: 0; }
+}
+
+/* ---- Settings: sized to its content (no tall empty panels), never cut off at the bottom ---- */
+.settings { display: flex; height: auto; min-height: min(540px, calc(100dvh - 48px)); max-height: min(780px, calc(100dvh - 48px)); }
+.settings-rail { width: 236px; flex: none; }
+.settings-pane { flex: 1; min-width: 0; min-height: 0; }
+/* Room for the Save pill is always kept, so the dialog never grows or jumps when the pill appears */
+.settings-pane > .pane-inner { padding-bottom: 72px; }
+.settings-pane > .set-bar.pill { margin-top: -64px; }
+@media (max-width: 640px) { .settings { height: calc(100dvh - 16px - var(--sat)); max-height: none; min-height: 0; } .settings-rail { width: 62px; } }
+/* One save confirmation: the Save pill says "Settings saved" in place, in every section */
+.set-bar.pill.saved { padding: 8px 16px 8px 12px; gap: 8px; color: var(--ink); }
+.set-bar.pill.saved .svg { width: 16px; height: 16px; color: var(--ok, #3FB950); }
+.set-bar.pill.saved .sb-note { margin: 0; color: var(--ink); }
+/* Storage legend: one even row of the kinds you actually have */
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.legend span { flex: none; }
+.legend em { margin-left: 4px; }
+.set-row .v.num { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink2); font-size: 13px; white-space: nowrap; }
+.set-row .btn-slot { width: 62px; flex: none; }
+/* Rows never wrap a button under its text: the text column shrinks, the buttons keep one line */
+.set-row > .k { min-width: 0; }
+.set-row > .btn { flex: none; white-space: nowrap; }
+.about-brand .v { white-space: nowrap; }
+/* .content is a flex column: nothing in it may shrink, or a wrapped page header slides under the grid */
+.content > .page-head, .content > .fgrid, .content > .cgrid, .content > .agrid, .content > .pgrid, .content > .list, .content > .sec-h { flex-shrink: 0; }
+.crumbs .crumb { text-align: left; }
+@media (max-width: 640px) { .set-row [data-s="go"], .set-row .btn-slot { display: none; } }
