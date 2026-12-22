@@ -1293,6 +1293,7 @@ function setTitle() {
     if (AUTH) { document.title = 'Sign in · Shelf'; return; }
     const p = rawRoute(), t = storedUid() && !(p.view === 'drive' && p.id !== 'root') ? PAGE_TITLE(p) : ''; document.title = t ? `${t} · Shelf` : 'Shelf'; return;
   }
+  if (consentFor) { document.title = `Connect ${consentFor} · Shelf`; return; }
   if (SET) { document.title = 'Settings · Shelf'; return; }
   if (UI.q) { document.title = `“${UI.q}” · Search · Shelf`; return; }
   document.title = `${PAGE_TITLE(r) || 'Shelf'} · Shelf`;
@@ -3078,10 +3079,8 @@ document.addEventListener('drop', async (e) => {
 // One scrolling page with a rail, as in Daylight: the rail jumps to a section and follows the scroll.
 const SECTIONS = [['profile', 'Profile', 'user'], ['appearance', 'Appearance', 'sun'], ['general', 'General', 'gear'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['security', 'Security', 'lock'], ['about', 'About & data', 'info']];
 const SEC_DRAW = () => ({ profile: setProfile, appearance: setAppearance, general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, security: setSecurity, about: setAbout });
-// The address assistants connect to. Settings shows it by name ("Shelf MCP server") with a Copy button, never as the
-// raw backend URL on screen.
+// The address assistants connect to. Settings and the connect popup show it as text, with a Copy button.
 const MCP_URL = SB_URL + '/functions/v1/shelf-mcp'; // Daylight's MCP is /functions/v1/mcp on the same project
-const MCP_NAME = 'Shelf MCP server';
 // Long addresses wrap only after a slash or dot, never in the middle of a word
 const urlBreaks = (u) => esc(u).replace(/([/.])(?=[^/])/g, '$1<wbr>');
 let SET = null, DRAFT = null;
@@ -3258,43 +3257,49 @@ function setSharedList() {
 }
 
 // Connections (MCP) = Daylight's "AI access" pane: one row per AI with its logo and live status, how to connect,
-// and recent AI activity. Truth sources: Supabase's OAuth consents (auth.oauth.listGrants), Shelf's mcp_grants
-// (checked by the MCP function on every call) and mcp_audit. Disconnect revokes both, so access ends at once.
+// and recent AI activity. The list is shelf_mcp_grants, the rows the MCP function checks on every call, and nothing else:
+// Supabase's own consent list can come back slow or partial, and connected apps then vanished from the page.
+// Disconnect revokes the grant and the consent, so access ends at once.
 const AIS = [
   { id: 'claude', name: 'Claude', re: /claude|anthropic/i, logo: 'assets/Claude_AI_symbol.svg',
-    steps: ['Open Claude and go to Settings → Connectors.', 'Choose Add custom connector.', 'Paste the address you copied above.', 'Choose “Register automatically”.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+    steps: ['Open Claude and go to Settings → Connectors.', 'Choose Add custom connector.', 'Paste the address above.', 'Choose “Register automatically”.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
   { id: 'chatgpt', name: 'ChatGPT', re: /chatgpt|openai/i, logo: 'assets/ChatGPT-Logo.svg.webp', invert: true,
-    steps: ['In ChatGPT, create a new connector.', 'Paste the address you copied above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
-  { id: 'other', name: 'Another app', re: /(?!)/, logo: null, other: true, note: 'Any app that can add a remote MCP server with sign-in (OAuth), such as Cursor, VS Code or Claude Code',
-    steps: ['In the app, add a remote MCP server (it may be called a custom connector or MCP integration).', 'Paste the address you copied above.', 'If it asks how to sign in, choose OAuth and leave any Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+    steps: ['In ChatGPT, create a new connector.', 'Paste the address above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+  { id: 'other', name: 'Other apps', re: /(?!)/, logo: null, other: true, note: 'Muse, Cursor, VS Code, or any app that can add a remote MCP server',
+    steps: ['In the app, add a remote MCP server (it may be called a custom connector or MCP integration).', 'Paste the address above.', 'If it asks how to sign in, choose OAuth and leave any Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
 ];
 // Fetch the assistant logos early so Settings → Connections never shows empty tiles
-function preloadArt() { setTimeout(() => AIS.forEach((a) => { const im = new Image(); im.decoding = 'async'; im.src = a.logo; }), 800); }
+function preloadArt() { setTimeout(() => AIS.filter((a) => a.logo).forEach((a) => { const im = new Image(); im.decoding = 'async'; im.src = a.logo; }), 800); }
 const aiFor = (name) => AIS.find((a) => a.re.test(name || '')) || null;
-const aiTile = (ai, small, label) => ai && ai.logo ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt="" decoding="async"${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
+const aiTile = (ai, small, label) => ai && ai.logo ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt="" decoding="async"${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${ai && ai.other ? ic('plug') : esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
 const levelOf = (g) => g.can_delete ? 'Read, write and delete' : g.can_write ? 'Read and write' : 'Read only';
-const CONN = { loaded: false, loading: false, grants: [], oauth: null, log: [], err: '' };
+const CONN = { loaded: false, loading: false, grants: [], log: [], err: '' };
 async function loadConnections() {
   CONN.loading = true; CONN.err = '';
+  const seen = () => JSON.stringify([CONN.loaded, CONN.err, CONN.grants, CONN.log]), was = seen();
   try {
-    const [g, l, o] = await Promise.all([
+    const [g, l] = await Promise.all([
       q(sb.from('shelf_mcp_grants').select('client_id,client_name,can_read,can_write,can_delete,granted_at,revoked_at,last_used_at').order('granted_at', { ascending: false })),
       q(sb.from('shelf_mcp_audit').select('*').order('created_at', { ascending: false }).limit(30)),
-      (sb.auth.oauth && sb.auth.oauth.listGrants ? sb.auth.oauth.listGrants().catch((e) => ({ error: e })) : Promise.resolve({ error: 'unavailable' })),
     ]);
     CONN.grants = g; CONN.log = l.filter((x) => !(x.tool === 'begin_upload' && x.result === 'ok'));
-    CONN.oauth = o && !o.error ? (Array.isArray(o.data) ? o.data : ((o.data && o.data.grants) || [])) : null;
     CONN.loaded = true;
   } catch (e) { CONN.err = errMsg(e); }
   CONN.loading = false;
-  if (SET) drawSettings();
+  if (SET && seen() !== was) drawSettings();
 }
+// One entry per assistant. An app that reconnects registers with Supabase again and gets a new client id, so grants with the
+// same name are one connection: the newest one speaks for it, and Access and Disconnect apply to all of them.
 function liveConnections() {
-  const names = {};
-  if (CONN.oauth) CONN.oauth.forEach((a) => { const id = a.client_id || (a.client && (a.client.id || a.client.client_id)); if (id) names[id] = (a.client && (a.client.name || a.client.client_name)) || a.client_name || ''; });
-  // connected = a live Supabase consent (when we can see them) AND a grant Shelf has not revoked
-  return CONN.grants.filter((g) => !g.revoked_at && (!CONN.oauth || Object.prototype.hasOwnProperty.call(names, g.client_id))).map((g) => ({ ...g, _name: g.client_name || names[g.client_id] || '' }));
+  const by = new Map();
+  CONN.grants.filter((g) => !g.revoked_at).sort((x, y) => ms(y.granted_at) - ms(x.granted_at)).forEach((g) => {
+    const name = (g.client_name || '').trim() || 'Unnamed app', key = name.toLowerCase();
+    if (!by.has(key)) by.set(key, { name, ai: aiFor(name), newest: g, ids: [] });
+    by.get(key).ids.push(g.client_id);
+  });
+  return [...by.values()].sort((a, b) => (b.name === (b.ai && b.ai.name)) - (a.name === (a.ai && a.ai.name))); // “Claude” before “Claude Code”
 }
+const lastUsed = (ids) => Math.max(0, ...CONN.grants.filter((g) => ids.includes(g.client_id) && g.last_used_at).map((g) => ms(g.last_used_at)), ...CONN.log.filter((l) => ids.includes(l.client_id)).map((l) => ms(l.created_at)));
 // Where an audited action happened: the path the server recorded, or the item's current place in Drive
 function auditWhere(l) {
   if (l.path) return l.path;
@@ -3311,36 +3316,30 @@ const toolText = (l) => {
     delete_forever: `Deleted “${t}” forever` })[l.tool] || 'Used Drive access';
 };
 function setConnections() {
-  const live1 = liveConnections(), used = new Set();
-  const lastFor = (ids) => { const a = CONN.log.find((x) => ids.includes(x.client_id)); return a && ms(a.created_at); };
-  const row = (ai, label, conns) => {
-    const on = conns.length > 0, g = conns[0];
-    const past = CONN.grants.filter((x) => ai ? ai.re.test(x.client_name || '') : conns.some((c) => c.client_id === x.client_id));
-    const last = lastFor((on ? conns : past).map((c) => c.client_id));
-    const sub = !on && ai && ai.other ? ai.note : on ? `Connected ${fmtDate(ms(g.granted_at))} · ${levelOf(g)} · ${last ? 'Last activity ' + fmtAgo(last) : 'No activity yet'}` : (last ? `Disconnected · Last activity ${fmtAgo(last)}` : 'Connect it with the address above');
-    return `<div class="set-row ai-row">${aiTile(ai, false, label)}<div class="k"><b class="ai-name">${esc(label)}${ai && ai.other && !on ? '' : `<span class="ai-badge ${on ? 'on' : ''}">${on ? 'Connected' : 'Not connected'}</span>`}</b><span>${esc(sub)}</span></div>
-      ${on ? `<button class="btn sm" data-s="ai-scope" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}" aria-haspopup="menu">Access ${ic('chevD', 'xs')}</button><button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">${ai.other ? 'How to connect' : `Connect ${esc(ai.name)}`}</button>` : ''}</div>`;
-  };
-  let rows = '';
-  if (CONN.loaded) {
-    AIS.forEach((ai) => { const conns = live1.filter((g) => ai.re.test(g._name)); conns.forEach((g) => used.add(g.client_id)); rows += row(ai, ai.name, conns); });
-    live1.filter((g) => !used.has(g.client_id)).forEach((g) => { rows += row(null, 'Other connection' + (g._name ? ' · ' + g._name : ''), [g]); });
-  }
-  return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant or another MCP app work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
-  <div class="set-group"><div class="set-group-title">Server address</div>
-    <div class="set-row">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<div class="k"><b>${MCP_NAME}</b><code class="mcp-url" title="Paste this address into your app’s connector settings">${esc(MCP_URL)}</code></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the ${MCP_NAME} address">${ic('copy')}Copy address</button></div></div>
-  <div class="set-group"><div class="set-group-title">Apps</div>
-    ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
-      : !CONN.loaded ? AIS.map((ai) => `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}<span class="sk sk-line sm" style="width:72px"></span></b><span>${SK('180px', 'sm')}</span></div><span class="sk sk-pill"></span></div>`).join('') : rows}</div>
+  const live = liveConnections();
+  const on = (c) => { const last = lastUsed(c.ids), ids = esc(c.ids.join(' ')), name = esc(c.name); return `<div class="set-row ai-row">${aiTile(c.ai, false, c.name)}<div class="k"><b class="ai-name">${name}<span class="ai-badge on">Connected</span></b><span>Connected ${fmtDate(ms(c.newest.granted_at))} · ${levelOf(c.newest)} · ${last ? 'Last used ' + fmtAgo(last) : 'Not used yet'}</span></div>
+      <button class="btn sm" data-s="ai-scope" data-ids="${ids}" data-label="${name}" aria-haspopup="menu">Access ${ic('chevD', 'xs')}</button><button class="btn sm danger" data-s="ai-disconnect" data-ids="${ids}" data-label="${name}">Disconnect</button></div>`; };
+  const off = (ai) => { const last = ai.other ? 0 : lastUsed(CONN.grants.filter((g) => ai.re.test(g.client_name || '')).map((g) => g.client_id)); return `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}${ai.other ? '' : '<span class="ai-badge">Not connected</span>'}</b><span>${esc(ai.other ? ai.note : last ? `Disconnected · Last used ${fmtAgo(last)}` : 'Not connected yet')}</span></div>
+      <button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">Connect</button></div>`; };
+  const rows = () => AIS.filter((ai) => !ai.other).map((ai) => live.filter((c) => c.ai === ai).map(on).join('') || off(ai)).join('') + live.filter((c) => !c.ai).map(on).join('') + off(AIS.find((ai) => ai.other));
+  const max = CONN.more ? 30 : 8;
+  return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
+  <div class="set-group"><div class="set-group-title">Shelf server address</div>
+    <div class="set-row"><div class="k"><code class="mcp-url">${esc(MCP_URL)}</code></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the Shelf address">${ic('copy')}Copy</button></div></div>
+  <div class="set-group"><div class="set-group-title">Assistants</div>
+    ${CONN.loaded ? rows() : CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
+      : AIS.map((ai) => `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}${ai.other ? '' : '<span class="sk sk-line sm" style="width:72px"></span>'}</b><span>${ai.other ? esc(ai.note) : SK('180px', 'sm')}</span></div><span class="sk sk-pill"></span></div>`).join('')}</div>
   <div class="set-group"><div class="set-group-title">Recent AI activity</div>
-    ${CONN.log.length ? CONN.log.slice(0, CONN.more ? 30 : 10).map((l) => { const ai = aiFor(l.client_name), ok = l.result === 'ok', where = auditWhere(l); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(l.client_name || (ai ? ai.name : 'An AI connection'))} · <code class="tool">${esc(l.tool || '')}</code>${where ? ` · ${esc(where)}` : ''} · ${fmtLong(ms(l.created_at))}</span></div><span class="ai-res ${ok ? 'ok' : 'no'}">${ok ? 'Done' : 'Refused'}</span></div>`; }).join('') + (CONN.log.length > 10 && !CONN.more ? '<div class="set-row"><button class="btn sm ghost" data-s="ai-more">Show more activity</button></div>' : '') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
+    ${CONN.log.length ? CONN.log.slice(0, max).map((l) => { const where = auditWhere(l); return `<div class="set-row ai-act">${aiTile(aiFor(l.client_name), true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(l.client_name || 'An AI connection')}${where ? ` · ${esc(where)}` : ''} · ${fmtLong(ms(l.created_at))}</span></div></div>`; }).join('') + (CONN.log.length > max ? '<div class="set-row"><button class="btn sm ghost" data-s="ai-more">Show more activity</button></div>' : '') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
 }
 function openConnect(ai) {
-  openDialog({ title: ai.other ? 'Connect another app' : `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Server address</label><div class="copy-line"><span class="mcp-name">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<b>${MCP_NAME}</b></span><button class="btn" data-c>${ic('copy')}Copy address</button></div>
+  openDialog({ title: ai.other ? 'Connect another app' : `Connect ${ai.name}`, cls: 'connect', body: `<label class="field-l">Shelf server address</label><div class="copy-line"><code class="wrap">${esc(MCP_URL)}</code><button class="btn" data-c>Copy</button></div>
     <ol class="ai-steps">${ai.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`,
     foot: '<button class="btn primary" data-cancel>Done</button>',
-    onMount: (d) => { d.querySelector('[data-c]').onclick = () => copy(MCP_URL, 'Copied the Shelf address'); } });
+    onMount: (d) => { const c = d.querySelector('[data-c]'); c.onclick = () => copy(MCP_URL, 'Copied the Shelf address'); setTimeout(() => c.focus(), 30); } });
 }
+// An approval finishes in the assistant's own tab, so coming back to an open Settings page refreshes the list
+document.addEventListener('visibilitychange', () => { if (!document.hidden && SET && !CONN.loading) loadConnections(); });
 // Theme cards as in Daylight's Settings: System, Light and Dark, each with a preview, an icon, a caption and a check.
 const THEMES = [['system', 'monitor', 'System', 'Follows your device'], ['light', 'sun', 'Light', 'Bright, white surfaces'], ['dark', 'moon', 'Dark', 'Soft dark, easy at night']];
 const tcMock = (k) => `<div class="tc-half tc-${k}"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div>`;
@@ -3549,7 +3548,7 @@ function settingsClick(e) {
   else if (a === 'share-edit') { const target = t.dataset.album ? albumOf(t.dataset.id) : it(t.dataset.id); if (target) shareDialog(target); }
   else if (a === 'pl-revoke') { const l = (PUB.list || []).find((y) => y.id === t.dataset.lid); if (!l) return; pubRevoke(l); }
   else if (a === 'copy') copy(t.dataset.v, t.dataset.what ? `Copied ${t.dataset.what}` : 'Copied');
-  else if (a === 'conn-reload') { CONN.loaded = false; loadConnections(); drawSettings(); }
+  else if (a === 'conn-reload') { loadConnections(); drawSettings(); }
   else if (a === 'ai-connect') { const ai = AIS.find((y) => y.id === t.dataset.ai); if (ai) openConnect(ai); }
   else if (a === 'ai-disconnect') {
     const ids = (t.dataset.ids || '').split(' ').filter(Boolean), label = t.dataset.label || 'this assistant';
@@ -3596,10 +3595,13 @@ function scopeMenu(b) {
   const cur = g.can_delete ? 3 : g.can_write ? 2 : 1;
   const set = async (lvl) => {
     if (lvl === cur) return;
-    const row = { can_read: true, can_write: lvl >= 2, can_delete: lvl >= 3 };
     try {
-      for (const cid of ids) await q(sb.from('shelf_mcp_grants').update(row).eq('user_id', S.me.id).eq('client_id', cid).is('revoked_at', null));
-      CONN.grants.forEach((x) => { if (ids.includes(x.client_id)) Object.assign(x, row); });
+      // Only ever lowers: an older registration of the same app that had less keeps what it had
+      for (const x of CONN.grants.filter((y) => ids.includes(y.client_id) && !y.revoked_at)) {
+        const row = { can_read: true, can_write: x.can_write && lvl >= 2, can_delete: x.can_delete && lvl >= 3 };
+        await q(sb.from('shelf_mcp_grants').update(row).eq('user_id', S.me.id).eq('client_id', x.client_id).is('revoked_at', null));
+        Object.assign(x, row);
+      }
       toast(`${label} can now ${lvl === 1 ? 'only read your Drive' : 'read and change files, but not delete'}`); drawSettings();
     } catch (e) { fail(e, `Couldn’t change ${label}’s access`); loadConnections(); }
   };
@@ -3678,9 +3680,11 @@ async function autoEmptyTrash() {
 }
 
 // ---------- OAuth consent (Daylight's AI access popup, for Shelf) ----------
-// Supabase Auth sends the person to <site>/oauth/consent?authorization_id=…; 404.html hands that to this page.
+// Daylight, Shelf and Letter share one Supabase project with one consent address, Daylight's. That address asks the server which
+// app a request is for (mcp_consent_app) and sends Shelf's here as ?oauth_consent=1&authorization_id=… before drawing anything.
 // Allow access writes the grant row the MCP function checks on every tool call, then approves; Cancel grants nothing.
 const OAUTH_KEY = 'shelf.oauthConsent';
+let consentFor = ''; // the app asking for access, while its popup is open (the tab's title)
 (function captureConsent() {
   const p = new URLSearchParams(location.search); const id = p.get('authorization_id');
   if (id && (p.has('oauth_consent') || /\/oauth\/consent\/?$/.test(location.pathname))) sessionStorage.setItem(OAUTH_KEY, id);
@@ -3690,10 +3694,19 @@ async function maybeConsent() {
   const id = sessionStorage.getItem(OAUTH_KEY); if (!id) return;
   sessionStorage.removeItem(OAUTH_KEY);
   const problem = (msg) => openDialog({ title: 'Unable to authorize', body: `<p>${esc(msg)}</p><p>Start the connection again from your assistant.</p>`, foot: '<button class="btn primary" data-cancel>OK</button>' });
-  let d;
+  let info = {}; try { const r = await sb.rpc('mcp_consent_app', { p_authorization_id: id }); info = (!r.error && r.data) || {}; } catch (e) {}
+  const home = { daylight: 'https://calendar.joeynatale.com/dashboard/', letter: 'https://mail.joeynatale.com/' }[info.app];
+  if (home) return location.replace(`${home}?oauth_consent=1&authorization_id=${encodeURIComponent(id)}`);
+  let d, ready = null;
   try { const r = await sb.auth.oauth.getAuthorizationDetails(id); if (r.error) throw r.error; d = r.data; if (!d) throw Error('Authorization request not found'); }
   catch (e) { return problem(errMsg(e)); }
-  if (!('authorization_id' in d)) { if (d.redirect_url) location.assign(d.redirect_url); return; }
+  if (!('authorization_id' in d)) {
+    // Supabase approved an assistant it already knows. If that approval was for another app, Shelf still has to ask.
+    if (!d.redirect_url) return problem('The request had nowhere to return to.');
+    let has = true; if (info.client_id) { try { has = !!(await q(sb.from('shelf_mcp_grants').select('client_id').eq('client_id', info.client_id).is('revoked_at', null).maybeSingle())); } catch (e) { return problem(errMsg(e)); } }
+    if (has) return location.assign(d.redirect_url);
+    ready = d.redirect_url; d = { client: { id: info.client_id, name: info.client_name }, redirect_uri: info.redirect_uri };
+  }
   const cid = String((d.client && (d.client.id || d.client.client_id)) || '');
   if (!cid) return problem('The requesting app could not be identified.');
   const name = String((d.client && (d.client.name || d.client.client_name)) || 'Unknown application').slice(0, 80);
@@ -3704,6 +3717,7 @@ async function maybeConsent() {
   const ai = aiFor(name);
   let done = false;
   const sw = (k, label, sub, extra = '') => `<div class="grant"><div class="k"><b>${label}${extra}</b><span>${sub}</span></div><button class="tog ${perm[k] ? 'on' : ''}" role="switch" aria-checked="${perm[k]}" data-p="${k}" aria-label="${label}"></button></div>`;
+  consentFor = name; setTitle();
   openDialog({ title: 'Authorize connected application', cls: 'consent',
     body: `<div class="oc-logos">${aiTile(ai, false, name)}<span class="oc-swap">${ic('chevR')}</span>${SHELF_TILE}</div>
       <h3 class="oc-h">${esc(name)} wants to access your Shelf account</h3>
@@ -3712,10 +3726,12 @@ async function maybeConsent() {
       <p class="oc-allow">This will allow ${esc(name)} to</p>
       <div class="oc-perms">${sw('read', 'Read my files and photos', 'See, search and open the files and folders in your Drive.')}${sw('write', 'Add and change files', 'Create folders, upload any file up to 100 MB, rename, move, star, and restore items from Trash.')}${sw('del', 'Delete files', 'Move items to Trash, and permanently delete items that are already in Trash.', ' <span class="oc-sensitive">Sensitive</span>')}</div>
       <p class="oc-summary" id="oc-sum"></p><div class="err" id="oc-err" role="alert"></div>
-      <p class="oc-foot">You can disconnect ${esc(name)} from your Shelf account at any time in Settings → Connections.</p>`,
-    foot: '<button class="btn ghost" data-deny>Cancel</button><button class="btn primary" data-allow>Allow access</button>',
-    onClose: () => { if (!done) sb.auth.oauth.denyAuthorization(id).catch(() => {}); },
+      <div class="oc-actions"><button class="btn ghost" data-deny>Cancel</button><button class="btn primary" data-allow>Allow access</button></div>
+      <p class="oc-foot">You can disconnect ${esc(name)} from your Shelf account at any time.</p>
+      <p class="oc-foot oc-switch">Logged in as ${esc(S.me.email)} · <button type="button" class="link-btn" data-switch>Switch accounts</button></p>`,
+    onClose: () => { consentFor = ''; setTitle(); if (!done && !ready) sb.auth.oauth.denyAuthorization(id).catch(() => {}); },
     onMount: (dl, close) => {
+      dl.previousElementSibling.onclick = null; // a stray click outside doesn't answer the request
       const allow = dl.querySelector('[data-allow]'), deny = dl.querySelector('[data-deny]'), err = dl.querySelector('#oc-err');
       const sync = () => {
         dl.querySelectorAll('[data-p]').forEach((b) => { b.classList.toggle('on', perm[b.dataset.p]); b.setAttribute('aria-checked', perm[b.dataset.p]); });
@@ -3731,22 +3747,28 @@ async function maybeConsent() {
         sync();
       };
       sync();
+      // The request waits in this tab while the other account signs in
+      dl.querySelector('[data-switch]').onclick = async () => { done = true; sessionStorage.setItem(OAUTH_KEY, id); close(); try { const r = await sb.auth.signOut({ scope: 'local' }); if (r.error) throw r.error; } catch (e) { fail(e, 'Couldn’t sign out'); } };
       allow.onclick = async () => {
         allow.disabled = deny.disabled = true; err.textContent = '';
         try {
           await q(sb.from('shelf_mcp_grants').upsert({ user_id: S.me.id, client_id: cid, client_name: name, can_read: perm.read, can_write: perm.write, can_delete: perm.del, revoked_at: null, granted_at: new Date().toISOString() }, { onConflict: 'user_id,client_id' }));
-          const r = await sb.auth.oauth.approveAuthorization(id); if (r.error) throw r.error;
+          // Connecting again replaces this app's earlier registrations' access: none of them keeps more than was just allowed
+          const same = (await q(sb.from('shelf_mcp_grants').select('client_id,client_name,can_write,can_delete').eq('user_id', S.me.id).neq('client_id', cid).is('revoked_at', null))).filter((x) => (x.client_name || '').trim().toLowerCase() === name.trim().toLowerCase());
+          for (const x of same) if ((x.can_write && !perm.write) || (x.can_delete && !perm.del)) await q(sb.from('shelf_mcp_grants').update({ can_write: x.can_write && perm.write, can_delete: x.can_delete && perm.del }).eq('user_id', S.me.id).eq('client_id', x.client_id));
+          const r = ready ? { data: { redirect_url: ready } } : await sb.auth.oauth.approveAuthorization(id, { skipBrowserRedirect: true }); if (r.error) throw r.error;
           if (!r.data || !r.data.redirect_url) throw Error('Approval did not return a client redirect');
           done = true; CONN.loaded = false;
-          dl.querySelector('.dlg-b').innerHTML = `<div class="oc-logos">${aiTile(ai, false, name)}</div><h3 class="oc-h">${esc(name)} is connected</h3><p class="oc-redirect">Returning you to ${esc(name)}…</p>`; dl.querySelector('.dlg-f').innerHTML = '';
+          dl.querySelector('.dlg-b').innerHTML = `<div class="oc-logos">${aiTile(ai, false, name)}</div><h3 class="oc-h">${esc(name)} is connected</h3><p class="oc-redirect">Returning you to ${esc(name)}…</p>`;
           location.assign(r.data.redirect_url);
         } catch (e) { err.textContent = errMsg(e) || 'Authorization failed'; allow.disabled = !perm.read; deny.disabled = false; }
       };
       deny.onclick = async () => {
+        if (ready) return close();
         allow.disabled = deny.disabled = true;
         try {
-          const r = await sb.auth.oauth.denyAuthorization(id); if (r.error) throw r.error; done = true;
-          if (r.data && r.data.redirect_url) { dl.querySelector('.dlg-b').innerHTML = `<h3 class="oc-h">Access was not allowed</h3><p class="oc-redirect">Returning you to ${esc(name)}…</p>`; dl.querySelector('.dlg-f').innerHTML = ''; location.assign(r.data.redirect_url); }
+          const r = await sb.auth.oauth.denyAuthorization(id, { skipBrowserRedirect: true }); if (r.error) throw r.error; done = true;
+          if (r.data && r.data.redirect_url) { dl.querySelector('.dlg-b').innerHTML = `<h3 class="oc-h">Access was not allowed</h3><p class="oc-redirect">Returning you to ${esc(name)}…</p>`; location.assign(r.data.redirect_url); }
           else close();
         } catch (e) { err.textContent = errMsg(e) || 'Unable to deny'; allow.disabled = !perm.read; deny.disabled = false; }
       };
@@ -4110,15 +4132,15 @@ async function enterApp(user) {
   }
   catch (e) {
     if (UI.snap) { toast(`Showing your files from your last visit. ${errMsg(e)}`); return; } // offline: the copy on this device stays usable
-    if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('shelf', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return;
+    if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('shelf', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); maybeConsent(); return; // an approval doesn’t need the Drive
   }
+  maybeConsent();
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
   if (hashSettings() && !SET) openSettings(hashSettings());
   startLive(); watchAccountProfile(); photosAhead();
   setTimeout(autoEmptyTrash, 3000);
   loadBanner();
-  maybeConsent();
   if (window.ShelfSmart) ShelfSmart.init({ sb, me: () => S.me, item: it, myFiles: () => every().filter((x) => x.type === 'file' && mine(x) && !x.trashed), fetchObject, loadPdfjs, pdfAbs, busy: () => UI.uploads.some((u) => u.state === 'up'), onStatus: onSmartStatus });
   setTimeout(() => { if (S.me.id && !CONN.loaded && !CONN.loading) loadConnections(); }, 1500); // ready before Settings opens
 }
