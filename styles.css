@@ -1703,6 +1703,7 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 .es { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 56px 24px; margin: auto 0; min-height: min(420px, 60vh); color: var(--ink2); flex-shrink: 0; }
 .es-badge { width: 52px; height: 52px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); display: grid; place-items: center; color: var(--ink3); margin-bottom: 6px; }
 .es-badge .svg { width: 24px; height: 24px; }
+.es-logo { width: 72px; height: 72px; margin-bottom: 2px; }
 .es-title { font-size: 15px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }
 .es-sub { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink2); max-width: 340px; text-wrap: balance; }
 .es-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
@@ -1824,11 +1825,11 @@ body.calm .sk { animation: none; }
 .bsk { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); width: 100%; height: 100%; }
 .bsk i.sk { display: block; flex: none; border-radius: 6px; }
 .bsk-side { display: flex; flex-direction: column; padding: 14px 24px 12px; background: var(--side); border-right: 1px solid var(--side-line); min-height: 0; overflow: hidden; }
-.bsk-brand { display: flex; align-items: center; gap: 12px; height: 38px; padding: 2px 4px 12px 10px; }
+.bsk-brand { display: flex; align-items: center; gap: 12px; box-sizing: content-box; flex: none; height: 38px; padding: 2px 4px 12px 10px; }
 .bsk-brand .brand-tile { margin: 0; width: 38px; height: 38px; flex: none; }
 .bsk-brand .brand-tile .shelf-mark { width: 46px; height: 46px; margin: -4px; }
-.bsk-brand b { display: block; font-size: 16px; font-weight: 650; letter-spacing: -.01em; }
-.bsk-brand em { display: block; font-style: normal; font-size: 12px; color: var(--ink2); }
+.bsk-brand b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
+.bsk-brand em { display: block; font-style: normal; font-size: 12px; line-height: 1.2; color: var(--ink2); }
 .bsk-row { display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 10px; }
 .bsk-grow { flex: 1; }
 .bsk-side > .bsk-lbl { padding: 0 10px 18px; }
@@ -1839,10 +1840,14 @@ body.calm .sk { animation: none; }
 .bsk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 14px; padding: 0 28px; }
 .bsk-card { display: flex; flex-direction: column; height: 188px; padding: 10px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); }
 .bsk-meta { display: flex; flex-direction: column; gap: 7px; padding: 12px 4px 2px; }
+.bsk-grid.photos { grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 4px; padding-top: 58px; }
+.bsk-grid.photos i.sk { aspect-ratio: 1; border-radius: 4px; }
 :root.side-rail .bsk-side { padding: 9px 8px 10px; align-items: center; }
 :root.side-rail .bsk-side .bsk-lbl, :root.side-rail .bsk-side > i.sk { display: none; }
 :root.side-rail .bsk-brand { padding: 4px 0 12px; }
+@media (min-width: 861px) and (max-height: 859px) { .bsk-row { height: 38px; } }
 @media (max-width: 860px) { .bsk { grid-template-columns: minmax(0, 1fr); } .bsk-side { display: none; } .bsk-bar, .bsk-title, .bsk-grid { padding-left: 16px; padding-right: 16px; } .bsk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .bsk-grid.photos { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding-top: 100px; } }
 
 /* Video player (Dec 21): the box is the picture's shape from the first paint (poster = the saved still), one play control
    at a time, and a quiet progress card while an HEVC video is converted for this browser */

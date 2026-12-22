@@ -41,14 +41,17 @@ try {
 window.SHELF_BOOT_SK = function () {
   var signed = false; try { var t = JSON.parse(localStorage.getItem('sb-pqnhcxtbaadzchtfufit-auth-token') || 'null'); signed = !!(t && (t.user || t.currentSession)); } catch (e) {}
   if (!signed) return '';
-  var sk = function (st) { return '<i class="sk" style="' + st + '"></i>'; }, rows = '', cards = '', i;
+  var sk = function (st) { return '<i class="sk" style="' + st + '"></i>'; }, rows = '', cards = '', i, ph = /^#\/photos(\/|\?|$)/.test(location.hash) && !/^#\/photos\/albums/.test(location.hash);
+  if (!location.hash) try { ph = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}').startPage === 'photos'; } catch (e) {}
   for (i = 0; i < 5; i++) rows += '<div class="bsk-row">' + sk('width:20px;height:20px;border-radius:6px') + '<span class="bsk-lbl">' + sk('height:12px;width:' + [74, 58, 66, 60, 48][i] + 'px') + '</span></div>';
   for (i = 0; i < 8; i++) cards += '<div class="bsk-card">' + sk('flex:1;border-radius:10px;min-height:0') + '<div class="bsk-meta">' + sk('height:12px;width:' + (54 + (i * 17) % 34) + '%') + sk('height:10px;width:' + (30 + (i * 11) % 22) + '%') + '</div></div>';
+  // Photos opens as a grid of squares, not file cards
+  if (ph) { cards = ''; for (i = 0; i < 30; i++) cards += '<i class="sk"></i>'; }
   return '<div class="bsk" aria-hidden="true"><div class="bsk-side"><div class="bsk-brand"><span class="brand-tile"><svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"><rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/></svg></span><span class="bsk-lbl"><b>Shelf</b><em>Drive and Photos</em></span></div>' +
     sk('width:122px;height:46px;border-radius:22px;margin:4px 0 18px') + rows + '<div class="bsk-grow"></div><div class="bsk-lbl">' + sk('height:12px;width:64px') + sk('height:10px;width:132px;margin-top:10px') + sk('height:4px;width:100%;margin-top:12px') + '</div>' +
     '<div class="bsk-me">' + sk('width:36px;height:36px;border-radius:50%') + '<span class="bsk-lbl">' + sk('height:11px;width:96px') + sk('height:9px;width:132px;margin-top:7px') + '</span></div></div>' +
     '<div class="bsk-main"><div class="bsk-bar">' + sk('height:34px;width:min(560px,60%);border-radius:999px') + '<span style="flex:1"></span>' + sk('height:34px;width:110px;border-radius:999px') + sk('height:34px;width:96px;border-radius:999px') + '</div>' +
-    '<div class="bsk-title">' + sk('height:22px;width:120px') + '</div><div class="bsk-grid">' + cards + '</div></div></div>';
+    '<div class="bsk-title">' + sk('height:22px;width:120px') + '</div><div class="bsk-grid' + (ph ? ' photos' : '') + '">' + cards + '</div></div></div>';
 };
 document.getElementById('boot').innerHTML = window.SHELF_BOOT_SK();
 </script>

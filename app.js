@@ -876,6 +876,40 @@ function setThumb(x, blob) {
   document.querySelectorAll(`img[data-fid="${x.id}"]:not([data-full])`).forEach((im) => { if (im.src !== u) im.src = u; });
   return u;
 }
+// Pictures already saved on this device are read ahead, so a page opens with its photos in place instead of a grid of
+// blank tiles that fill in a moment later. The saved copies stay on disk (only their addresses are held here).
+async function readyThumbs(list) {
+  if (!('caches' in window)) return;
+  const want = list.filter((x) => x && !(THUMBS.has(x.id) && SEEN.has(x.id))); if (!want.length) return;
+  try {
+    const c = await caches.open(THUMB_CACHE), uid = S.me.id;
+    await Promise.all(want.map(async (x) => {
+      if (!THUMBS.has(x.id)) {
+        const r = await c.match(thumbKey(x)); if (!r) return; const b = await r.blob();
+        if (S.me.id !== uid) return; if (!THUMBS.has(x.id)) setThumb(x, b);
+      }
+      const im = new Image(); im.src = THUMBS.get(x.id); await im.decode().then(() => SEEN.add(x.id), () => {});
+    }));
+  } catch (e) { /* the tiles load them on their own */ }
+}
+// The first screens of the photo page being opened (null: another page)
+const firstPhotos = (r) => r.view === 'photos' ? (r.tab === 'albums' ? S.albums.flatMap((a) => albumPhotos(a).slice(0, 4)) : photoList(r)).slice(0, 48) : r.view === 'starred' ? starredPhotos().slice(0, 48) : [];
+// A moment after Shelf opens, the newest photos and the album covers are made ready, so Photos is instant from any page.
+// The ones this device doesn't have yet are fetched too (small pictures), unless the connection asks to save data.
+let aheadT = 0;
+function photosAhead() {
+  clearTimeout(aheadT);
+  aheadT = setTimeout(async () => {
+    const uid = S.me.id; if (!uid || !UI.loaded) return;
+    const list = [...new Set([...firstPhotos({ view: 'photos', tab: 'library' }), ...firstPhotos({ view: 'photos', tab: 'albums' })])];
+    await readyThumbs(list);
+    const net = navigator.connection; if (S.me.id !== uid || (net && net.saveData)) return;
+    const need = list.filter((x) => !THUMBS.has(x.id) && TH.has(x.id)); let i = 0;
+    const next = async () => { while (i < need.length && S.me.id === uid) { try { await thumbUrl(need[i++]); } catch (e) {} } };
+    await Promise.all([next(), next(), next(), next()]);
+    if (S.me.id === uid) readyThumbs(list);
+  }, 400);
+}
 // Tiles on screen go first: the newest request whose tile is still in view is made next; tiles you scrolled past wait.
 function thumbUrl(x, img) {
   if (THUMBS.has(x.id)) return Promise.resolve(THUMBS.get(x.id));
@@ -1246,15 +1280,22 @@ function syncViewerToHash() {
   openFile(id);
 }
 // The browser tab says where you are: the page, or the open file's name
+function PAGE_TITLE(r) {
+  if (r.view === 'drive') return r.id === 'root' ? 'My Drive' : (it(r.id) || {}).name || 'My Drive';
+  if (r.view === 'photos') { const al = r.tab === 'album' && albumOf(r.album); return al ? al.name : ({ favorites: 'Starred photos', albums: 'Albums', album: 'Album', duplicates: 'Duplicates' })[r.tab] || 'Photos'; }
+  return ({ shared: 'Shared with me', starred: 'Starred', recent: 'Recent', trash: 'Trash', search: 'Search', missing: 'Not found' })[r.view] || '';
+}
 function setTitle() {
   const x = V && it(V.ids[V.index]); const r = UI.route;
   if (x) { document.title = `${x.name} · Shelf`; return; }
-  if (!S.me.id || !UI.loaded) { document.title = 'Shelf'; return; }
+  if (!UI.loaded || !S.me.id) {
+    // Signed out, or still loading: the sign-in page's name, or the page being opened (names of folders and albums follow)
+    if (AUTH) { document.title = 'Sign in · Shelf'; return; }
+    const p = rawRoute(), t = storedUid() && !(p.view === 'drive' && p.id !== 'root') ? PAGE_TITLE(p) : ''; document.title = t ? `${t} · Shelf` : 'Shelf'; return;
+  }
+  if (SET) { document.title = 'Settings · Shelf'; return; }
   if (UI.q) { document.title = `“${UI.q}” · Search · Shelf`; return; }
-  const al = r.tab === 'album' && albumOf(r.album);
-  const t = r.view === 'drive' ? (r.id === 'root' ? 'My Drive' : (it(r.id) || {}).name || 'My Drive') : r.view === 'photos' ? (al ? al.name : r.tab === 'favorites' ? 'Starred photos' : r.tab === 'albums' ? 'Albums' : r.tab === 'duplicates' ? 'Duplicates' : 'Photos')
-    : ({ shared: 'Shared with me', starred: 'Starred', recent: 'Recent', trash: 'Trash', missing: 'Not found' })[r.view] || 'Shelf';
-  document.title = `${t} · Shelf`;
+  document.title = `${PAGE_TITLE(r) || 'Shelf'} · Shelf`;
 }
 function uploadTarget() {
   const r = UI.route;
@@ -1594,7 +1635,7 @@ function itemsBlock(list, opts = {}) {
 // Empty states are one quiet line where the content would be: no illustration, nothing around it moves
 // Empty states: Daylight's empty-state pattern (a quiet icon badge, a title, one line of help, at most two actions), centered
 function emptyHtml(icon, title, sub, btns = '', cls = '') {
-  return `<div class="es ${cls}" role="status"><span class="es-badge">${ic(icon || 'info')}</span><div class="es-title">${title}</div>${sub ? `<p class="es-sub">${sub}</p>` : ''}${btns ? `<div class="es-btns">${btns}</div>` : ''}</div>`;
+  return `<div class="es ${cls}" role="status">${icon === 'shelf' ? `<span class="es-logo">${logoMark()}</span>` : `<span class="es-badge">${ic(icon || 'info')}</span>`}<div class="es-title">${title}</div>${sub ? `<p class="es-sub">${sub}</p>` : ''}${btns ? `<div class="es-btns">${btns}</div>` : ''}</div>`;
 }
 function crumbsHtml(id) {
   const c = id === 'root' ? [] : chain(id);
@@ -1605,7 +1646,7 @@ function crumbsHtml(id) {
 function driveView(id) {
   const list = sorted(kids(id).filter(live));
   const head = `<div class="page-head"><div class="grow">${crumbsHtml(id)}</div>${sortBtn()}</div>`;
-  if (!list.length) return head + emptyHtml('upload', 'This folder is empty', 'Drop files here, or upload some.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-act="new-folder">${ic('folderPlus')}New folder</button>`, 'dropzone');
+  if (!list.length) return head + emptyHtml(id === 'root' ? 'shelf' : 'upload', id === 'root' ? 'Nothing here yet' : 'This folder is empty', 'Drop files here, or upload some.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-act="new-folder">${ic('folderPlus')}New folder</button>`, 'dropzone');
   return head + itemsBlock(list);
 }
 function sharedView() {
@@ -1647,7 +1688,7 @@ function recentView() {
 function missingView(r) {
   const t = { folder: 'This folder isn’t available', album: 'This album isn’t available', page: 'Page not found' }[r.what] || 'Page not found';
   const sub = r.what === 'page' ? 'Shelf doesn’t have a page at this address.' : 'It may have been deleted or moved to Trash.';
-  return emptyHtml(r.what === 'album' ? 'album' : r.what === 'folder' ? 'drive' : 'search', t, sub, `<button class="btn primary" data-go="${r.what === 'album' ? '#/photos/albums' : '#/drive'}">${r.what === 'album' ? 'Go to Albums' : 'Go to My Drive'}</button>`, 'es-page');
+  return emptyHtml('shelf', t, sub, `<button class="btn primary" data-go="${r.what === 'album' ? '#/photos/albums' : '#/drive'}">${r.what === 'album' ? 'Go to Albums' : 'Go to My Drive'}</button>`, 'es-page');
 }
 function trashView() {
   const list = sorted(trashList());
@@ -1800,7 +1841,7 @@ function photosView(r) {
   const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} starred ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}${r.tab === 'library' && photoMeta().dups.size ? ` · <button class="link-btn" data-go="#/photos/duplicates">${plural(photoMeta().dups.size, 'duplicate')}</button>` : ''}</div></div>${list.length ? selBtn : ''}${tabs}</div>`;
   const albumsRow = favAlbums.length ? `<div class="sec-h">Starred albums</div><div class="agrid fav-albums">${favAlbums.map(albumTile).join('')}</div>${list.length ? '<div style="height:20px"></div>' : ''}` : '';
   if (!list.length && favAlbums.length) return head + albumsRow;
-  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('star', 'Nothing starred yet', 'Star a photo or an album to find it here quickly.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
+  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('star', 'Nothing starred yet', 'Star a photo or an album to find it here quickly.') : emptyHtml('shelf', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
   const groups = [];
   list.forEach((x) => { const g = dateGroup(shot(x)); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
@@ -3055,7 +3096,7 @@ function openSettings(sec = 'profile') {
   wrap.innerHTML = `<div class="scrim"></div><div class="settings" role="dialog" aria-modal="true" aria-label="Settings"><nav class="settings-rail"></nav><div class="settings-pane"></div><button class="icon-btn settings-close" aria-label="Close settings">${ic('x')}</button></div>`;
   wrap.style.cssText = `position:relative;z-index:${100 + layers.length}`;
   $('#layer').appendChild(wrap);
-  const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); noteSettingsHash(null); };
+  const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); noteSettingsHash(null); setTitle(); };
   // As in Daylight: with unsaved changes, closing points at the Save pill (one pulse) instead of opening another popup
   const close = () => {
     const f = document.activeElement; if (f && f.tagName === 'INPUT' && wrap.contains(f)) f.blur();
@@ -3073,7 +3114,7 @@ function openSettings(sec = 'profile') {
   let tick = 0;
   pane.addEventListener('scroll', () => { if (tick) return; tick = requestAnimationFrame(() => { tick = 0; spySection(); }); }, { passive: true });
   drawSettings();
-  goSection(sec);
+  goSection(sec); setTitle();
 }
 // The rail follows the section at the top of the page; the last one wins once the page is scrolled to the end
 function spySection() {
@@ -3925,7 +3966,7 @@ function showAuth(mode = 'in', note = '') {
     paintTb(); tb.onclick = () => { CFG.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; saveCfg(); applyCfg(CFG); paintTb(); };
     setTimeout(() => AUTH && AUTH.classList.remove('is-enter'), 900);
   }
-  AUTH.dataset.mode = mode;
+  AUTH.dataset.mode = mode; setTitle();
   const f = AUTH.querySelector('form'), inner = AUTH.querySelector('.auth-form-inner');
   const keep = (AUTH.querySelector('#au-email') || {}).value || '';
   inner.innerHTML = authInner(mode, note);
@@ -4020,6 +4061,9 @@ async function paintWarm(id) {
   const v = await Promise.race([snap, new Promise((r) => setTimeout(() => r(null), 600))]);
   if (!v || UI.loaded || S.me.id !== id) return false;
   try { applyData(JSON.parse(v.sig)); DATA.sig = v.sig; DATA.gen = WGEN; UI.snap = true; } catch (e) { return false; }
+  // The photos on the first screen come with the page (they are on this device), behind the same loading screen
+  await Promise.race([readyThumbs(firstPhotos(parseHash()).slice(0, 18)), new Promise((r) => setTimeout(r, 200))]);
+  if (S.me.id !== id) return false;
   route(); return true;
 }
 // One loading screen for the whole start: the boot screen from index.html, put back if it was already gone
@@ -4066,12 +4110,12 @@ async function enterApp(user) {
   }
   catch (e) {
     if (UI.snap) { toast(`Showing your files from your last visit. ${errMsg(e)}`); return; } // offline: the copy on this device stays usable
-    if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return;
+    if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('shelf', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return;
   }
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
   if (hashSettings() && !SET) openSettings(hashSettings());
-  startLive(); watchAccountProfile();
+  startLive(); watchAccountProfile(); photosAhead();
   setTimeout(autoEmptyTrash, 3000);
   loadBanner();
   maybeConsent();
@@ -4102,6 +4146,6 @@ function onAuth(ev, session) {
 }
 
 // ---------- Start ----------
-buildToolbar(); adoptLook(); applyCfg(); warmStart(); preloadArt();
+buildToolbar(); adoptLook(); applyCfg(); warmStart(); setTitle(); preloadArt();
 sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => onAuth(ev, session), 0); });
 })();
