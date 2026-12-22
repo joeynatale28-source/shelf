@@ -945,7 +945,7 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 .vp-big { position: absolute; left: 50%; top: 50%; width: 68px; height: 68px; margin: -34px 0 0 -34px; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.55); color: #fff; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: opacity var(--mid) var(--ease), transform var(--fast) var(--ease); }
 .vp-big .svg { width: 28px; height: 28px; margin-left: 3px; stroke-width: 0; }
 .vp-big:hover { transform: scale(1.05); }
-.vplayer:not(.paused) .vp-big { opacity: 0; pointer-events: none; transform: scale(.9); }
+.vplayer:not(.paused) .vp-big, .vplayer:not(.fresh) .vp-big, .vplayer.converting .vp-big { opacity: 0; pointer-events: none; transform: scale(.9); }
 .vplayer.buffering:not(.paused) .vp-big { opacity: 1; background: transparent; backdrop-filter: none; }
 .vplayer.buffering:not(.paused) .vp-big .svg { display: none; }
 .vplayer.buffering:not(.paused) .vp-big::after { content: ""; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; animation: spin .8s linear infinite; }
@@ -1843,3 +1843,32 @@ body.calm .sk { animation: none; }
 :root.side-rail .bsk-side .bsk-lbl, :root.side-rail .bsk-side > i.sk { display: none; }
 :root.side-rail .bsk-brand { padding: 4px 0 12px; }
 @media (max-width: 860px) { .bsk { grid-template-columns: minmax(0, 1fr); } .bsk-side { display: none; } .bsk-bar, .bsk-title, .bsk-grid { padding-left: 16px; padding-right: 16px; } .bsk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Video player (Dec 21): the box is the picture's shape from the first paint (poster = the saved still), one play control
+   at a time, and a quiet progress card while an HEVC video is converted for this browser */
+.vplayer { background: #000; }
+.vplayer:not(.sized) { width: min(100%, 960px); aspect-ratio: 16 / 9; height: auto; max-height: 100%; }
+.vplayer video[poster] { object-fit: contain; }
+.vplayer.converting .vp-ctl { opacity: .35; pointer-events: none; }
+.vp-conv { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 32px)); padding: 16px 18px; border-radius: var(--pop-r-sm, 12px); background: rgba(0, 0, 0, .72); color: #fff; display: grid; gap: 10px; text-align: center; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.vp-conv[hidden] { display: none; }
+.vp-conv-t { font-size: 13.5px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.vp-conv small { font-size: 12px; color: rgba(255, 255, 255, .72); line-height: 1.4; }
+.vp-conv-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .22); overflow: hidden; }
+.vp-conv-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 2px; transition: width .3s linear; }
+/* Video tiles: a play mark in the middle so a video never passes for a photo (badge keeps the length) */
+.vplay { position: absolute; left: 50%; top: 50%; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .5); color: #fff; z-index: 1; pointer-events: none; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.vplay .svg { width: 16px; height: 16px; margin-left: 2px; stroke-width: 0; }
+.cover .ct .vplay { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
+.cover .ct .vplay .svg { width: 12px; height: 12px; }
+:is(.ph, .thumb, .ct).nofmt .vplay { display: none; }
+/* Info panel (Dec 21): secondary bits under a value, quiet "none" values, links to albums and folders */
+.kv dd small { display: block; margin-top: 2px; color: var(--ink3); font-size: 12px; }
+.kv dd .muted { color: var(--ink3); }
+.kv dd a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line, rgba(127,127,127,.4)); text-underline-offset: 2px; }
+.kv dd .link-btn { font: inherit; text-align: left; }
+.v-top .t b .v-rename { margin-left: 8px; vertical-align: 1px; }
+.ph .dupbadge { left: auto; right: 8px; top: 8px; bottom: auto; }
+/* Transparent pictures (PNG, GIF, WebP, SVG) show a quiet checkerboard behind them, so their edges read */
+.v-stage > img[data-fid] { background-color: #fff; background-image: linear-gradient(45deg, #d9d9d9 25%, transparent 25%), linear-gradient(-45deg, #d9d9d9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d9d9d9 75%), linear-gradient(-45deg, transparent 75%, #d9d9d9 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.set-row .k code.mcp-url { display: block; margin-top: 3px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink2); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }

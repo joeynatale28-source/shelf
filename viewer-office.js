@@ -118,6 +118,13 @@ async function buildDocx(buf) {
   });
   const pages = [...body.children].filter((e) => e.tagName === 'SECTION');
   if (!pages.length) throw new Error('empty document');
+  // Some files (exports from web apps) carry a page margin of almost nothing on one side: Word lets the text run to the
+  // paper's edge, which reads as cut off here. Give such a side the other side's margin (at least half an inch).
+  pages.forEach((p) => {
+    const pt = (v) => (/pt$/.test(v) ? parseFloat(v) : NaN), L = pt(p.style.paddingLeft), R = pt(p.style.paddingRight);
+    if (R < 18 && L >= 0) p.style.paddingRight = Math.min(72, Math.max(36, L)) + 'pt';
+    if (L < 18 && R >= 0) p.style.paddingLeft = Math.min(72, Math.max(36, R)) + 'pt';
+  });
   return { kind: 'pages', label: 'Page', pages, styles: [...styles.children], fit: 'width', maxFit: 1.6 };
 }
 
@@ -667,7 +674,7 @@ async function mountDoc(buf, opts = {}) {
   // Fit to width fills the column (capped, so short pages don't blow up); fit to page shows the whole page
   const fitZ = (mode = 'width') => {
     const zw = Math.max(0.25, (sc.clientWidth - (innerWidth < 720 ? 16 : 48)) / natW());
-    if (mode === 'page') return Math.max(0.25, Math.min(zw, (sc.clientHeight - 32) / natH()));
+    if (mode === 'page') { const ps = getComputedStyle(wrap); return Math.max(0.25, Math.min(zw, (sc.clientHeight - parseFloat(ps.paddingTop) - parseFloat(ps.paddingBottom) - 2) / natH())); }
     return Math.min(model.maxFit || 2, zw);
   };
   function applyZoom() { units.forEach((u) => { u.style.zoom = st.z; }); zl.textContent = Math.round(st.z * 100) + '%'; $p('[data-p="fitw"]').setAttribute('aria-pressed', st.fit === 'width'); const fp = $p('[data-p="fitp"]'); if (fp) fp.setAttribute('aria-pressed', st.fit === 'page'); }

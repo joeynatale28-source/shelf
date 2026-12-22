@@ -30,8 +30,8 @@ try {
   if (/^#[0-9A-Fa-f]{6}$/.test(acc || '')) document.documentElement.style.setProperty('--accent', acc.toUpperCase() === '#4C8DFF' ? (t === 'light' ? '#1A73E8' : '#8AB4F8') : acc);
 } catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=35">
-<link rel="stylesheet" href="viewer.css?v=2">
+<link rel="stylesheet" href="styles.css?v=40">
+<link rel="stylesheet" href="viewer.css?v=4">
 </head>
 <body>
 <!-- Shown from the very first paint until Shelf knows whether you are signed in (then it fades away). Signed in on this
@@ -71,7 +71,8 @@ document.getElementById('boot').innerHTML = window.SHELF_BOOT_SK();
 <script src="data.js?v=14"></script>
 <script src="build.js?v=1"></script>
 <script src="smart.js?v=5"></script>
-<script src="viewer.js?v=3"></script>
-<script src="app.js?v=43"></script>
+<script src="viewer.js?v=4"></script>
+<script src="media-meta.js?v=1"></script>
+<script src="app.js?v=50"></script>
 </body>
 </html>
