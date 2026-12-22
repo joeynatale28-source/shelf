@@ -30,7 +30,7 @@ try {
   if (/^#[0-9A-Fa-f]{6}$/.test(acc || '')) document.documentElement.style.setProperty('--accent', acc.toUpperCase() === '#4C8DFF' ? (t === 'light' ? '#1A73E8' : '#8AB4F8') : acc);
 } catch (e) {}
 </script>
-<link rel="stylesheet" href="styles.css?v=42">
+<link rel="stylesheet" href="styles.css?v=43">
 <link rel="stylesheet" href="viewer.css?v=4">
 </head>
 <body>
@@ -47,7 +47,7 @@ window.SHELF_BOOT_SK = function () {
   for (i = 0; i < 8; i++) cards += '<div class="bsk-card">' + sk('flex:1;border-radius:10px;min-height:0') + '<div class="bsk-meta">' + sk('height:12px;width:' + (54 + (i * 17) % 34) + '%') + sk('height:10px;width:' + (30 + (i * 11) % 22) + '%') + '</div></div>';
   // Photos opens as a grid of squares, not file cards
   if (ph) { cards = ''; for (i = 0; i < 30; i++) cards += '<i class="sk"></i>'; }
-  return '<div class="bsk" aria-hidden="true"><div class="bsk-side"><div class="bsk-brand"><span class="brand-tile"><svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"><rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/></svg></span><span class="bsk-lbl"><b>Shelf</b><em>Drive and Photos</em></span></div>' +
+  return '<div class="bsk" aria-hidden="true"><div class="bsk-side"><div class="bsk-brand"><span class="brand-tile"><svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"><rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/></svg></span><span class="bsk-lbl"><b>Shelf</b><em>Drive and Photos</em></span><svg class="bsk-lbl bsk-chev" viewBox="0 0 24 24"><path d="m7 9 5-5 5 5"/><path d="m7 15 5 5 5-5"/></svg></div>' +
     sk('width:122px;height:46px;border-radius:22px;margin:4px 0 18px') + rows + '<div class="bsk-grow"></div><div class="bsk-lbl">' + sk('height:12px;width:64px') + sk('height:10px;width:132px;margin-top:10px') + sk('height:4px;width:100%;margin-top:12px') + '</div>' +
     '<div class="bsk-me">' + sk('width:36px;height:36px;border-radius:50%') + '<span class="bsk-lbl">' + sk('height:11px;width:96px') + sk('height:9px;width:132px;margin-top:7px') + '</span></div></div>' +
     '<div class="bsk-main"><div class="bsk-bar">' + sk('height:34px;width:min(560px,60%);border-radius:999px') + '<span style="flex:1"></span>' + sk('height:34px;width:110px;border-radius:999px') + sk('height:34px;width:96px;border-radius:999px') + '</div>' +
@@ -76,6 +76,6 @@ document.getElementById('boot').innerHTML = window.SHELF_BOOT_SK();
 <script src="smart.js?v=5"></script>
 <script src="viewer.js?v=4"></script>
 <script src="media-meta.js?v=1"></script>
-<script src="app.js?v=52"></script>
+<script src="app.js?v=53"></script>
 </body>
 </html>

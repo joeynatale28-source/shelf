@@ -1807,7 +1807,6 @@ body.calm .set-bar.pill.nudge { animation: none; box-shadow: 0 0 0 2px var(--acc
 /* Account menu: opens above the profile row inside the sidebar (as in Daylight), wide enough for the email */
 .menu.acct { min-width: 248px; }
 .menu.acct .who span { overflow-wrap: anywhere; white-space: normal; }
-.menu .mk.mext { margin-left: auto; color: var(--ink3); display: inline-flex; }
 /* Floating selection bar: centered on the window, like toasts and dialogs (not on the file pane) */
 .selbar.float { position: fixed; left: 50%; bottom: calc(18px + var(--sab)); z-index: 60; max-width: calc(100vw - 32px); }
 /* Loading: skeleton bars in Shelf's own shape, the same color and pulse as Daylight's (no lone spinner) */
@@ -1998,3 +1997,22 @@ body.calm .sk { animation: none; }
 .dialog.consent .dlg-b { padding-top: 28px; padding-bottom: 22px; }
 .oc-perms .grant { padding: 12px 0; }
 .oc-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+/* ---------- App switcher: the brand opens it (APPS in app.js), on the shared menu surface ---------- */
+#side .app-switch[aria-expanded="true"] { background: var(--side-hover); }
+#side .app-chev { display: grid; place-items: center; flex: none; margin-left: -2px; color: var(--ink2); transition: color 160ms var(--dl-ease); }
+#side .app-chev .svg, .bsk-chev { width: 15px; height: 15px; }
+#side .app-switch:is(:hover, [aria-expanded="true"]) .app-chev { color: var(--ink); }
+.bsk-chev { flex: none; margin-left: -2px; fill: none; stroke: var(--ink2); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.menu.apps { width: 264px; max-width: calc(100vw - 16px) !important; }
+.menu .mi.mapp { min-height: 54px; padding: 0 12px 0 8px; gap: 10px; text-decoration: none; }
+.mapp + .mapp { margin-top: 2px; }
+.mapp[aria-checked="true"] { background: var(--menu-hover); }
+.mapp-ic { width: 38px; height: 38px; flex: none; }
+.mapp .ml { display: flex; flex-direction: column; line-height: 1.2; }
+.mapp .ml b { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.mapp .ml span { margin-top: 2px; font-size: 12px; color: var(--ink2); }
+.mapp:focus-visible { box-shadow: inset 0 0 0 1.5px var(--ink3); }
+@media (min-width: 861px) {
+  :root.side-rail #side .app-chev { display: none; }
+}
