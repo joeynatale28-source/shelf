@@ -9,8 +9,9 @@ window.SHELF_SETTINGS = () => ({
   defaultLink: 'restricted',
   thumbSize: 'comfortable',
   reduceMotion: false,
-  theme: 'dark',
-  accent: '#4C8DFF',
+  theme: 'dark', // 'system', 'light' or 'dark' (shared with Daylight)
+  accent: '#4C8DFF', // #4C8DFF = the default blue (drawn in Daylight's blues)
+  lookAt: 0, // when the theme/accent was last picked (ms), to tell which of Shelf's and Daylight's is newer
   trashDays: 0, // empty Trash automatically after this many days (0 = off)
 });
 

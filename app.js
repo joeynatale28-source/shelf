@@ -47,6 +47,10 @@ const P = {
   plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
   key: '<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".6" fill="currentColor"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  monitor: '<rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  tick: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -71,7 +75,6 @@ const P = {
   full: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
   unfull: '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
   check2: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
-  chevUD: '<path d="m7 9 5-5 5 5"/><path d="m7 15 5 5 5-5"/>',
   collapse: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>', expand: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
   dotsV: '<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
@@ -79,8 +82,11 @@ const P = {
   fitP: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9.5 8h5M9.5 11.5h5M9.5 15h3"/>',
   print: '<path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/>',
 };
+// The Shelf logo (assets/shelf-logo-light.svg and -dark.svg, same shapes). Drawn inline so it follows the theme at once and
+// never waits for a file: black on Light, white on Dark, no background. logoMark(24) sets a size; without one CSS decides.
+const logoMark = (size) => `<svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"${size ? ` width="${size}" height="${size}"` : ""}><rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/></svg>`;
 const ic = (name, cls = '') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || P.file}</svg>`;
-const folderIc = (color, cls = 'fi') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true" style="color:${color || 'var(--ink2)'}"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" fill-opacity=".22"/></svg>`;
+const folderIc = (color, cls = 'fi') => `<svg class="svg ${cls} fold" viewBox="0 0 24 24" aria-hidden="true"${color ? ` style="--fc:${color}"` : ''}><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" fill-opacity=".22"/></svg>`;
 const COLORS = [null, '#4C8DFF', '#4DBDB3', '#7CB86A', '#E0AE57', '#E5534B', '#E57FA6', '#A58BEF'];
 const COLOR_NAMES = ['No color', 'Blue', 'Teal', 'Green', 'Amber', 'Red', 'Pink', 'Purple'];
 
@@ -98,6 +104,7 @@ function fmtDate(t) {
   if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
+const fmtDay2 = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 const fmtLong = (t) => new Date(t).toLocaleString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 function fmtAgo(t) {
   const s = (Date.now() - t) / 1000;
@@ -146,7 +153,8 @@ function cleanCfg(src) {
   const def = window.SHELF_SETTINGS();
   if (src && typeof src === 'object') Object.keys(def).forEach((k) => { if (k in src && typeof src[k] === typeof def[k]) def[k] = src[k]; });
   // Only known settings are kept: older builds stored sample domains and connections here.
-  if (def.theme !== 'light') def.theme = 'dark';
+  if (!['light', 'dark', 'system'].includes(def.theme)) def.theme = 'dark';
+  if (typeof def.lookAt !== 'number' || !(def.lookAt >= 0)) def.lookAt = 0;
   if (!/^#[0-9A-Fa-f]{6}$/.test(def.accent || '')) def.accent = '#4C8DFF';
   if (!['grid', 'list'].includes(def.defaultLayout)) def.defaultLayout = 'grid';
   if (!['drive', 'photos'].includes(def.startPage)) def.startPage = 'drive';
@@ -182,6 +190,7 @@ const UI = {
   sorts: { drive: { key: 'name', dir: 1 }, shared: { key: 'date', dir: -1 }, starred: { key: 'name', dir: 1 }, recent: { key: 'date', dir: -1 }, trash: { key: 'date', dir: -1 }, search: { key: 'name', dir: 1 } },
   expanded: new Set(['root']), sel: new (class extends Set { clear() { super.clear(); if (typeof UI !== 'undefined') UI.selMode = false; } })(), selMode: false,
   uploads: [], upMin: false, dragId: null, loaded: false,
+  albumSort: {}, covers: {}, // per album: photo order ('new' | 'old' | 'added') and the chosen cover photo (synced with Settings)
 };
 
 // One sort control per section; the Sort button and list headers share it
@@ -204,7 +213,9 @@ function chain(id) { const out = []; let c = it(id); let g = 0; while (c && g++ 
 function isInside(id, ancestorId) { let c = it(id); let g = 0; while (c && g++ < 64) { if (c.id === ancestorId) return true; c = it(c.parent); } return false; }
 const person = (id) => S.people[id] || { name: '', email: '' };
 const personName = (id) => person(id).name || person(id).email || 'Someone';
-const ownerLabel = (x) => mine(x) ? 'me' : personName(x.owner);
+const ownerLabel = (x) => mine(x) ? 'Me' : personName(x.owner);
+// Long names wrap at their own separators (after _ - . and spaces), not in the middle of a word
+const nameBreaks = (n) => esc(n).replace(/([_\-.])(?=[^\s])/g, '$1<wbr>');
 function displayName(x) {
   if (x.type === 'folder' || CFG.showExtensions) return x.name;
   const i = x.name.lastIndexOf('.'); return i > 0 ? x.name.slice(0, i) : x.name;
@@ -212,20 +223,148 @@ function displayName(x) {
 function folderSize(id) { return kids(id).filter((x) => !x.trashed).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0); }
 // Live Photos: an iPhone sends the still and a short .MOV with the same name. The .MOV is the still's motion, not a
 // separate video: it's left out of grids, covers and counts (the file itself stays, and Download still gives it).
-// Exact copies (same name and size) get a Duplicate badge so the extra one is easy to spot and delete.
+// Exact copies (the same bytes, whatever their names) get a Duplicate badge and a review page; only files of the same
+// size are ever compared, by SHA-256 of their contents (see metaPump), so this costs nothing for a normal library.
 const baseOf = (n) => String(n || '').replace(/\.[^.]+$/, '').toLowerCase();
-let PMEMO = { key: '', stills: new Set(), dups: new Set() };
+let PMEMO = { key: '', stills: new Set(), dups: new Set(), groups: [] };
 function photoMeta() {
-  if (PMEMO.key === 'ok' && PMEMO.items === S.items) return PMEMO; // reset by every redraw (renderContent)
+  if (PMEMO.key === 'ok' && PMEMO.items === S.items && PMEMO.mv === PMETA_V) return PMEMO; // reset by every redraw (renderContent)
   const ps = allPhotos(), key = 'ok';
-  const stills = new Set(), seen = new Map(), dups = new Set();
+  const stills = new Set(), dups = new Set(), bySha = new Map();
   ps.forEach((x) => { if (x.kind === 'image' && live(x)) stills.add(x.owner + '/' + baseOf(x.name)); });
-  ps.filter((x) => live(x)).sort((a, b) => a.modified - b.modified || (a.id < b.id ? -1 : 1)).forEach((x) => { const k = x.owner + '/' + x.name.toLowerCase() + '/' + x.size; if (seen.has(k)) dups.add(x.id); else seen.set(k, x.id); });
-  PMEMO = { key, items: S.items, stills, dups }; return PMEMO;
+  // Same bytes (SHA-256), or the same picture: thumbnails whose fingerprints (dHash) differ by at most 2 of 64 bits and
+  // that were taken in the same second, or have no capture time and nearly the same file size (a copy re-saved by an app)
+  const mineLive = ps.filter((x) => live(x) && mine(x)), parent = new Map(), find = (id) => { while (parent.get(id) !== id) id = parent.get(id); return id; };
+  mineLive.forEach((x) => parent.set(x.id, x.id));
+  const join = (a, b) => { const A = find(a.id), B = find(b.id); if (A !== B) parent.set(B, A); };
+  mineLive.forEach((x) => { const m = PMETA.get(x.id); if (!m || !m.sha) return; const k = x.size + '/' + m.sha; const g = bySha.get(k); if (g) join(g, x); else bySha.set(k, x); });
+  const fp = mineLive.filter((x) => (PMETA.get(x.id) || {}).ph);
+  for (let i = 0; i < fp.length; i++) for (let j = i + 1; j < fp.length; j++) {
+    const a = fp[i], b = fp[j]; if (a.kind !== b.kind) continue; const ma = PMETA.get(a.id), mb = PMETA.get(b.id);
+    if (ham(ma.ph, mb.ph) > 2) continue;
+    const sameTime = ma.taken && mb.taken && Math.abs(ma.taken - mb.taken) < 1500, noTime = !ma.taken && !mb.taken && Math.abs(a.size - b.size) <= Math.max(a.size, b.size) * 0.01;
+    if (sameTime || noTime) join(a, b);
+  }
+  const byRoot = new Map(); mineLive.forEach((x) => { const r = find(x.id); (byRoot.get(r) || byRoot.set(r, []).get(r)).push(x); });
+  // The first one added stays the "original"; the later copies are the duplicates
+  const groups = [...byRoot.values()].filter((g) => g.length > 1).map((g) => g.sort((a, b) => (a.created || a.modified) - (b.created || b.modified) || (a.id < b.id ? -1 : 1)));
+  groups.forEach((g) => g.slice(1).forEach((x) => dups.add(x.id)));
+  PMEMO = { key, items: S.items, mv: PMETA_V, stills, dups, groups }; return PMEMO;
 }
 const isCompanion = (x) => !!x && x.kind === 'video' && x.lib === 'photos' && photoMeta().stills.has(x.owner + '/' + baseOf(x.name));
 const isDup = (x) => photoMeta().dups.has(x.id);
-const photos = () => allPhotos().filter((x) => mine(x) && live(x) && !isCompanion(x)).sort((a, b) => b.modified - a.modified);
+const ham = (a, b) => { let n = 0; for (let i = 0; i < 16; i++) { let v = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (v) { n += v & 1; v >>= 1; } } return n; };
+// 64-bit difference hash of a picture's thumbnail: 9×8 grey pixels, one bit per left/right brightness step
+async function dhash(url) {
+  const bmp = await createImageBitmap(await (await fetch(url)).blob());
+  const c = document.createElement('canvas'); c.width = 9; c.height = 8; const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(bmp, 0, 0, 9, 8); bmp.close && bmp.close(); const d = g.getImageData(0, 0, 9, 8).data; let bits = '';
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const i = (y * 9 + x) * 4, L = d[i] * 3 + d[i + 1] * 6 + d[i + 2], R = d[i + 4] * 3 + d[i + 5] * 6 + d[i + 6]; bits += L > R ? '1' : '0'; }
+  let hex = ''; for (let i = 0; i < 64; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16); return hex;
+}
+// When a photo was taken (from its own EXIF / QuickTime data), else when it was uploaded
+const shot = (x) => (PMETA.get(x.id) || {}).taken || x.created || x.modified;
+const hasTaken = (x) => !!(PMETA.get(x.id) || {}).taken;
+const photos = () => allPhotos().filter((x) => mine(x) && live(x) && !isCompanion(x)).sort((a, b) => shot(b) - shot(a) || (a.id < b.id ? -1 : 1));
+// A name a phone or an export tool made up (a UUID or a long hex string) says nothing: Shelf offers to rename it
+const isGenName = (n) => /^(?:[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}|[0-9a-f]{24,})(?:\.[a-z0-9]{1,5})?$/i.test(String(n || '').trim());
+function suggestName(x) {
+  const ext = x.name.includes('.') ? x.name.slice(x.name.lastIndexOf('.')) : '';
+  const m = PMETA.get(x.id) || {}, t = m.taken || x.created || x.modified, d = new Date(t), p = (n) => String(n).padStart(2, '0');
+  const word = x.kind === 'video' ? 'Video' : x.lib === 'photos' || x.kind === 'image' ? 'Photo' : (KIND_LABEL[x.kind] || 'File');
+  return `${word} ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}${ext.toLowerCase()}`;
+}
+
+// ---------- Files with no extension: what they really are, from their first bytes ----------
+// "Contract" with no .pdf, a PNG saved as "Logo": the name and the stored type (application/octet-stream) say nothing,
+// so Shelf reads the first 4 KB once (range request), remembers the answer on this device, and previews them properly.
+const SNIFF_KEY = 'shelf.sniff.v1', SNIFF = new Map(); let sniffRun = false;
+try { const j = JSON.parse(localStorage.getItem(SNIFF_KEY) || '{}'); Object.keys(j).forEach((k) => SNIFF.set(k, j[k])); } catch (e) {}
+const needsSniff = (x) => x.type === 'file' && !/\.[a-z0-9]{1,6}$/i.test(x.name) && (!x.mime || x.mime === 'application/octet-stream') && x.size > 0;
+function sniffBytes(b, text) {
+  const has = (sig, at = 0) => sig.every((v, i) => b[at + i] === v);
+  if (has([0x25, 0x50, 0x44, 0x46])) return { kind: 'pdf', label: 'PDF' };
+  if (has([0x89, 0x50, 0x4e, 0x47])) return { kind: 'image', label: 'PNG image', mime: 'image/png' };
+  if (has([0xff, 0xd8, 0xff])) return { kind: 'image', label: 'JPEG image', mime: 'image/jpeg' };
+  if (has([0x47, 0x49, 0x46, 0x38])) return { kind: 'image', label: 'GIF image', mime: 'image/gif' };
+  if (has([0x52, 0x49, 0x46, 0x46]) && has([0x57, 0x45, 0x42, 0x50], 8)) return { kind: 'image', label: 'WebP image', mime: 'image/webp' };
+  if (has([0x66, 0x74, 0x79, 0x70], 4)) { const brand = String.fromCharCode(...b.slice(8, 12)); return /hei|mif|avi/.test(brand) ? { kind: 'image', label: 'HEIC image' } : { kind: 'video', label: 'Video' }; }
+  if (has([0x50, 0x4b, 0x03, 0x04])) {
+    if (/word\//.test(text)) return { kind: 'doc', fmt: 'docx', label: 'Word document' };
+    if (/xl\//.test(text)) return { kind: 'sheet', fmt: 'xlsx', label: 'Excel spreadsheet' };
+    if (/ppt\//.test(text)) return { kind: 'slides', fmt: 'pptx', label: 'PowerPoint presentation' };
+    return { kind: 'zip', label: 'ZIP archive' };
+  }
+  if (/^<roblox[!\s]/.test(text)) return { kind: 'file', label: 'Roblox place file', why: 'Roblox place files open in Roblox Studio.' };
+  if (/^\{\\rtf/.test(text)) return { kind: 'doc', fmt: 'rtf', label: 'Rich Text document' };
+  if (/^\s*(<!doctype html|<html)/i.test(text)) return { kind: 'text', label: 'HTML' };
+  const printable = b.slice(0, 1024).every((c) => c === 9 || c === 10 || c === 13 || (c >= 32 && c !== 127) || c >= 128);
+  if (printable) return { kind: 'text', label: 'Text' };
+  return { kind: 'file', label: 'File' };
+}
+async function sniffPump() {
+  if (sniffRun) return; sniffRun = true;
+  try {
+    const list = every().filter((x) => needsSniff(x) && live(x) && !SNIFF.has(x.id)); let changed = false;
+    for (const x of list) {
+      try {
+        const u = await signedUrl(x); const r = await fetch(u, { headers: { Range: 'bytes=0-4095' } }); if (!r.ok) continue;
+        const b = new Uint8Array(await r.arrayBuffer()).slice(0, 4096), res = sniffBytes(b, new TextDecoder('latin1').decode(b));
+        SNIFF.set(x.id, res); x.kind = res.kind; changed = true;
+      } catch (e) {}
+    }
+    if (changed) { try { localStorage.setItem(SNIFF_KEY, JSON.stringify(Object.fromEntries([...SNIFF].slice(-2000)))); } catch (e) {} if (UI.loaded && !menuEl) renderContent(); if (V) drawViewer(); }
+  } finally { sniffRun = false; }
+}
+
+// ---------- Photo details (capture date, camera, place) and duplicate fingerprints ----------
+// Read once per photo from the file itself (media-meta.js, a few KB by range request), kept on this device, and saved to
+// the account (shelf_file_thumbs.taken_at / meta / sha256) when the server has those columns, so every device has them.
+const PMETA_KEY = 'shelf.meta.v1', PMETA = new Map(); let PMETA_V = 0, metaCols = null, metaRun = false, metaT = null;
+try { const j = JSON.parse(localStorage.getItem(PMETA_KEY) || '{}'); Object.keys(j).forEach((k) => PMETA.set(k, j[k])); } catch (e) {}
+function metaSave() { clearTimeout(metaT); metaT = setTimeout(() => { try { localStorage.setItem(PMETA_KEY, JSON.stringify(Object.fromEntries([...PMETA].slice(-5000)))); } catch (e) {} }, 400); }
+function metaFromRow(r) {
+  if (!r || (!r.taken_at && !r.meta && !r.sha256)) return;
+  const m = { ...(r.meta && typeof r.meta === 'object' ? r.meta : {}), v: 1 };
+  if (r.taken_at) m.taken = Date.parse(r.taken_at); if (r.sha256) m.sha = r.sha256;
+  const had = PMETA.get(r.file_id); if (had && had.sha && !m.sha) m.sha = had.sha;
+  PMETA.set(r.file_id, m);
+}
+let metaRedrawT = null;
+function metaChanged() {
+  PMETA_V++; metaSave();
+  clearTimeout(metaRedrawT);
+  metaRedrawT = setTimeout(() => { if (!UI.loaded || menuEl || document.querySelector('#layer .dialog')) return; const v = UI.route.view; if (v === 'photos' || v === 'starred' || (v === 'recent')) renderContent(); if (V && V.info) drawViewer(); }, 700);
+}
+async function metaSaveServer(id) {
+  if (!metaCols || !TH.has(id)) return; const m = PMETA.get(id); if (!m) return; const x = it(id); if (!x || !mine(x)) return;
+  const { taken, sha, v, ...rest } = m;
+  try { await q(sb.from('shelf_file_thumbs').update({ taken_at: taken ? new Date(taken).toISOString() : null, meta: rest, ...(sha ? { sha256: sha } : {}) }).eq('file_id', id)); } catch (e) { console.warn('photo details', e); }
+}
+async function metaPump() {
+  if (metaRun || !UI.loaded || !window.ShelfMeta) return; metaRun = true;
+  try {
+    const ps = allPhotos().filter((x) => mine(x) && live(x) && (x.kind === 'image' || x.kind === 'video'));
+    const need = ps.filter((x) => !PMETA.has(x.id) || !PMETA.get(x.id).v);
+    let changed = 0;
+    const work = async (x) => {
+      try { const u = await signedUrl(x); const m = await ShelfMeta.read(u, { name: x.name, mime: x.mime }); PMETA.set(x.id, { ...m, v: 1 }); }
+      catch (e) { PMETA.set(x.id, { v: 1, err: 1 }); }
+      changed++; metaSaveServer(x.id);
+      if (changed % 12 === 0) metaChanged();
+    };
+    for (let i = 0; i < need.length; i += 4) await Promise.all(need.slice(i, i + 4).map(work));
+    // Picture fingerprints from the thumbnails (already on this device or one small download each)
+    for (const x of ps) { const m = PMETA.get(x.id); if (!m || m.ph || m.phErr) continue; try { m.ph = await dhash(await thumbUrl(x)); } catch (e) { m.phErr = 1; } PMETA.set(x.id, m); changed++; if (changed % 24 === 0) metaChanged(); }
+    // Same size is the only way two files can be byte-for-byte identical: confirm those (and only those) by their contents
+    const bySize = new Map(); ps.forEach((x) => { (bySize.get(x.size) || bySize.set(x.size, []).get(x.size)).push(x); });
+    for (const g of bySize.values()) {
+      if (g.length < 2) continue;
+      for (const x of g) { const m = PMETA.get(x.id) || { v: 1 }; if (m.sha || x.size > 300 * MB) continue; try { m.sha = await ShelfMeta.hash(await signedUrl(x)); PMETA.set(x.id, m); changed++; metaSaveServer(x.id); } catch (e) {} }
+    }
+    if (changed) metaChanged();
+  } finally { metaRun = false; }
+}
 const used = () => S.usage.bytes || 0;
 function canEdit(x) { if (mine(x)) return true; let c = x, g = 0; while (c && g++ < 64) { if (c.myPerm) return c.myPerm === 'edit'; c = it(c.parent); } return false; }
 const dbParent = (p) => (p === 'root' || !p ? null : p);
@@ -236,7 +375,7 @@ function fromFolder(r) {
   return { id: r.id, type: 'folder', name: r.name, owner: r.owner, parentDb: r.parent_id, color: r.color, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
 }
 function fromFile(r) {
-  return { id: r.id, type: 'file', name: r.name, owner: r.owner, parentDb: r.folder_id, size: Number(r.size) || 0, mime: r.mime, kind: kindOf(r.name, r.mime), path: r.storage_path, lib: r.library === 'photos' ? 'photos' : 'drive', w: r.width, h: r.height, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
+  return { id: r.id, type: 'file', name: r.name, owner: r.owner, uploadedBy: r.uploaded_by, created: ms(r.created_at), parentDb: r.folder_id, size: Number(r.size) || 0, mime: r.mime, kind: (SNIFF.get(r.id) || {}).kind || kindOf(r.name, r.mime), path: r.storage_path, lib: r.library === 'photos' ? 'photos' : 'drive', w: r.width, h: r.height, starred: r.starred, trashed: !!r.trashed_at, trashedAt: ms(r.trashed_at), modified: ms(r.updated_at), shares: [], link: 'restricted', linkPerm: 'view' };
 }
 let loadSeq = 0;
 async function loadAll() {
@@ -251,10 +390,11 @@ async function loadAll() {
     q(sb.from('shelf_albums').select('id,name,created_at,owner,starred').order('created_at', { ascending: false })),
     q(sb.from('shelf_album_photos').select('album_id,file_id,added_at').order('added_at')),
     // Which files have a thumbnail on the server (null until the server has the table)
-    thumbsOn ? q(sb.from('shelf_file_thumbs').select('file_id,width,height,duration')).catch((e) => { if (/file_thumbs|PGRST2|42P01|schema cache/i.test(String(e && (e.message || e.code)))) thumbsOn = false; return null; }) : null,
+    thumbsOn ? loadThumbRows() : null,
   ]);
   if (seq !== loadSeq) return false;
   if (thumbs) { applyThumbs(thumbs); thumbsReady = true; kickBackfill(); }
+  setTimeout(metaPump, 1500); setTimeout(sniffPump, 300);
   markThumbsKnown();
   if (guard && (WGEN !== g0 || INFLIGHT)) { setTimeout(sync, 1500); return false; } // a change of yours landed meanwhile: read again
   // Nothing changed on the server since the last read (and nothing was written from here): keep the page exactly as it is
@@ -264,11 +404,23 @@ async function loadAll() {
   DATA.sig = sig; DATA.gen = WGEN; snapSave(sig);
   return true;
 }
+// Thumbnail rows, with each photo's capture date and details when the server keeps them (columns added Dec 21)
+async function loadThumbRows() {
+  const base = 'file_id,width,height,duration';
+  if (metaCols !== false) {
+    const r = await sb.from('shelf_file_thumbs').select(base + ',taken_at,meta,sha256');
+    if (!r.error) { metaCols = true; return r.data; }
+    if (!/42703|PGRST204|column/i.test(String(r.error.code) + ' ' + String(r.error.message))) { if (/file_thumbs|PGRST2|42P01|schema cache/i.test(String(r.error.message || r.error.code))) thumbsOn = false; return null; }
+    metaCols = false;
+  }
+  return q(sb.from('shelf_file_thumbs').select(base)).catch((e) => { if (/file_thumbs|PGRST2|42P01|schema cache/i.test(String(e && (e.message || e.code)))) thumbsOn = false; return null; });
+}
 // Server thumbnails never redraw the page: tiles pick them up as they load. Video lengths saved with them make the
 // duration badges (and short-clip checks) right from the first paint on every device.
 function applyThumbs(rows) {
   const seen = new Set();
-  rows.forEach((r) => { seen.add(r.file_id); TH.set(r.file_id, { w: r.width, h: r.height, dur: r.duration }); if (r.duration > 0 && !DUR.has(r.file_id)) DUR.set(r.file_id, r.duration); });
+  rows.forEach((r) => { seen.add(r.file_id); TH.set(r.file_id, { w: r.width, h: r.height, dur: r.duration }); if (r.duration > 0 && !DUR.has(r.file_id)) DUR.set(r.file_id, r.duration); metaFromRow(r); });
+  PMETA_V++;
   [...TH.keys()].forEach((id) => { if (!seen.has(id) && !TUP.some((u) => u.file_id === id)) TH.delete(id); });
   retryTiles();
 }
@@ -299,7 +451,7 @@ function snapLoad(uid) {
 }
 function snapClear() { clearTimeout(snapT); DATA.sig = ''; DATA.gen = -1; if ('indexedDB' in window) try { indexedDB.deleteDatabase('shelf-data'); } catch (e) {} }
 // Public links load alongside, without holding up the page; badges and Settings fill in when they arrive.
-function refreshPub() { loadPub().then((ch) => { ensureLinkThumbs(); if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET && SET.sec === 'sharing') drawSettings(); } }); }
+function refreshPub() { loadPub().then((ch) => { ensureLinkThumbs(); if (ch && UI.loaded) { if (!menuEl && !layers.some((l) => !l.viewer && !l.settings)) render(); if (SET) drawSettings(); } }); }
 function applyData([folders, files, shares, swm, profiles, usage, albums, aphotos]) {
   const items = {};
   folders.forEach((r) => { items[r.id] = fromFolder(r); });
@@ -333,7 +485,7 @@ function applyData([folders, files, shares, swm, profiles, usage, albums, aphoto
   saveBoot();
   refreshPub();
 }
-async function refreshUsage() { try { const u = await q(sb.from('shelf_storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET && SET.sec === 'storage') drawSettings(); } } catch (e) {} }
+async function refreshUsage() { try { const u = await q(sb.from('shelf_storage_usage').select('bytes,quota').eq('user_id', S.me.id).maybeSingle()); if (u) { S.usage = { bytes: Number(u.bytes) || 0, quota: Number(u.quota) || 15 * GB }; renderSide(); saveBoot(); if (SET) drawSettings(); } } catch (e) {} }
 // Pick up changes made by other people (shares, revokes, edits) without a reload
 let syncing = false, syncAgain = false;
 async function sync() {
@@ -363,49 +515,23 @@ function pruneSel() { [...UI.sel].forEach((id) => { if (!it(id)) UI.sel.delete(i
 setInterval(sync, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
-// ---------- Profile picture and name: one profile for the account Shelf shares with Daylight ----------
-// Daylight keeps the account's name and photo in the sign-in account itself (user_metadata.full_name / avatar_url, the
-// photo at avatars/<your id>/avatar.png). Shelf reads and writes the same two fields, so a change in either app shows in
-// both. Daylight only trusts a photo stored under your own id; Shelf uses the same rule. A photo set in Shelf before
-// this (private shelf-avatars bucket) is still shown when the account has none.
+// ---------- Profile picture and name: one profile for the account, shared with Daylight ----------
+// The photo is a 256 px PNG at avatars/<your id>/avatar.png (public bucket, ?v= busts caches). Only a photo stored under
+// your own id counts, in all three apps. A photo set in Shelf before this (private shelf-avatars bucket) is still shown
+// when the account has none. Where the profile is kept and how it stays live: see account_profiles below.
 const AVATAR_PX = 256;
 let avatarKey = null, META = {};
 const sharedAvatar = () => { const u = META && META.avatar_url; return typeof u === 'string' && /^https:\/\//.test(u) && S.me.id && u.indexOf('/' + S.me.id + '/') !== -1 ? u : null; };
 const sharedName = () => String((META && (META.full_name || META.name)) || '').trim().slice(0, 60);
-// One profile for Daylight, Shelf and Recall: public.account_profiles (id, email, full_name, avatar_url) is the shared record. An edit in
-// any app lands there (a trigger copies the account's auth metadata into it); Shelf loads it, listens for changes over Realtime, and
-// looks again when the tab regains focus or every 30 s while visible (in case a socket dropped).
-let profChan = null, profPoll = 0, profUid = null, profListening = false;
-function applyAccountProfile(p) {
-  if (!p || !S.me.id || p.id !== S.me.id) return false;
-  const name = String(p.full_name || '').trim().slice(0, 60), av = typeof p.avatar_url === 'string' ? p.avatar_url : null;
-  const prev = JSON.stringify([sharedName(), sharedAvatar(), S.me.email]);
-  META = { ...META, full_name: name || META.full_name, avatar_url: av };
-  if (p.email) S.me.email = p.email;
-  if (JSON.stringify([sharedName(), sharedAvatar(), S.me.email]) === prev) return false;
-  if (sharedName()) { S.me.name = sharedName(); if (S.people[S.me.id]) S.people[S.me.id].name = S.me.name; }
-  refreshAvatar(); renderSide(); if (SET && SET.sec === 'general') drawSettings();
-  return true;
-}
-async function fetchAccountProfile() {
-  const r = await sb.from('account_profiles').select('id,email,full_name,avatar_url').eq('id', S.me.id).maybeSingle();
-  return r && !r.error ? r.data : null;
-}
-function stopProfileSync() { clearInterval(profPoll); profPoll = 0; profUid = null; if (profChan) { try { sb.removeChannel(profChan); } catch (e) {} profChan = null; } }
-function startProfileSync() {
-  const uid = S.me.id; if (!uid || (profUid === uid && profChan)) return;
-  stopProfileSync(); profUid = uid;
-  const refetch = () => { if (S.me.id !== uid) return; fetchAccountProfile().then(applyAccountProfile, () => {}); };
-  try { profChan = sb.channel('account-profile-' + uid).on('postgres_changes', { event: '*', schema: 'public', table: 'account_profiles', filter: 'id=eq.' + uid }, (m) => applyAccountProfile(m && m.new)).subscribe(); } catch (e) { profChan = null; }
-  profPoll = setInterval(() => { if (!document.hidden) refetch(); }, 30000);
-  if (!profListening) { profListening = true; document.addEventListener('visibilitychange', () => { if (!document.hidden && profUid) refetch(); }); window.addEventListener('focus', () => { if (profUid) refetch(); }); }
-  refetch();
-}
+let profKnown = false; // the shared account profile (name, photo) has been read since sign-in
 async function refreshAvatar() {
   const me = S.people[S.me.id]; if (!me) return;
   const shared = sharedAvatar();
   const key = shared || me.avatar || null;
   if (key === avatarKey) return;
+  // Until the shared account profile has been read, "no photo" only means "not known yet": keep the picture from
+  // the last visit instead of flashing the initials
+  if (!key && !profKnown && S.me.avatarUrl) return;
   avatarKey = key;
   const old = S.me.avatarUrl; let url = null, data = null;
   if (key) {
@@ -414,17 +540,25 @@ async function refreshAvatar() {
       else { const r = await sb.storage.from('shelf-avatars').download(key.split('?')[0]); if (r.error) throw r.error; data = r.data; }
       url = URL.createObjectURL(data);
     }
-    catch (e) { console.warn('avatar', e); avatarKey = null; }
+    catch (e) { console.warn('avatar', e); avatarKey = null; if (old) return; } // a failed refresh keeps the picture you already see (never back to initials)
   }
   if (avatarKey !== key) { if (url) URL.revokeObjectURL(url); return; }
   S.me.avatarUrl = url; if (old && old.startsWith('blob:')) URL.revokeObjectURL(old);
-  renderSide(); if (SET && SET.sec === 'general') drawSettings();
+  renderSide(); if (SET) drawSettings();
   // Keep a small copy for the next reload (the avatar is a 256 px WebP, a few KB)
   if (BOOT && BOOT.uid === S.me.id) {
     BOOT.avatarKey = key; BOOT.avatarData = null;
-    if (data && data.size < 120 * KB) { try { BOOT.avatarData = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(data); }); } catch (e) {} }
+    // Any size of picture: a 160 px copy is kept, so a reload paints the photo at once instead of the initials
+    if (data) { try { BOOT.avatarData = await smallAvatar(data); } catch (e) {} }
     saveBoot(true);
   }
+}
+async function smallAvatar(blob) {
+  if (blob.size < 24 * KB) return await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+  const bmp = await createImageBitmap(blob); const n = 160, k = Math.max(n / bmp.width, n / bmp.height);
+  const c = document.createElement('canvas'); c.width = n; c.height = n;
+  c.getContext('2d').drawImage(bmp, (n - bmp.width * k) / 2, (n - bmp.height * k) / 2, bmp.width * k, bmp.height * k); bmp.close && bmp.close();
+  const d = c.toDataURL('image/webp', 0.85); return d.startsWith('data:image/webp') ? d : c.toDataURL('image/jpeg', 0.85);
 }
 function pickAvatar() {
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
@@ -455,8 +589,7 @@ async function setAvatar(file) {
   try {
     const { error } = await store.upload(path, out.blob, { upsert: true, contentType: 'image/png', cacheControl: '3600' }); if (error) throw error;
     const pub = store.getPublicUrl(path).data.publicUrl, url = pub + (pub.indexOf('?') === -1 ? '?' : '&') + 'v=' + Date.now();
-    const r = await sb.auth.updateUser({ data: { avatar_url: url } }); if (r.error) throw r.error;
-    META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: url };
+    await saveAccountProfile({ avatar: url });
     await dropShelfAvatar();
     await refreshAvatar();
     toast('Profile photo updated in Shelf and Daylight');
@@ -471,8 +604,7 @@ async function dropShelfAvatar() {
 async function removeAvatar() {
   try {
     if (sharedAvatar()) {
-      const r = await sb.auth.updateUser({ data: { avatar_url: null } }); if (r.error) throw r.error;
-      META = (r.data && r.data.user && r.data.user.user_metadata) || { ...META, avatar_url: null };
+      await saveAccountProfile({ clearAvatar: true });
       sb.storage.from('avatars').remove([`${S.me.id}/avatar.png`]).catch(() => {});
     }
     await dropShelfAvatar();
@@ -481,15 +613,60 @@ async function removeAvatar() {
   } catch (e) { fail(e, 'Couldn’t remove your photo'); }
 }
 
+// ---------- One profile for Daylight and Shelf (public.account_profiles on main, live) ----------
+// Name, photo and email live in one row per account. Every app reads it, writes it through account_profile_save(),
+// and listens to it over Realtime, so a change made in any of the three shows here at once (and the other way round).
+// If that table isn't there (an older database), Shelf falls back to the account's metadata as before.
+let PROF_CH = null;
+function applyAccountProfile(p) {
+  if (!p || !S.me.id || p.id !== S.me.id) return;
+  const before = JSON.stringify([sharedName(), sharedAvatar(), S.me.email]);
+  META = { ...META, full_name: p.full_name || META.full_name || '', name: p.full_name || META.name || '', avatar_url: p.avatar_url || null };
+  if (p.email) S.me.email = p.email;
+  if (JSON.stringify([sharedName(), sharedAvatar(), S.me.email]) === before) return;
+  const oldName = S.me.name;
+  if (sharedName()) S.me.name = sharedName();
+  const me = S.people[S.me.id]; if (me) { me.name = S.me.name; me.email = S.me.email; }
+  if (DRAFT && DRAFT.name === oldName) DRAFT.name = S.me.name; // an untouched name field follows the change
+  if (BOOT && BOOT.uid === S.me.id) { BOOT.name = S.me.name; BOOT.email = S.me.email; saveBoot(true); }
+  if (!UI.loaded) return;
+  refreshAvatar(); renderSide(); if (SET) drawSettings();
+}
+async function loadAccountProfile() {
+  if (!S.me.id) return;
+  try { const r = await sb.from('account_profiles').select('id,email,full_name,avatar_url').eq('id', S.me.id).maybeSingle(); if (!r.error && r.data) applyAccountProfile(r.data); } catch (e) {}
+  if (!profKnown) { profKnown = true; if (UI.loaded) refreshAvatar(); }
+}
+function watchAccountProfile() {
+  unwatchAccountProfile(); if (!S.me.id) return;
+  PROF_CH = sb.channel('account-profile-' + S.me.id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'account_profiles', filter: 'id=eq.' + S.me.id }, (m) => applyAccountProfile(m && m.new))
+    .subscribe((st) => { if (st === 'SUBSCRIBED') loadAccountProfile(); }); // catch anything changed while connecting
+}
+function unwatchAccountProfile() { if (PROF_CH) { try { sb.removeChannel(PROF_CH); } catch (e) {} PROF_CH = null; } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAccountProfile(); });
+// Save the name and/or photo for both apps. f = { name } | { avatar } | { clearAvatar: true }
+async function saveAccountProfile(f) {
+  const r = await sb.rpc('account_profile_save', { p_full_name: f.name != null ? f.name : null, p_avatar_url: f.avatar || null, p_clear_avatar: !!f.clearAvatar });
+  if (!r.error) { applyAccountProfile(r.data); return; }
+  if (!(r.error.code === 'PGRST202' || /account_profile_save/.test(r.error.message || ''))) throw r.error;
+  const data = {}; if (f.name != null) data.full_name = f.name; if (f.avatar) data.avatar_url = f.avatar; if (f.clearAvatar) data.avatar_url = null;
+  const u = await sb.auth.updateUser({ data }); if (u.error) throw u.error;
+  META = (u.data && u.data.user && u.data.user.user_metadata) || { ...META, ...data };
+}
+
 // ---------- Settings sync (account-wide, most recent change wins) ----------
 const SORT_KEYS = ['name', 'date', 'size'];
-const viewSnap = () => ({ layout: UI.layout, sorts: UI.sorts, expanded: [...UI.expanded].slice(0, 500) });
+const viewSnap = () => ({ layout: UI.layout, sorts: UI.sorts, expanded: [...UI.expanded].slice(0, 500), albumSort: UI.albumSort, covers: UI.covers });
 let viewJson = '', pushT = null, pulling = false;
 function applyView(v) {
   if (!v || typeof v !== 'object') return;
   if (['grid', 'list'].includes(v.layout)) UI.layout = v.layout;
   if (v.sorts && typeof v.sorts === 'object') Object.keys(v.sorts).forEach((k) => { const o = v.sorts[k]; if (/^[a-z]{1,12}$/.test(k) && o && SORT_KEYS.includes(o.key) && (o.dir === 1 || o.dir === -1)) UI.sorts[k] = { key: o.key, dir: o.dir }; });
   if (Array.isArray(v.expanded)) UI.expanded = new Set(['root', ...v.expanded.filter((x) => typeof x === 'string').slice(0, 500)]);
+  const idMap = (o, ok) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([k, x]) => /^[0-9a-f-]{36}$/.test(k) && ok(x)).slice(0, 500));
+  if (v.albumSort) UI.albumSort = idMap(v.albumSort, (x) => ['new', 'old', 'added'].includes(x));
+  if (v.covers) UI.covers = idMap(v.covers, (x) => typeof x === 'string' && /^[0-9a-f-]{36}$/.test(x));
   viewJson = JSON.stringify(viewSnap());
 }
 // Called after the view redraws: a changed layout, sort or folder tree saves to the account right away
@@ -528,7 +705,7 @@ async function pullSettings() {
     const st = row.settings || {};
     CFG = cleanCfg(st.cfg); applyView(st.view);
     SYNC = { ...SYNC, uid: S.me.id, at: row.updated_at, pending: false, view: viewSnap(), ready: true }; saveCfg();
-    applyCfg();
+    applyCfg(); adoptLook();
     if (SET) { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; drawSettings(); }
     if (UI.loaded) render();
   } catch (e) { console.warn('settings pull', e); }
@@ -698,6 +875,40 @@ function setThumb(x, blob) {
   const old = THUMBS.get(x.id); const u = URL.createObjectURL(blob); THUMBS.set(x.id, u); if (old) URL.revokeObjectURL(old);
   document.querySelectorAll(`img[data-fid="${x.id}"]:not([data-full])`).forEach((im) => { if (im.src !== u) im.src = u; });
   return u;
+}
+// Pictures already saved on this device are read ahead, so a page opens with its photos in place instead of a grid of
+// blank tiles that fill in a moment later. The saved copies stay on disk (only their addresses are held here).
+async function readyThumbs(list) {
+  if (!('caches' in window)) return;
+  const want = list.filter((x) => x && !(THUMBS.has(x.id) && SEEN.has(x.id))); if (!want.length) return;
+  try {
+    const c = await caches.open(THUMB_CACHE), uid = S.me.id;
+    await Promise.all(want.map(async (x) => {
+      if (!THUMBS.has(x.id)) {
+        const r = await c.match(thumbKey(x)); if (!r) return; const b = await r.blob();
+        if (S.me.id !== uid) return; if (!THUMBS.has(x.id)) setThumb(x, b);
+      }
+      const im = new Image(); im.src = THUMBS.get(x.id); await im.decode().then(() => SEEN.add(x.id), () => {});
+    }));
+  } catch (e) { /* the tiles load them on their own */ }
+}
+// The first screens of the photo page being opened (null: another page)
+const firstPhotos = (r) => r.view === 'photos' ? (r.tab === 'albums' ? S.albums.flatMap((a) => albumPhotos(a).slice(0, 4)) : photoList(r)).slice(0, 48) : r.view === 'starred' ? starredPhotos().slice(0, 48) : [];
+// A moment after Shelf opens, the newest photos and the album covers are made ready, so Photos is instant from any page.
+// The ones this device doesn't have yet are fetched too (small pictures), unless the connection asks to save data.
+let aheadT = 0;
+function photosAhead() {
+  clearTimeout(aheadT);
+  aheadT = setTimeout(async () => {
+    const uid = S.me.id; if (!uid || !UI.loaded) return;
+    const list = [...new Set([...firstPhotos({ view: 'photos', tab: 'library' }), ...firstPhotos({ view: 'photos', tab: 'albums' })])];
+    await readyThumbs(list);
+    const net = navigator.connection; if (S.me.id !== uid || (net && net.saveData)) return;
+    const need = list.filter((x) => !THUMBS.has(x.id) && TH.has(x.id)); let i = 0;
+    const next = async () => { while (i < need.length && S.me.id === uid) { try { await thumbUrl(need[i++]); } catch (e) {} } };
+    await Promise.all([next(), next(), next(), next()]);
+    if (S.me.id === uid) readyThumbs(list);
+  }, 400);
 }
 // Tiles on screen go first: the newest request whose tile is still in view is made next; tiles you scrolled past wait.
 function thumbUrl(x, img) {
@@ -887,7 +1098,7 @@ function noteDur(id, d) {
   clearTimeout(durT); durT = setTimeout(() => { try { localStorage.setItem(DUR_KEY, JSON.stringify(Object.fromEntries([...DUR].slice(-800)))); } catch (e) {} }, 500);
 }
 const vbadgeIn = (id) => `${ic('play', 'xs filled')}${DUR.get(id) ? `<i>${fmtDur(DUR.get(id))}</i>` : ''}`;
-const vbadge = (x) => `<span class="vbadge" data-vb="${x.id}" ${!DUR.has(x.id) || isClip(x) ? 'hidden' : ''}>${vbadgeIn(x.id)}</span>`; // shown once the length is known and it's a real video
+const vbadge = (x) => `${isClip(x) ? '' : `<span class="vplay" aria-hidden="true">${ic('play', 'filled')}</span>`}<span class="vbadge" data-vb="${x.id}" ${isClip(x) ? 'hidden' : ''}>${vbadgeIn(x.id)}</span>`; // every real video shows a play mark (and its length once known)
 async function videoUrl(x) { const c = VURL.get(x.id); if (c && c.t > Date.now() - 8 * 60e3) return c.u; const u = await signedUrl(x); VURL.set(x.id, { u, t: Date.now() }); return u; }
 function loadVid(v) {
   const x = it(v.dataset.vid); if (!x) return;
@@ -943,8 +1154,40 @@ const vio = 'IntersectionObserver' in window ? new IntersectionObserver((es) => 
 // A preview's address is its page plus ?view=<file id>, e.g. #/drive/<folder>?view=<file>: Back closes it, and a
 // copied address opens the same file again (for anyone signed in who can see it).
 const hashBase = () => location.hash.replace(/\?.*$/, '');
+// The address without its ?view= part (a search keeps its ?q= and filters), and the search's own settings
+const hashNoView = () => { const i = location.hash.indexOf('?'); if (i < 0) return location.hash; const p = new URLSearchParams(location.hash.slice(i + 1)); p.delete('view'); p.delete('settings'); const t = p.toString().replace(/\+/g, '%20'); return location.hash.slice(0, i) + (t ? '?' + t : ''); };
+const hashParams = () => { const i = location.hash.indexOf('?'); return new URLSearchParams(i < 0 ? '' : location.hash.slice(i + 1)); };
+function searchHash() {
+  const p = new URLSearchParams(); p.set('q', UI.q);
+  if (SF.lib !== 'all') p.set('in', SF.lib); if (SF.type !== 'any') p.set('type', SF.type); if (SF.starred) p.set('starred', '1'); if (SF.date !== 'any') p.set('date', SF.date);
+  return '#/search?' + p.toString().replace(/\+/g, '%20');
+}
+// Search has its own address (#/search?q=…): the first letter adds one history step (Back returns to the page you
+// searched from), every change after it replaces that step, and the address reloads or shares the same results
+let SEARCH_FROM = null, SEARCH_PUSHED = false;
+function syncSearchHash() {
+  if (!UI.loaded || V) return;
+  const want = searchHash();
+  if (hashBase() !== '#/search') { SEARCH_FROM = location.hash; history.pushState(null, '', want); SEARCH_PUSHED = true; }
+  else if (location.hash !== want) history.replaceState(null, '', want);
+  VIEW_BASE = hashNoView();
+}
+function endSearch() {
+  UI.q = ''; const qi = $('#q'); if (qi) qi.value = ''; SF = SF_DEF();
+  if (hashBase() !== '#/search') return render();
+  if (SEARCH_PUSHED) { SEARCH_PUSHED = false; history.back(); return; }
+  history.replaceState(null, '', SEARCH_FROM && !/^#\/search/.test(SEARCH_FROM) ? SEARCH_FROM : '#/drive'); route();
+}
+// Settings sections have their own address too: <page>?settings=storage reopens Storage on reload or from a link
+const hashSettings = () => { const s = hashParams().get('settings'); return s && SECTIONS.some((x) => x[0] === s) ? s : null; };
+function noteSettingsHash(sec) {
+  if (!UI.loaded || /^#\/(s|i)\//.test(location.hash) || (!sec && !hashSettings())) return;
+  const p = hashParams(); if (sec) p.set('settings', sec); else p.delete('settings');
+  const t = p.toString().replace(/\+/g, '%20'), want = (hashBase() || '#/drive') + (t ? '?' + t : '');
+  if (location.hash !== want) history.replaceState(null, '', want);
+}
 const hashView = () => { const m = location.hash.match(/[?&]view=([^&]+)/); return m ? decodeURIComponent(m[1]) : null; };
-const ROUTES = ['drive', 'photos', 's', 'i', 'shared', 'starred', 'recent', 'trash'];
+const ROUTES = ['drive', 'photos', 's', 'i', 'shared', 'starred', 'recent', 'trash', 'search'];
 function parseHash() {
   const parts = hashBase().replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   const [a, b, c] = parts;
@@ -952,9 +1195,11 @@ function parseHash() {
   if (a === 'drive') { if (!b) return { view: 'drive', id: 'root' }; const f = it(b); return f && f.type === 'folder' && live(f) ? { view: 'drive', id: b } : { view: 'missing', what: 'folder' }; }
   if (a === 'photos') {
     if (b === 'album') return S.albums.some((x) => x.id === c) ? { view: 'photos', tab: 'album', album: c } : { view: 'missing', what: 'album' };
+    if (b === 'duplicates') return { view: 'photos', tab: 'duplicates' };
     if (!b || ['starred', 'favorites', 'albums', 'library'].includes(b)) return { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
     return { view: 'missing', what: 'page' };
   }
+  if (a === 'search') return { view: 'search' };
   if (a === 's' && b) return { view: 'link', token: b };
   if (a === 'i' && b) return { view: 'item', id: b };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
@@ -965,8 +1210,9 @@ function rawRoute() {
   const [a, b, c] = hashBase().replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   if (!a) return CFG.startPage === 'photos' ? { view: 'photos', tab: 'library' } : { view: 'drive', id: 'root' };
   if (a === 'drive') return { view: 'drive', id: b || 'root' };
-  if (a === 'photos') return b === 'album' && c ? { view: 'photos', tab: 'album', album: c } : { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
+  if (a === 'photos') return b === 'album' && c ? { view: 'photos', tab: 'album', album: c } : b === 'duplicates' ? { view: 'photos', tab: 'duplicates' } : { view: 'photos', tab: b === 'starred' || b === 'favorites' ? 'favorites' : b === 'albums' ? 'albums' : 'library' };
   if (['shared', 'starred', 'recent', 'trash'].includes(a)) return { view: a };
+  if (a === 'search') return { view: 'drive', id: 'root' };
   return { view: 'missing', what: 'page' };
 }
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
@@ -997,17 +1243,31 @@ function route() {
     else { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; setTimeout(() => toast('You don’t have access to that item, or it was deleted'), 60); }
   }
   if (r.view === 'shared' && !hasSharedWithMe()) { history.replaceState(null, '', '#/drive'); r = { view: 'drive', id: 'root' }; }
+  if (r.view === 'search') {
+    // A search address (typed, reloaded, shared or reached with Back): the results over the page it was made from
+    const p = hashParams(), q = (p.get('q') || '').trim();
+    if (!q) { history.replaceState(null, '', '#/drive'); return route(); }
+    SF = SF_DEF(); const lib = p.get('in'), type = p.get('type'), date = p.get('date');
+    if (['drive', 'photos'].includes(lib)) SF.lib = lib; if (SF_TYPES.some((t) => t[0] === type)) SF.type = type; if (SF_DATES.some((t) => t[0] === date)) SF.date = date; SF.starred = p.get('starred') === '1';
+    UI.q = q; const s = $('#q'); if (s && s.value.trim() !== q) s.value = q;
+    if (!UI.route || UI.route.view === 'search' || UI.route.view === 'missing') UI.route = { view: 'drive', id: 'root' };
+    UI.sel.clear(); dropMenus(); document.body.classList.remove('side-open');
+    render(); $('#content').scrollTop = 0; VIEW_BASE = hashNoView(); syncViewerToHash(); return;
+  }
   UI.route = r; UI.sel.clear(); dropMenus();
-  if (UI.q) { UI.q = ''; const s = $('#q'); if (s) s.value = ''; }
+  if (UI.q) { UI.q = ''; SF = SF_DEF(); SEARCH_PUSHED = false; const s = $('#q'); if (s) s.value = ''; }
   document.body.classList.remove('side-open');
   render(); $('#content').scrollTop = 0;
-  VIEW_BASE = hashBase(); syncViewerToHash();
+  VIEW_BASE = hashNoView(); syncViewerToHash();
 }
 // Back/forward between a page and a preview on it only opens or closes the preview: the page underneath stays put
 let VIEW_BASE = null;
 function onHash() {
-  if (UI.loaded && VIEW_BASE !== null && hashBase() === VIEW_BASE && !/^#\/(s|i)\//.test(location.hash)) return syncViewerToHash();
+  const ss = UI.loaded ? hashSettings() : null;
+  if (ss && hashNoView() === VIEW_BASE) return openSettings(ss); // same page: only Settings opens (or changes section)
+  if (UI.loaded && VIEW_BASE !== null && hashNoView() === VIEW_BASE && !/^#\/(s|i)\//.test(location.hash)) return syncViewerToHash();
   route();
+  if (ss) openSettings(ss);
 }
 function syncViewerToHash() {
   if (!UI.loaded) return;
@@ -1015,20 +1275,27 @@ function syncViewerToHash() {
   if (!id) { if (V) closeViewer(true); return; }
   if (V && V.ids[V.index] === id) return;
   const x = it(id);
-  if (!x || !live(x) || x.type !== 'file' || (x.lib === 'photos' && !mine(x))) { history.replaceState(null, '', hashBase()); if (V) closeViewer(true); setTimeout(() => toast('That file isn’t available. It may have been deleted, or you don’t have access.'), 60); return; }
-  if (x.lib === 'photos' && (UI.route.view === 'photos' || UI.route.view === 'starred')) { const list = UI.route.view === 'photos' ? photoList(UI.route) : starredPhotos(); const i = list.findIndex((y) => y.id === id); return openViewer(i > -1 ? list.map((y) => y.id) : [id], Math.max(0, i), { album: UI.route.tab === 'album' ? UI.route.album : null }); }
+  if (!x || !live(x) || x.type !== 'file' || (x.lib === 'photos' && !mine(x))) { history.replaceState(null, '', hashNoView()); if (V) closeViewer(true); setTimeout(() => toast('That file isn’t available. It may have been deleted, or you don’t have access.'), 60); return; }
+  if (x.lib === 'photos' && (UI.route.view === 'photos' || UI.route.view === 'starred')) { const list = UI.route.view === 'photos' ? photoList(UI.route) : sorted(starredPhotos()); const i = list.findIndex((y) => y.id === id); return openViewer(i > -1 ? list.map((y) => y.id) : [id], Math.max(0, i), { album: UI.route.tab === 'album' ? UI.route.album : null }); }
   openFile(id);
 }
 // The browser tab says where you are: the page, or the open file's name
+function PAGE_TITLE(r) {
+  if (r.view === 'drive') return r.id === 'root' ? 'My Drive' : (it(r.id) || {}).name || 'My Drive';
+  if (r.view === 'photos') { const al = r.tab === 'album' && albumOf(r.album); return al ? al.name : ({ favorites: 'Starred photos', albums: 'Albums', album: 'Album', duplicates: 'Duplicates' })[r.tab] || 'Photos'; }
+  return ({ shared: 'Shared with me', starred: 'Starred', recent: 'Recent', trash: 'Trash', search: 'Search', missing: 'Not found' })[r.view] || '';
+}
 function setTitle() {
   const x = V && it(V.ids[V.index]); const r = UI.route;
   if (x) { document.title = `${x.name} · Shelf`; return; }
-  if (!S.me.id || !UI.loaded) { document.title = 'Shelf'; return; }
-  if (UI.q) { document.title = `Search · Shelf`; return; }
-  const al = r.tab === 'album' && albumOf(r.album);
-  const t = r.view === 'drive' ? (r.id === 'root' ? 'My Drive' : (it(r.id) || {}).name || 'My Drive') : r.view === 'photos' ? (al ? al.name : r.tab === 'favorites' ? 'Starred photos' : r.tab === 'albums' ? 'Albums' : 'Photos')
-    : ({ shared: 'Shared with me', starred: 'Starred', recent: 'Recent', trash: 'Trash', missing: 'Not found' })[r.view] || 'Shelf';
-  document.title = `${t} · Shelf`;
+  if (!UI.loaded || !S.me.id) {
+    // Signed out, or still loading: the sign-in page's name, or the page being opened (names of folders and albums follow)
+    if (AUTH) { document.title = 'Sign in · Shelf'; return; }
+    const p = rawRoute(), t = storedUid() && !(p.view === 'drive' && p.id !== 'root') ? PAGE_TITLE(p) : ''; document.title = t ? `${t} · Shelf` : 'Shelf'; return;
+  }
+  if (SET) { document.title = 'Settings · Shelf'; return; }
+  if (UI.q) { document.title = `“${UI.q}” · Search · Shelf`; return; }
+  document.title = `${PAGE_TITLE(r) || 'Shelf'} · Shelf`;
 }
 function uploadTarget() {
   const r = UI.route;
@@ -1052,16 +1319,6 @@ function setRail(on) {
   closeMenu(); document.documentElement.classList.toggle('side-rail', on); renderSide();
   const f = $(on ? '#side .side-expand' : '#side .side-collapse'); if (f) f.focus({ preventScroll: true });
 }
-// ---------- App switcher ----------
-// Joey's apps, in menu order. They share one login (Supabase "main") and one origin (joeynatale28-source.github.io), so
-// moving between them needs no new sign-in. To add an app later (e.g. a quiz/study app), add one entry here.
-const APPS = [
-  { id: 'daylight', name: 'Daylight', sub: 'Personal calendar', url: 'https://joeynatale28-source.github.io/daylight/dashboard/', mark: 'assets/daylight-mark' },
-  { id: 'shelf', name: 'Shelf', sub: 'Drive and Photos', url: null, mark: 'assets/shelf-mark' }, // this app
-];
-function appsMenu(b) {
-  openMenu(b, APPS.map((a) => ({ app: a, current: !a.url, run: () => { if (a.url) location.assign(a.url); else { if (UI.q) { UI.q = ''; $('#q').value = ''; } go('#/drive'); } } })), { appsAt: true });
-}
 function renderSide() {
   queueMicrotask(noteView);
   const r = UI.route, q = UI.q, rail = railOn();
@@ -1073,7 +1330,7 @@ function renderSide() {
   $('#side').innerHTML = `
     <div class="side-top">
       <div class="brand-row">
-        <button class="brand-home app-switch" data-act="apps" aria-haspopup="menu" aria-expanded="false" aria-label="Switch app (current: Shelf)" title="Switch app"><span class="logo-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-mark-dark-128.png" alt=""><img class="mk-l" src="assets/shelf-mark-light-128.png" alt=""></span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span><span class="app-chev" aria-hidden="true">${ic('chevUD', 'xs')}</span></button>
+        <button class="brand-home" data-go="#/drive" aria-label="Shelf home" title="Shelf home"><span class="logo-tile" aria-hidden="true">${logoMark()}</span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span></button>
         <button class="icon-btn side-collapse" data-act="rail" data-v="1" aria-label="Collapse sidebar" title="Collapse sidebar">${ic('collapse', 'sm')}</button>
       </div>
       <button class="create-pill" data-act="new-menu" aria-haspopup="menu" aria-label="New" title="New">${ic('plus')}<span class="create-label">New</span><span class="create-chev" aria-hidden="true">${ic('chevD', 'xs')}</span></button>
@@ -1088,7 +1345,8 @@ function renderSide() {
     </nav>
     <div class="side-bottom">
       <div class="side-label" id="side-storage-h">Storage</div>
-      <button class="side-storage" aria-describedby="side-storage-h" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used" title="Storage">
+      <button class="side-storage" aria-describedby="side-storage-h" data-act="settings" data-sec="storage" aria-label="Storage: ${fmtSize(u)} of 15 GB used" title="${esc(storageSplitLabel())}">
+        <span class="st-rail" aria-hidden="true">${ic('disk')}</span>
         <span class="st-text">${fmtSize(u)} of 15 GB used</span>
         <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span>
       </button>
@@ -1117,9 +1375,9 @@ function buildToolbar() {
   // search starts or ends
   let qRaf = 0;
   q.addEventListener('input', () => {
-    if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = !!UI.q; if (v === UI.q) return; UI.q = v; if (was !== !!v) renderSide(); renderContent(); });
+    if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = !!UI.q; if (v === UI.q) return; if (!v) return endSearch(); UI.q = v; if (was !== !!v) renderSide(); renderContent(); });
   });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menuEl) { q.value = ''; UI.q = ''; SF = SF_DEF(); q.blur(); render(); } });
+  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menuEl) { q.blur(); endSearch(); } });
 }
 function updateToolbar() {
   const v = UI.route.view;
@@ -1130,7 +1388,7 @@ function updateToolbar() {
   const canAdd = driveV && (UI.route.id === 'root' || canEdit(it(UI.route.id) || {}));
   const al = photosV && UI.route.tab === 'album' ? albumOf(UI.route.album) : null;
   $('#tb-new').hidden = !canAdd; $('#tb-up').hidden = !canAdd; $('#tb-upp').hidden = !photosV || (al && !canEditAlbum(al));
-  $('#layout-seg').hidden = hideLayout || (!UI.q && (v === 'missing' || (v === 'starred' && !starredDrive().length)));
+  $('#layout-seg').hidden = hideLayout || (!UI.q && (v === 'missing' || (v === 'starred' && !starredDrive().length && !starredPhotos().length)));
   $$('#layout-seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === UI.layout));
 }
 
@@ -1175,7 +1433,7 @@ function renderContent() {
   lastView = vk;
   c.dataset.view = UI.q ? 'search' : r.view;
   if (!UI.loaded) return c.innerHTML = skeletonView();
-  if (UI.q) { c.innerHTML = searchView(); setTitle(); return pumpRest(); }
+  if (UI.q) { c.innerHTML = searchView(); syncSearchHash(); setTitle(); return pumpRest(); }
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);
   else if (r.view === 'shared') c.innerHTML = sharedView();
@@ -1195,7 +1453,7 @@ function selBarHtml() {
   return `<button class="icon-btn sm" data-act="sel-clear" aria-label="Exit selection" title="Exit selection (Esc)">${ic('x')}</button>
     <b class="sel-n" aria-live="polite">${n ? `${n} selected` : 'Select photos'}</b>
     <button class="btn sm ghost sel-all" data-act="sel-all" ${ids.length ? '' : 'disabled'}>${all ? 'Deselect all' : 'Select all'}</button>
-    <span class="sel-acts">${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'star', 'Star') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
+    <span class="sel-acts">${B('sel-dl', 'download', 'Download')}${own ? B('sel-album', 'album', 'Add to album') + B('sel-fav', 'star', 'Star') : ''}${a ? B('sel-unalbum', 'minus', 'Remove from album') : ''}${own ? B('sel-del', 'trash', 'Delete', 'danger') : ''}</span>`;
 }
 function syncSel() {
   const main = $('#main'); if (!main) return;
@@ -1305,7 +1563,7 @@ let imgN = 0;
 // Documents get a clean file-type tile (no made-up page content): the type's icon, its name and extension
 // Documents whose first page Shelf can draw (PDF, Word, Excel, PowerPoint, OpenDocument, CSV, RTF), up to a size worth downloading for it
 const DOC_THUMB_MAX = 30 * MB;
-const docFmt = (x) => (x.kind === 'pdf' ? 'pdf' : window.ShelfViewer ? ShelfViewer.docFormat(x.name, x.mime || '') : null);
+const docFmt = (x) => (x.kind === 'pdf' ? 'pdf' : (SNIFF.get(x.id) || {}).fmt || (window.ShelfViewer ? ShelfViewer.docFormat(x.name, x.mime || '') : null));
 const docThumbable = (x) => x.type === 'file' && x.size > 0 && x.size <= DOC_THUMB_MAX && !!docFmt(x);
 const KIND_LABEL = { pdf: 'PDF', doc: 'Document', sheet: 'Spreadsheet', slides: 'Slides', text: 'Text', audio: 'Audio', video: 'Video', zip: 'Archive', image: 'Image', file: 'File' };
 function docPreview(x) {
@@ -1324,26 +1582,28 @@ function marks(x, noStar) {
 function folderMeta(f) {
   const k = kids(f.id).filter(live), n = k.length, sz = folderSize(f.id);
   const last = Math.max(f.modified || 0, ...k.map((x) => x.modified || 0));
-  return [n ? plural(n, 'item') : 'Empty', sz ? fmtSize(sz) : '', last ? fmtDate(last) : ''].filter(Boolean).join(' · ');
+  return [n ? plural(n, 'item') : 'Empty', sz ? fmtSize(sz) : ''].filter(Boolean).join(' · ');
 }
+function folderMetaFull(f) { const k = kids(f.id).filter(live); const last = Math.max(f.modified || 0, ...k.map((x) => x.modified || 0)); return [folderMeta(f), last ? 'Changed ' + fmtDate(last) : ''].filter(Boolean).join(' · '); }
 function folderCard(f) {
   return `<div class="fcard ${mine(f) && f.starred ? 'starred' : ''}" data-open="${f.id}" data-ctx="${f.id}" data-drop="${f.id}" ${mine(f) ? `draggable="true" data-drag="${f.id}"` : ''} aria-label="Folder ${esc(f.name)}"><button class="hit" aria-label="Open folder ${esc(f.name)}"></button>
-    ${folderIc(f.color)}<span class="nm-w"><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><small class="fmeta">${folderMeta(f)}</small></span>${marks(f, true)}${mine(f) ? `<span class="fc-acts">${shareBtn(f.id, f.name)}${starBtn(f.id, f.starred, f.name)}</span>` : ''}
+    ${folderIc(f.color)}<span class="nm-w"><span class="nm" title="${esc(f.name)}">${esc(f.name)}</span><small class="fmeta" title="${esc(folderMetaFull(f))}">${folderMeta(f)}</small></span><span class="tile-marks">${marks(f)}</span>
     <button class="icon-btn sm" data-act="more" data-id="${f.id}" aria-label="More actions for ${esc(f.name)}">${ic('more')}</button></div>`;
 }
 function fileCard(x, sub) {
   return `<div class="card" data-open="${x.id}" data-ctx="${x.id}" ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''} aria-label="${esc(x.name)}"><button class="hit" aria-label="Open ${esc(x.name)}"></button>
-    <div class="thumb">${thumbHtml(x)}${mine(x) ? `<div class="tile-acts">${shareBtn(x.id, x.name, 'share-item', 'below')}${starBtn(x.id, x.starred, x.name, 'star', 'below')}</div>` : ''}</div>
-    <div class="card-b"><div class="t"><b title="${esc(x.name)}">${esc(displayName(x))}</b><span>${sub || (fmtDate(x.modified) + ' · ' + fmtSize(x.size))}</span></div>${marks(x, true)}
+    <div class="thumb">${thumbHtml(x)}</div>
+    <div class="card-b"><div class="t"><b title="${esc(x.name)}">${nameBreaks(displayName(x))}</b><span>${sub || (fmtDate(x.modified) + ' · ' + fmtSize(x.size))}</span></div><span class="tile-marks">${marks(x)}</span>
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div></div>`;
 }
 function listRow(x, opts = {}) {
   const icon = x.type === 'folder' ? folderIc(x.color) : (x.kind === 'image' ? `<img ${isrc(x, 'mini-img')} alt="" loading="lazy" draggable="false">` : ic(x.kind, 'fi'));
   const n = x.type === 'folder' ? kids(x.id).filter(live).length : 0;
-  const size = x.type === 'folder' ? (n === 1 ? '1 item' : `${n} items`) : fmtSize(x.size);
+  // The Size column is always a size (a folder's is what's inside it); how many items a folder holds goes in its second line
+  const size = x.type === 'folder' ? fmtSize(folderSize(x.id)) : fmtSize(x.size), count = x.type === 'folder' ? (n ? plural(n, 'item') : 'Empty') : '';
   const where = (opts.where ? ` · ${esc(pathOf(x, false))}` : '') + (opts.whyList && opts.whyList(x) ? ` · ${opts.whyList(x)}` : '');
   return `<div class="lrow" data-open="${x.id}" data-ctx="${x.id}" ${x.type === 'folder' ? `data-drop="${x.id}"` : ''} ${mine(x) ? `draggable="true" data-drag="${x.id}"` : ''}><button class="hit" aria-label="Open ${esc(x.name)}"></button>
-    <div class="n">${icon}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>${fmtDate(x.modified)} · ${size}${where}</small></span>${marks(x)}</div>
+    <div class="n">${icon}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>${fmtDate(x.modified)} · ${count || size}${where}</small></span>${marks(x)}</div>
     <div class="c ell" ${opts.where ? `title="${esc(pathOf(x))}"` : ''}>${esc(opts.where ? pathOf(x) : ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div><div class="c">${size}</div>
     <button class="icon-btn sm" data-act="more" data-id="${x.id}" aria-label="More actions for ${esc(x.name)}">${ic('more')}</button></div>`;
 }
@@ -1375,7 +1635,7 @@ function itemsBlock(list, opts = {}) {
 // Empty states are one quiet line where the content would be: no illustration, nothing around it moves
 // Empty states: Daylight's empty-state pattern (a quiet icon badge, a title, one line of help, at most two actions), centered
 function emptyHtml(icon, title, sub, btns = '', cls = '') {
-  return `<div class="es ${cls}" role="status"><span class="es-badge">${ic(icon || 'info')}</span><div class="es-title">${title}</div>${sub ? `<p class="es-sub">${sub}</p>` : ''}${btns ? `<div class="es-btns">${btns}</div>` : ''}</div>`;
+  return `<div class="es ${cls}" role="status">${icon === 'shelf' ? `<span class="es-logo">${logoMark()}</span>` : `<span class="es-badge">${ic(icon || 'info')}</span>`}<div class="es-title">${title}</div>${sub ? `<p class="es-sub">${sub}</p>` : ''}${btns ? `<div class="es-btns">${btns}</div>` : ''}</div>`;
 }
 function crumbsHtml(id) {
   const c = id === 'root' ? [] : chain(id);
@@ -1386,14 +1646,14 @@ function crumbsHtml(id) {
 function driveView(id) {
   const list = sorted(kids(id).filter(live));
   const head = `<div class="page-head"><div class="grow">${crumbsHtml(id)}</div>${sortBtn()}</div>`;
-  if (!list.length) return head + emptyHtml('upload', 'This folder is empty', 'Drop files here, or upload some.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-act="new-folder">${ic('folderPlus')}New folder</button>`, 'dropzone');
+  if (!list.length) return head + emptyHtml(id === 'root' ? 'shelf' : 'upload', id === 'root' ? 'Nothing here yet' : 'This folder is empty', 'Drop files here, or upload some.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-act="new-folder">${ic('folderPlus')}New folder</button>`, 'dropzone');
   return head + itemsBlock(list);
 }
 function sharedView() {
   const list = sorted(all().filter((x) => x.sharedWithMe && !x.parent && live(x)));
   const head = `<div class="page-head"><div class="grow"><h1>Shared with me</h1><div class="sub">Files and folders other people shared with you${S.albums.some((a) => !ownAlbum(a)) ? ` · <button class="link-btn" data-go="#/photos/albums">Shared albums are in Photos</button>` : ''}</div></div>${sortBtn()}</div>`;
   if (!list.length) return head + emptyHtml('shared', 'Nothing shared with you', 'When someone shares a file or folder with you, it shows up here.');
-  if (UI.layout === 'list') return head + `<div class="list">${listHead('Shared by')}${list.map((x) => listRow(x).replace(`<div class="c">${esc(ownerLabel(x))}</div><div class="c">${fmtDate(x.modified)}</div>`, `<div class="c">${esc(ownerLabel(x))}</div><div class="c">${fmtDate(x.sharedAt)}</div>`)).join('')}</div>`;
+  if (UI.layout === 'list') return head + `<div class="list">${listHead('Shared by')}${list.map((x) => listRow(x).replace(`<div class="c">${fmtDate(x.modified)}</div>`, `<div class="c">${fmtDate(x.sharedAt || x.modified)}</div>`)).join('')}</div>`;
   return head + itemsBlock(list, { sub: (x) => `${esc(ownerLabel(x))} · ${x.myPerm === 'edit' ? 'Can edit' : 'Can view'}` });
 }
 function listPage(title, list, o) {
@@ -1405,11 +1665,11 @@ function listPage(title, list, o) {
 const starredDrive = () => all().filter((x) => x.starred && mine(x) && live(x));
 const starredPhotos = () => photos().filter((x) => x.starred);
 function starredView() {
-  const d = sorted(starredDrive()), p = starredPhotos();
-  const head = `<div class="page-head"><div class="grow"><h1>Starred</h1><div class="sub">${[d.length ? `${plural(d.length, 'item')} in Drive` : '', p.length ? `${countLabel(p)} in Photos` : ''].filter(Boolean).join(' · ') || 'Drive and Photos'}</div></div>${d.length ? sortBtn() : ''}</div>`;
+  const d = sorted(starredDrive()), p = sorted(starredPhotos());
+  const head = `<div class="page-head"><div class="grow"><h1>Starred</h1><div class="sub">${[d.length ? `${plural(d.length, 'item')} in Drive` : '', p.length ? `${countLabel(p)} in Photos` : ''].filter(Boolean).join(' · ') || 'Drive and Photos'}</div></div>${d.length || p.length ? sortBtn() : ''}</div>`;
   if (!d.length && !p.length) return head + emptyHtml('star', 'Nothing starred yet', 'Star a file, folder or photo to find it here quickly.');
   return head + (d.length ? `<div class="sec-h lib-h">Drive <em>${d.length}</em></div>${itemsBlock(d, { where: true, noHeads: true, sub: (x) => esc(pathOf(x)) })}` : '')
-    + (p.length ? `<div class="sec-h lib-h">Photos <em>${p.length}</em></div><div class="pgrid">${p.map((x, i) => photoTile(x, i, true)).join('')}</div>` : '');
+    + (p.length ? `<div class="sec-h lib-h">Photos <em>${p.length}</em></div>${UI.layout === 'list' ? `<div class="list">${listHead('Location')}${p.map((x) => listRow(x, { where: true })).join('')}</div>` : `<div class="pgrid">${p.map((x, i) => photoTile(x, i, true)).join('')}</div>`}` : '');
 }
 // Recent covers both libraries: the latest files from Drive and Photos, each with where it lives
 const recentList = () => every().filter((x) => x.type === 'file' && mine(x) && live(x) && !isCompanion(x)).sort((a, b) => b.modified - a.modified).slice(0, 60);
@@ -1417,7 +1677,8 @@ function recentView() {
   const list = sorted(recentList());
   const head = `<div class="page-head"><div class="grow"><h1>Recent</h1><div class="sub">Files and photos added or changed lately, in Drive and Photos</div></div>${sortBtn()}</div>`;
   if (!list.length) return head + emptyHtml('recent', 'No recent files', 'Files you open or change show up here.');
-  const sub = (x) => `${esc(pathOf(x))} · ${fmtDate(x.modified)}`;
+  // The date first, so a long folder path is what gets cut short, never the date
+  const sub = (x) => `${fmtDate(x.modified)} · ${esc(pathOf(x))}`;
   if (UI.sort.key !== 'date') return head + itemsBlock(list, { where: true, sub });
   const groups = [];
   list.forEach((x) => { const g = sameDay(x.modified, Date.now()) ? 'Today' : Date.now() - x.modified < 7 * 864e5 ? 'This week' : Date.now() - x.modified < 30 * 864e5 ? 'This month' : 'Earlier'; const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
@@ -1427,12 +1688,14 @@ function recentView() {
 function missingView(r) {
   const t = { folder: 'This folder isn’t available', album: 'This album isn’t available', page: 'Page not found' }[r.what] || 'Page not found';
   const sub = r.what === 'page' ? 'Shelf doesn’t have a page at this address.' : 'It may have been deleted or moved to Trash.';
-  return `<div class="page-head"><div class="grow"><h1>${t}</h1></div></div><div class="empty-line">${sub} <button class="link-btn" data-go="${r.what === 'album' ? '#/photos/albums' : '#/drive'}">${r.what === 'album' ? 'Go to Albums' : 'Go to My Drive'}</button></div>`;
+  return emptyHtml('shelf', t, sub, `<button class="btn primary" data-go="${r.what === 'album' ? '#/photos/albums' : '#/drive'}">${r.what === 'album' ? 'Go to Albums' : 'Go to My Drive'}</button>`, 'es-page');
 }
 function trashView() {
   const list = sorted(trashList());
-  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">Restore items, or delete them forever</div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
-  if (!list.length) return head + emptyHtml('trash', 'Trash is empty', 'Deleted files and folders wait here until you delete them forever.');
+  const days = Number(CFG.trashDays) || 0;
+  const rule = days ? `Items are deleted forever after ${days} days in Trash` : 'Items stay until you delete them forever. Auto-delete is off';
+  const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">${rule} · <button class="link-btn" data-act="settings" data-sec="storage">${days ? 'Change' : 'Turn on'}</button></div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
+  if (!list.length) return head + emptyHtml('trash', 'Trash is empty', days ? `Deleted files and folders wait here for ${days} days, then they’re deleted forever.` : 'Deleted files and folders wait here until you delete them forever.');
   const h = (key, label) => `<button data-act="sort" data-k="${key}" class="${UI.sort.key === key ? 'on' : ''}">${label}${UI.sort.key === key ? ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs') : ''}</button>`;
   return head + `<div class="list trash"><div class="lhead">${h('name', 'Name')}${h('date', 'Deleted')}${h('size', 'Size')}<span></span></div>${list.map((x) => `
     <div class="lrow" data-ctx="${x.id}"><div class="n">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>Deleted ${fmtDate(x.trashedAt || x.modified)} · from ${esc(x.lib === 'photos' ? 'Photos' : x.parent === 'root' ? 'My Drive' : (it(x.parent) || {}).name || 'My Drive')}</small></span></div>
@@ -1499,36 +1762,49 @@ function searchView() {
   const all2 = byName.concat(hits.map((h) => h.x));
   const drive = all2.filter((x) => x.lib !== 'photos'), pics = all2.filter((x) => x.lib === 'photos');
   SEARCH_IDS = drive.concat(pics).filter((x) => x.type === 'file').map((x) => x.id);
-  const n = all2.length;
+  // Albums match by name (and photos inside them by the album's name, so "Louie" finds the Louie album and its photos)
+  const albumHits = SF.lib === 'drive' || !['any', 'image', 'video'].includes(SF.type) || SF.date !== 'any' ? [] : S.albums.filter((a) => a.name.toLowerCase().includes(q) && (!SF.starred || a.starred));
+  const n = all2.length + albumHits.length;
   const sub = (x) => `${esc(pathOf(x))} · ${why.get(x.id) || fmtDate(x.modified)}`;
   const scope = SF.lib === 'drive' ? 'Drive' : SF.lib === 'photos' ? 'Photos' : 'Drive and Photos';
   const head = `<div class="page-head"><div class="grow"><h1 class="ell" title="Results for “${esc(UI.q)}”">Results for “${esc(UI.q)}”</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${plural(n, 'item')} in ${scope}`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>${sfBar()}`;
   if (!n && !loading) return head + emptyHtml('search', 'No matches', sfOn() ? 'Try clearing a filter, or a different word.' : 'Try a different word, or check the spelling.');
   const group = (label, list) => list.length ? `<div class="sec-h lib-h">${label} <em>${list.length}</em></div>${itemsBlock(list, { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
-  return head + `<div id="smart-res">${group('Drive', drive)}${group('Photos', pics)}</div>`;
+  const albumsHtml = albumHits.length ? `<div class="sec-h lib-h">Albums <em>${albumHits.length}</em></div><div class="agrid">${albumHits.map(albumTile).join('')}</div>` : '';
+  return head + `<div id="smart-res">${albumsHtml}${group('Drive', drive)}${group('Photos', pics)}</div>`;
 }
 function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Indexing \d+ more).*$/, '') + searchStatus(); }
 
 // ---------- Photos ----------
 function photoList(r) {
   if (r.tab === 'favorites') return photos().filter((x) => x.starred);
-  if (r.tab === 'album') { const a = albumOf(r.album); return a ? a.photos.map(it).filter((x) => x && live(x) && !isCompanion(x)) : []; }
+  if (r.tab === 'album') { const a = albumOf(r.album); return a ? albumPhotos(a) : []; }
+  if (r.tab === 'duplicates') return photoMeta().groups.flat().filter((x) => live(x));
   return photos();
 }
 function photoTile(x, i = 99, noPick) {
-  return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} aria-label="Photo ${esc(x.name)}, ${fmtDate(x.modified)}"><button class="hit" aria-label="Open photo ${esc(x.name)}, ${fmtDate(x.modified)}"></button>
+  const what = `${x.kind === 'video' && !isClip(x) ? 'video' : 'photo'} ${esc(x.name)}, ${hasTaken(x) ? 'taken' : 'added'} ${fmtDay2(shot(x))}`;
+  return `<div class="ph ${UI.sel.has(x.id) ? 'on' : ''}" data-photo="${x.id}" ${mine(x) ? `data-ctx="${x.id}"` : ''} aria-label="${what}"><button class="hit" aria-label="Open ${what}"></button>
     ${x.kind === 'video' ? `${vthumb(x)}${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="${i < 16 ? 'eager' : 'lazy'}" ${i < 8 ? 'fetchpriority="high"' : ''} decoding="async" draggable="false">`}${fbTile(x)}
     ${noPick ? '' : `<button class="pick" data-act="pick" data-id="${x.id}" aria-pressed="${UI.sel.has(x.id)}" aria-label="Select ${esc(x.name)}">${ic('check')}</button>`}
-    ${x.starred && mine(x) ? ic('star', 'fav filled') : ''}${isDup(x) ? '<span class="dupbadge" title="Another photo with the same name and size is in your library">Duplicate</span>' : ''}</div>`;
+    ${x.starred && mine(x) ? ic('star', 'fav filled') : ''}${isDup(x) ? '<span class="dupbadge" title="An exact copy of another item in your library">Duplicate</span>' : ''}</div>`;
+}
+// An album's photos in its chosen order: newest taken first (default), oldest first, or the order they were added
+const albumOrder = (a) => UI.albumSort[a.id] || 'new';
+function albumPhotos(a) {
+  const ps = a.photos.map(it).filter((x) => x && live(x) && !isCompanion(x)), o = albumOrder(a);
+  if (o === 'added') return ps;
+  return ps.sort((p, q2) => (o === 'old' ? shot(p) - shot(q2) : shot(q2) - shot(p)) || (p.id < q2.id ? -1 : 1));
 }
 // Album cover tile: auto collage; the star sits on the cover (owner only); shared albums say who shared them.
 function albumTile(a) {
-  const ps = a.photos.map(it).filter((x) => x && live(x) && !isCompanion(x)); const own = ownAlbum(a);
+  const ps = albumPhotos(a); const own = ownAlbum(a);
   const sub = own ? `${countLabel(ps)}${sharedOut(a) ? ` · ${shareBadge(a, true)}` : ''}` : `${esc(personName(a.owner))} · ${a.myPerm === 'edit' ? 'Can edit' : 'Can view'}`;
-  const cover = own ? albumCover(ps) : albumCover(ps).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
-  const acts = own ? `<div class="tile-acts">${shareBtn(a.id, a.name, 'album-share', 'below')}${starBtn(a.id, a.starred, a.name, 'album-star', 'below')}</div>` : '';
-  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" aria-label="Album ${esc(a.name)}"><button class="hit" aria-label="Open album ${esc(a.name)}"></button>${cover}${acts}
-    <b class="ell">${esc(a.name)}</b><span>${sub}</span></div>`;
+  const cover = own ? albumCover(ps, a) : albumCover(ps, a).replace(/<\/div>\s*$/, `<span class="shared-tag" title="Shared with you">${ic('shared')}</span></div>`);
+  // Same footer as every other tile: name and details, the star when it's starred, and an always-visible "…" (no hover-only buttons)
+  const mark = own && a.starred ? `<span class="tile-marks">${ic('star', 'star-ic filled')}</span>` : '';
+  return `<div class="album" data-go="#/photos/album/${a.id}" data-album="${a.id}" aria-label="Album ${esc(a.name)}"><button class="hit" aria-label="Open album ${esc(a.name)}"></button>${cover}
+    <div class="album-b"><div class="t"><b title="${esc(a.name)}">${nameBreaks(a.name)}</b><span>${sub}</span></div>${mark}<button class="icon-btn sm" data-act="album-menu" data-id="${a.id}" aria-label="More actions for album ${esc(a.name)}">${ic('more')}</button></div></div>`;
 }
 function photosView(r) {
   const tabs = `<div class="seg ptabs" role="tablist" aria-label="Photos">${[['library', 'Library', 'photos'], ['favorites', 'Starred', 'star'], ['albums', 'Albums', 'album']].map(([k, l, icn]) => { const on = r.tab === k || (k === 'albums' && r.tab === 'album'); return `<button class="${on ? 'on' : ''}" data-go="#/photos${k === 'library' ? '' : '/' + (k === 'favorites' ? 'starred' : k)}" role="tab" aria-selected="${on}">${ic(icn)}<span>${l}</span></button>`; }).join('')}</div>`;
@@ -1537,7 +1813,7 @@ function photosView(r) {
     const head = `<div class="page-head"><div class="grow"><h1>Photos</h1></div>${tabs}</div>`;
     const minez = S.albums.filter(ownAlbum), others = S.albums.filter((a) => !ownAlbum(a));
     return head + `<div class="agrid">
-      <div class="album new" data-act="new-album"><button class="hit" aria-label="New album"></button><div class="cover">${ic('plus', 'lg')}</div><b>New album</b><span>Group photos together</span></div>
+      <div class="album new" data-act="new-album"><button class="hit" aria-label="New album"></button><div class="cover">${ic('plus', 'lg')}</div><div class="album-b"><div class="t"><b>New album</b><span>Group photos together</span></div></div></div>
       ${minez.map(albumTile).join('')}
     </div>${others.length ? `<div class="sec-h" style="margin-top:28px">Shared with you</div><div class="agrid">${others.map(albumTile).join('')}</div>` : ''}`;
   }
@@ -1547,20 +1823,27 @@ function photosView(r) {
     if (!a) return `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button></nav></div></div>` + emptyHtml('album', 'Album not available', 'It was deleted, or you no longer have access to it.');
     const own = ownAlbum(a), edit = canEditAlbum(a);
     const who = own ? (pubOf(a) ? ' · Link on' : '') : ` · Shared by ${esc(personName(a.owner))} · ${edit ? 'You can edit' : 'You can view'}`;
-    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<button class="crumb cur" data-act="album-menu" data-id="${a.id}">${esc(a.name)} ${ic('chevD', 'xs')}</button></nav><div class="sub" style="padding-left:0">${countLabel(list)}${who}</div></div>
+    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos/albums">Albums</button>${ic('chevR', 'crumb-sep')}<span class="crumb cur" aria-current="page">${esc(a.name)}</span></nav><div class="sub" style="padding-left:0">${countLabel(list)}${who}</div></div>
       ${own ? starBtn(a.id, a.starred, a.name, 'album-star').replace('star-btn', 'star-btn lg') : ''}
       ${own ? `<button class="btn" data-act="album-share" data-id="${a.id}">${ic('share')}Share</button>` : ''}
       ${edit ? `<button class="btn" data-act="album-add" data-id="${a.id}">${ic('plus')}Add photos</button>` : ''}<button class="icon-btn" data-act="album-menu" data-id="${a.id}" aria-label="Album actions">${ic('more')}</button></div>`;
     if (!list.length) return head + (edit ? emptyHtml('album', 'This album is empty', 'Upload photos and videos straight into it, or pick some from your library.', `<button class="btn primary" data-act="album-upload" data-id="${a.id}">${ic('upload')}Upload here</button><button class="btn" data-act="album-pick" data-id="${a.id}">${ic('plus')}Choose from Photos</button>`) : emptyHtml('album', 'This album is empty', 'Photos added to it will show up here.'));
     return head.replace(`<button class="icon-btn" data-act="album-menu"`, `${edit ? selBtn : ''}<button class="icon-btn" data-act="album-menu"`) + `<div class="pgrid ${selecting() ? 'selecting' : ''}">${lazyJoin(list, (x, i) => photoTile(x, i, !edit))}</div>`;
   }
+  if (r.tab === 'duplicates') {
+    const groups = photoMeta().groups.map((g) => g.filter(live)).filter((g) => g.length > 1), extra = groups.reduce((n, g) => n + g.length - 1, 0);
+    const head = `<div class="page-head"><div class="grow"><nav class="crumbs"><button class="crumb" data-go="#/photos">Photos</button>${ic('chevR', 'crumb-sep')}<span class="crumb cur">Duplicates</span></nav><div class="sub" style="padding-left:0">${extra ? `${plural(extra, 'extra copy', 'extra copies')} in ${plural(groups.length, 'group')} · the first in each group is the one added first` : 'No duplicates'}</div></div>${extra ? `<button class="btn" data-act="dup-select">${ic('check')}Select extra copies</button>${selBtn}` : ''}</div>`;
+    if (!groups.length) return head + emptyHtml('photos', 'No duplicates', 'Photos and videos that are exact copies of each other show up here.', `<button class="btn" data-go="#/photos">Back to Photos</button>`);
+    let n = 0;
+    return head + groups.map((g, i) => `<div class="sec-h">Group ${i + 1}<span style="font-weight:500">· ${hasTaken(g[0]) ? 'taken ' + esc(fmtTaken(g[0], false)) : 'added ' + fmtDay2(g[0].created || g[0].modified)}</span></div><div class="pgrid dup-grid ${selecting() ? 'selecting' : ''}">${g.map((x) => photoTile(x, n++)).join('')}</div>`).join('');
+  }
   const favAlbums = r.tab === 'favorites' ? S.albums.filter((a) => a.starred && ownAlbum(a)) : [];
-  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} starred ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}</div></div>${list.length ? selBtn : ''}${tabs}</div>`;
+  const head = `<div class="page-head"><div class="grow"><h1>Photos</h1><div class="sub">${r.tab === 'favorites' ? `${favAlbums.length ? `${favAlbums.length} starred ${favAlbums.length === 1 ? 'album' : 'albums'} · ` : ''}${list.length} starred ${list.length === 1 ? 'photo' : 'photos'}` : (list.length ? countLabel(list) : 'No photos')}${r.tab === 'library' && photoMeta().dups.size ? ` · <button class="link-btn" data-go="#/photos/duplicates">${plural(photoMeta().dups.size, 'duplicate')}</button>` : ''}</div></div>${list.length ? selBtn : ''}${tabs}</div>`;
   const albumsRow = favAlbums.length ? `<div class="sec-h">Starred albums</div><div class="agrid fav-albums">${favAlbums.map(albumTile).join('')}</div>${list.length ? '<div style="height:20px"></div>' : ''}` : '';
   if (!list.length && favAlbums.length) return head + albumsRow;
-  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('star', 'Nothing starred yet', 'Star a photo or an album to find it here quickly.') : emptyHtml('photos', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
+  if (!list.length) return head + (r.tab === 'favorites' ? emptyHtml('star', 'Nothing starred yet', 'Star a photo or an album to find it here quickly.') : emptyHtml('shelf', 'No photos yet', 'Upload photos and they show up here, grouped by date.', `<button class="btn primary" data-act="upload-photos">${ic('upload')}Upload photos</button>`));
   const groups = [];
-  list.forEach((x) => { const g = dateGroup(x.modified); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
+  list.forEach((x) => { const g = dateGroup(shot(x)); const last = groups[groups.length - 1]; if (last && last.g === g) last.l.push(x); else groups.push({ g, l: [x] }); });
   let n = 0;
   return head + albumsRow + groups.map((g) => `<div class="sec-h">${g.g}<span style="font-weight:500">· ${g.l.length}</span></div><div class="pgrid ${selecting() ? 'selecting' : ''}">${lazyJoin(g.l, (x) => photoTile(x, n++))}</div>`).join('');
 }
@@ -1571,8 +1854,10 @@ const countLabel = (ps) => { const v = ps.filter((x) => x.kind === 'video').leng
 function mediaTile(x) {
   return `<span class="ct">${x.kind === 'video' ? vthumb(x) + vbadge(x) : `<img ${isrc(x)} alt="" loading="lazy" decoding="async" draggable="false">`}${fbTile(x)}</span>`;
 }
-function albumCover(ps) {
+function albumCover(ps, a) {
   if (!ps.length) return `<div class="cover empty-cover"><span class="ec-stack"><i></i><i></i><i>${ic('plus')}</i></span><small>Add photos</small></div>`;
+  const chosen = a && UI.covers[a.id] && ps.find((x) => x.id === UI.covers[a.id]);
+  if (chosen) return `<div class="cover col-1">${mediaTile(chosen)}</div>`; // a cover you picked is the whole cover
   const score = (x) => (asPhoto(x) ? 0 : 1) + ((FIT.get(x.id) || {}).fit ? 2 : 0);
   const pick = ps.map((x, i) => [x, i]).sort((a, b) => score(a[0]) - score(b[0]) || a[1] - b[1]).slice(0, 4).map((p) => p[0]);
   const n = ps.length >= 4 ? 4 : ps.length >= 3 ? 3 : ps.length;
@@ -1581,10 +1866,10 @@ function albumCover(ps) {
 const fmtDur = (t) => { t = Math.max(0, Math.round(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s2}` : `${m}:${s2}`; };
 
 // ---------- Toasts ----------
-function toast(text, undo) {
+function toast(text, undo, label = 'Undo') {
   const w = $('#toasts');
   const el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status');
-  el.innerHTML = `<span>${esc(text)}</span>${undo ? '<button>Undo</button>' : ''}`;
+  el.innerHTML = `<span>${esc(text)}</span>${undo ? `<button>${esc(label)}</button>` : ''}`;
   if (undo) el.querySelector('button').onclick = () => { undo(); kill(); };
   while (w.children.length > 2) w.firstChild.remove();
   w.appendChild(el);
@@ -1619,16 +1904,9 @@ function openMenu(at, items, opts = {}) {
       COLORS.forEach((c, i) => { const b = document.createElement('button'); b.className = `sw ${c ? '' : 'none'} ${o.value === c ? 'on' : ''}`; b.style.setProperty('--c', c || 'transparent'); b.innerHTML = '<i></i>'; b.title = COLOR_NAMES[i]; b.setAttribute('aria-label', COLOR_NAMES[i]); b.onclick = () => { closeMenu(); o.pick(c, i); }; row.appendChild(b); });
       m.appendChild(row); return;
     }
-    if (o.app) {
-      const a = o.app, b = document.createElement('button'); b.className = `mi mapp ${o.current ? 'on' : ''}`;
-      b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', !!o.current);
-      b.innerHTML = `<span class="mapp-ic" aria-hidden="true"><img class="mk-d" src="${a.mark}-dark-128.png" alt=""><img class="mk-l" src="${a.mark}-light-128.png" alt=""></span><span class="ml"><b>${esc(a.name)}</b><span>${esc(a.sub)}</span></span><span class="mck">${o.current ? ic('check', 'sm') : ''}</span>`;
-      b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
-      m.classList.add('apps'); m.appendChild(b); return;
-    }
     const b = document.createElement('button'); b.className = `mi ${o.danger ? 'danger' : ''}`; b.setAttribute('role', 'check' in o ? 'menuitemradio' : 'menuitem'); if ('check' in o) b.setAttribute('aria-checked', !!o.check);
     if (o.disabled) b.disabled = true;
-    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
+    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}${o.ext ? `<span class="mk mext">${ic('external', 'sm')}</span>` : ''}`; if (o.title) b.title = o.title;
     b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
     m.appendChild(b);
   });
@@ -1649,13 +1927,17 @@ function openMenu(at, items, opts = {}) {
   let y = r.bottom + 4, up = false;
   if (y + mh > vh - 8) { if (r.top - mh - 4 >= 8) { y = r.top - mh - 4; up = true; } else y = Math.max(8, vh - 8 - mh); }
   // Daylight's account menu: beside the sidebar (never over its rows), bottom-aligned with the trigger
-  if (opts.beside && side && innerWidth > 860) { const sb = col.getBoundingClientRect(); x = Math.min(sb.right + 8, innerWidth - mw - 8); y = Math.max(8, Math.min(r.bottom - mh, vh - mh - 8)); up = true; }
-  if (opts.appsAt && side && innerWidth > 860 && document.documentElement.classList.contains('side-rail')) { x = Math.min(col.getBoundingClientRect().right + 8, innerWidth - mw - 8); y = Math.max(8, r.top); up = false; }
+  // The account menu opens attached to the profile row: straight above it and as wide as it (beside the collapsed rail)
+  if (opts.acct && side && innerWidth > 860) {
+    if (document.documentElement.classList.contains('side-rail')) { const sb = col.getBoundingClientRect(); x = Math.min(sb.right + 8, innerWidth - mw - 8); y = Math.max(8, Math.min(r.bottom - mh, vh - mh - 8)); }
+    else { m.style.maxWidth = 'none'; m.style.width = Math.round(r.width) + 'px'; x = r.left; y = Math.max(8, r.top - m.offsetHeight - 6); }
+    up = true;
+  }
   m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(y) + 'px';
   // Grow out of the trigger
   const ox = Math.max(0, Math.min(mw, (isEl ? (r.left + r.right) / 2 : r.left) - x));
   m.style.transformOrigin = `${Math.round(ox)}px ${up ? '100%' : '0'}`;
-  const first = m.querySelector('.mi.mapp.on') || m.querySelector('.mi'); if (first) first.focus({ preventScroll: true });
+  const first = m.querySelector('.mi'); if (first) first.focus({ preventScroll: true });
 }
 
 // ---------- Dialogs ----------
@@ -1686,8 +1968,8 @@ function confirmDialog({ title, text, ok = 'Delete', danger = true, run }) {
   openDialog({ title, body: `<p>${esc(text)}</p>`, foot: `<button class="btn ghost" data-cancel>Cancel</button><button class="btn ${danger ? 'danger solid' : 'primary'}" data-ok>${esc(ok)}</button>`,
     onMount: (d, close) => { const b = d.querySelector('[data-ok]'); b.onclick = () => { close(); run(); }; setTimeout(() => b.focus(), 30); } });
 }
-function promptDialog({ title, label, value = '', ok = 'Save', placeholder = '', extra = '', validate, run, selectStem }) {
-  openDialog({ title, body: `<label class="field-l" for="pd-in">${esc(label)}</label><input id="pd-in" class="inp" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" ${selectStem ? 'data-sel="no"' : ''}><div class="err" id="pd-err"></div>${extra}`,
+function promptDialog({ title, label, value = '', ok = 'Save', placeholder = '', extra = '', validate, run, selectStem, text = '' }) {
+  openDialog({ title, body: `${text ? `<p>${esc(text)}</p>` : ''}<label class="field-l" for="pd-in">${esc(label)}</label><input id="pd-in" class="inp" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off" ${selectStem ? 'data-sel="no"' : ''}><div class="err" id="pd-err"></div>${extra}`,
     foot: `<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok ${value.trim() ? '' : 'disabled'}>${esc(ok)}</button>`,
     onMount: (d, close) => {
       const inp = d.querySelector('#pd-in'), err = d.querySelector('#pd-err'), okb = d.querySelector('[data-ok]');
@@ -1727,7 +2009,7 @@ function openFile(id) {
   if (UI.q) ctx = SEARCH_IDS.map(it).filter((y) => live(y) && y.type === 'file');
   else if (r.view === 'drive') ctx = sorted(kids(r.id).filter((y) => live(y) && y.type === 'file'));
   else if (r.view === 'shared') ctx = sorted(all().filter((y) => y.sharedWithMe && live(y) && y.type === 'file'));
-  else if (r.view === 'starred') ctx = sorted(starredDrive().filter((y) => y.type === 'file'));
+  else if (r.view === 'starred') ctx = x.lib === 'photos' ? sorted(starredPhotos()) : sorted(starredDrive().filter((y) => y.type === 'file'));
   else if (r.view === 'recent') ctx = sorted(recentList());
   else ctx = [x];
   if (!ctx.includes(x)) ctx = [x];
@@ -1749,15 +2031,19 @@ async function star(id, quiet) {
   const v = !x.starred;
   if (await patch(x, { starred: v }, () => { x.starred = v; }, () => { x.starred = !v; }) && !quiet) toast(v ? `Added “${x.name}” to Starred` : `Removed “${x.name}” from Starred`);
 }
-function rename(id) {
+// Rename a run of generated names one after another, each with a name from its date
+const GEN_UP = []; let genT = null;
+function renameGen(ids) { const id = ids.find((i) => it(i) && isGenName(it(i).name)); if (!id) return; rename(id, suggestName(it(id)), () => renameGen(ids.filter((i) => i !== id))); }
+function rename(id, suggest, next) {
   const x = it(id);
-  promptDialog({ title: x.type === 'folder' ? 'Rename folder' : 'Rename file', label: 'Name', value: x.name, ok: 'Rename', selectStem: x.type !== 'folder',
+  promptDialog({ title: x.type === 'folder' ? 'Rename folder' : x.lib === 'photos' ? (x.kind === 'video' ? 'Rename video' : 'Rename photo') : 'Rename file', label: 'Name', value: suggest || x.name, ok: 'Rename', selectStem: x.type !== 'folder',
+    text: suggest ? `“${x.name}” is a generated name. Here’s one from ${hasTaken(x) ? 'when it was taken' : 'when it was added'}; change it to anything you like.` : '',
     validate: (v) => (v.length > 255 ? 'Name is too long' : /[\/]/.test(v) ? 'Names can’t contain /' : ''),
     run: async (v) => {
       const old = x.name; if (v === old) return;
       const kind = x.kind;
       if (await patch(x, { name: v }, () => { x.name = v; if (x.type === 'file') x.kind = kindOf(v, x.mime); }, () => { x.name = old; x.kind = kind; }))
-        toast(`Renamed to “${v}”`, () => patch(x, { name: old }, () => { x.name = old; if (x.type === 'file') x.kind = kindOf(old, x.mime); }, () => { x.name = v; }));
+        { if (next) setTimeout(next, 250); toast(`Renamed to “${v}”`, () => patch(x, { name: old }, () => { x.name = old; if (x.type === 'file') x.kind = kindOf(old, x.mime); }, () => { x.name = v; })); }
     } });
 }
 async function trash(id, quiet) {
@@ -1914,6 +2200,27 @@ async function downloadZip(f) {
   } catch (e) { fail(e, 'Couldn’t make the zip'); }
 }
 
+// Several files at once (a selection, an album): one file downloads as itself, more come as one .zip
+async function downloadMany(list, zipName) {
+  list = list.filter((x) => x && x.type === 'file' && live(x));
+  if (!list.length) return;
+  if (list.length === 1) return download(list[0].id);
+  const total = list.reduce((a, y) => a + (y.size || 0), 0);
+  if (total > 2 * GB) return toast('That’s over 2 GB. Download fewer at a time.');
+  toast(`Preparing “${zipName}.zip” · ${plural(list.length, 'file')}`);
+  try {
+    const entries = [], seen = new Set(); let skipped = 0;
+    for (const y of list) {
+      const base = dlName(y.name); let nm = base, n = 1;
+      while (seen.has(nm.toLowerCase())) { const i = base.lastIndexOf('.'); nm = i > 0 ? `${base.slice(0, i)} (${n})${base.slice(i)}` : `${base} (${n})`; n++; }
+      seen.add(nm.toLowerCase());
+      try { entries.push({ name: nm, data: new Uint8Array(await (await fetchObject(y)).arrayBuffer()) }); } catch (e) { skipped++; }
+    }
+    saveBlob(makeZip(entries), dlName(zipName) + '.zip');
+    toast(skipped ? `Downloaded “${zipName}.zip” · ${plural(skipped, 'file')} couldn’t be read` : `Downloaded “${zipName}.zip”`);
+  } catch (e) { fail(e, 'Couldn’t make the zip'); }
+}
+
 // ---------- Document viewer: viewer.js (ShelfViewer), shared with the public link page ----------
 const calmMotion = () => document.body.classList.contains('calm') || matchMedia('(prefers-reduced-motion: reduce)').matches;
 const loadPdfjs = () => window.ShelfViewer.loadPdfjs();
@@ -1930,13 +2237,13 @@ function openViewer(ids, index, ctx = {}) {
 // The open file goes in the address: the first file adds a history step (so Back closes it), stepping replaces it
 function noteViewHash(id) {
   if (!V || !UI.loaded || /^#\/(s|i)\//.test(location.hash)) return;
-  const want = hashBase() + '?view=' + encodeURIComponent(id); if (location.hash === want) return;
+  const base = hashNoView(), want = base + (base.includes('?') ? '&' : '?') + 'view=' + encodeURIComponent(id); if (location.hash === want) return;
   if (hashView()) history.replaceState(null, '', want); else { history.pushState(null, '', want); V.pushed = true; }
-  VIEW_BASE = hashBase();
+  VIEW_BASE = hashNoView();
 }
 function closeViewer(fromHash) {
   if (!V) return;
-  if (fromHash !== true && hashView()) { if (V.pushed) { V.pushed = false; history.back(); } else history.replaceState(null, '', hashBase()); } // the address goes back to the page
+  if (fromHash !== true && hashView()) { if (V.pushed) { V.pushed = false; history.back(); } else history.replaceState(null, '', hashNoView()); } // the address goes back to the page
   const el = V.el; if (V.pdf) V.pdf.destroy(); if (V.video) V.video.destroy();
   const i = layers.findIndex((l) => l.viewer); if (i >= 0) layers.splice(i, 1); V = null; setTitle();
   // Fade out instead of vanishing
@@ -1959,6 +2266,7 @@ function noPreviewWhy(x) {
   if (docFmt(x) && x.size > 60 * MB) return 'This file is too large to preview here.';
   const old = { doc: 'older Word (.doc)', xls: 'older Excel (.xls)', ppt: 'older PowerPoint (.ppt)', pages: 'Apple Pages', numbers: 'Apple Numbers', key: 'Apple Keynote' }[ext];
   if (old) return `Shelf can’t preview ${old} files in the browser.`;
+  const sn = SNIFF.get(x.id); if (sn && sn.why) return `${sn.label}. ${sn.why}`;
   const what = { audio: 'music', video: 'video', doc: 'document', sheet: 'spreadsheet', slides: 'presentation', zip: 'archive', text: 'large text file' }[x.kind] || 'file';
   return `No preview for this ${what}.`;
 }
@@ -2003,10 +2311,40 @@ async function fillStage(x) {
   } catch (e) { if (still()) el.querySelector('span').textContent = errMsg(e); }
 }
 // ---------- Video player (Shelf's own controls: play/pause, scrub bar, time, volume, fullscreen) ----------
+// The player box takes the video's shape from the start (from its saved thumbnail size), shows the still as its poster,
+// and keeps its controls on the picture. iPhone videos are often HEVC: browsers without an HEVC decoder (Chrome on many
+// computers, Firefox) play the sound but no picture. Shelf notices (no picture size, or no frames after a moment) and
+// converts the video to H.264 on this device (video-worker.js), keeps the result in this browser's cache, and plays that.
+const VCONV_CACHE = 'shelf-video-v1', FFCORE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/';
+const convKey = (x) => `https://shelf.cache/mp4/${encodeURIComponent(x.path)}?s=${x.size}`;
+async function convCached(x) { try { if (!('caches' in window)) return null; const r = await (await caches.open(VCONV_CACHE)).match(convKey(x)); return r ? await r.blob() : null; } catch (e) { return null; } }
+const VCONV = new Map(); // file id -> { p: promise of Blob, prog: 0..1, subs: Set }
+function convertVideo(x) {
+  if (VCONV.has(x.id)) return VCONV.get(x.id);
+  const job = { prog: 0, subs: new Set() };
+  job.p = (async () => {
+    const hit = await convCached(x); if (hit) return hit;
+    const url = await signedUrl(x);
+    const buf = await new Promise((res, rej) => {
+      const w = new Worker('video-worker.js?v=1');
+      w.onmessage = ({ data }) => { if ('p' in data) { job.prog = data.p; job.subs.forEach((f) => f(data.p)); return; } w.terminate(); data.ok ? res(data.buf) : rej(new Error(data.error)); };
+      w.onerror = (e) => { w.terminate(); rej(new Error(e.message || 'worker')); };
+      w.postMessage({ url, name: x.name, core: FFCORE });
+    });
+    const blob = new Blob([buf], { type: 'video/mp4' });
+    try { if ('caches' in window) await (await caches.open(VCONV_CACHE)).put(convKey(x), new Response(blob, { headers: { 'Content-Type': 'video/mp4' } })); } catch (e) {}
+    return blob;
+  })();
+  job.p.catch(() => VCONV.delete(x.id));
+  VCONV.set(x.id, job); return job;
+}
 function mountVideo(x, url) {
-  const root = document.createElement('div'); root.className = 'vplayer paused'; root.tabIndex = -1;
-  root.innerHTML = `<video playsinline preload="metadata"${POSTER.has(x.id) ? ` poster="${POSTER.get(x.id)}"` : ''}></video>
-    <button class="vp-big" data-p="toggle" aria-label="Play">${ic('play', 'filled')}</button>
+  const root = document.createElement('div'); root.className = 'vplayer paused fresh'; root.tabIndex = -1;
+  const known = TH.get(x.id) || {}, kw = x.w || known.w || 0, kh = x.h || known.h || 0;
+  const poster = POSTER.get(x.id) || THUMBS.get(x.id) || '';
+  root.innerHTML = `<video playsinline preload="metadata"${poster ? ` poster="${poster}"` : ''}></video>
+    <button class="vp-big" data-p="toggle" aria-label="Play video">${ic('play', 'filled')}</button>
+    <div class="vp-conv" hidden role="status"><span class="vp-conv-t">Getting this video ready for this browser…</span><span class="vp-conv-bar"><i></i></span><small>iPhone videos use HEVC, which this browser can’t show. Shelf converts it on this device, once.</small></div>
     <div class="vp-ctl">
       <div class="vp-scrub" role="slider" aria-label="Seek" tabindex="0" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span class="vp-track"><i class="vp-buf"></i><i class="vp-fill"></i></span><span class="vp-knob"></span><span class="vp-tip"></span></div>
       <div class="vp-row">
@@ -2019,8 +2357,9 @@ function mountVideo(x, url) {
       </div>
     </div>`;
   const v = root.querySelector('video'), scrub = root.querySelector('.vp-scrub'), fill = root.querySelector('.vp-fill'), buf = root.querySelector('.vp-buf'), knob = root.querySelector('.vp-knob'), tip = root.querySelector('.vp-tip');
-  const cur = root.querySelector('.vp-time b'), tot = root.querySelector('.vp-time span'), vol = root.querySelector('.vp-vol');
-  let dragging = false, hideT = null;
+  const cur = root.querySelector('.vp-time b'), tot = root.querySelector('.vp-time span'), vol = root.querySelector('.vp-vol'), conv = root.querySelector('.vp-conv');
+  if (!poster && (TH.has(x.id) || x.kind === 'video')) thumbUrl(x).then((u) => { if (u && !v.getAttribute('poster')) v.poster = u; }, () => {});
+  let dragging = false, hideT = null, gone = false, converting = false, checkT = null;
   const vs = (() => { try { return JSON.parse(localStorage.getItem('shelf.vol') || 'null'); } catch (e) { return null; } })();
   if (vs) { v.volume = vs.v; v.muted = !!vs.m; }
   const dur = () => (isFinite(v.duration) ? v.duration : 0);
@@ -2031,26 +2370,49 @@ function mountVideo(x, url) {
   };
   const paintBuf = () => { const d = dur(); if (!d || !v.buffered.length) return; buf.style.width = Math.min(100, v.buffered.end(v.buffered.length - 1) / d * 100) + '%'; };
   const paintVol = () => { const m = v.muted || v.volume === 0; root.querySelector('[data-p="mute"]').innerHTML = ic(m ? 'mute' : 'vol'); root.querySelector('[data-p="mute"]').setAttribute('aria-label', m ? 'Unmute' : 'Mute'); vol.value = m ? 0 : v.volume; vol.style.setProperty('--v', (m ? 0 : v.volume) * 100 + '%'); };
-  const paintPlay = () => { const p = v.paused; root.classList.toggle('paused', p); $$('[data-p="toggle"]', root).forEach((b) => { b.setAttribute('aria-label', p ? 'Play' : 'Pause'); }); root.querySelector('.vp-btn[data-p="toggle"]').innerHTML = ic(p ? 'play' : 'pause', p ? 'filled' : ''); };
+  // One play control on screen: the big button only before the first play (and after the end); the bar has the rest
+  const paintPlay = () => { const p = v.paused; root.classList.toggle('paused', p); const b = root.querySelector('.vp-btn[data-p="toggle"]'); b.setAttribute('aria-label', p ? 'Play' : 'Pause'); b.innerHTML = ic(p ? 'play' : 'pause', p ? 'filled' : ''); };
   const wake = () => { root.classList.remove('idle'); clearTimeout(hideT); if (!v.paused && !dragging) hideT = setTimeout(() => root.classList.add('idle'), 2200); };
-  const toggle = () => { if (v.paused || v.ended) v.play().catch(() => {}); else v.pause(); };
+  const toggle = () => { if (converting) return; if (v.paused || v.ended) v.play().catch(() => {}); else v.pause(); };
   const seekTo = (t) => { const d = dur(); if (!d) return; v.currentTime = Math.max(0, Math.min(d, t)); paint(v.currentTime); };
   const atX = (cx) => { const r = scrub.getBoundingClientRect(); return Math.max(0, Math.min(1, (cx - r.left) / r.width)) * dur(); };
+  // The box is the picture's size (fitted to the stage), so the controls sit on the picture, never below an empty area
   const fit = () => {
-    const host = root.parentElement; if (!host || !v.videoWidth || root.classList.contains('fs')) { root.style.width = root.style.height = ''; return; }
+    const host = root.parentElement, vw = v.videoWidth || kw, vh = v.videoHeight || kh;
+    if (!host || !vw || !vh || root.classList.contains('fs')) { root.style.width = root.style.height = ''; root.classList.toggle('sized', false); return; }
     const cs = getComputedStyle(host), W = host.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), H = host.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-    const k = Math.min(W / v.videoWidth, H / v.videoHeight); if (!(k > 0)) return;
-    root.style.width = Math.floor(v.videoWidth * k) + 'px'; root.style.height = Math.floor(v.videoHeight * k) + 'px'; root.classList.add('sized');
+    const k = Math.min(W / vw, H / vh); if (!(k > 0)) return;
+    root.style.width = Math.floor(vw * k) + 'px'; root.style.height = Math.floor(vh * k) + 'px'; root.classList.add('sized');
   };
   const ro = 'ResizeObserver' in window ? new ResizeObserver(fit) : null;
-  requestAnimationFrame(() => { if (ro && root.parentElement) ro.observe(root.parentElement); });
-  v.addEventListener('loadedmetadata', () => { fit(); tot.textContent = fmtDur(dur()); scrub.setAttribute('aria-valuemax', Math.round(dur())); noteDur(x.id, dur()); paint(); });
+  requestAnimationFrame(() => { fit(); if (ro && root.parentElement) ro.observe(root.parentElement); });
+  // No picture this browser can decode: convert (or fall back to the Download card if that fails too)
+  const noPicture = () => {
+    if (converting || gone || root.dataset.conv === 'done') return;
+    converting = true; const at = v.currentTime || 0; try { v.pause(); } catch (e) {}
+    root.classList.add('converting'); conv.hidden = false; root.classList.remove('fresh');
+    const bar = conv.querySelector('i'), t = conv.querySelector('.vp-conv-t');
+    const job = convertVideo(x); const on = (p) => { bar.style.width = Math.round(p * 100) + '%'; t.textContent = `Getting this video ready for this browser… ${Math.round(p * 100)}%`; };
+    on(job.prog); job.subs.add(on);
+    job.p.then((blob) => {
+      job.subs.delete(on); if (gone) return;
+      converting = false; root.dataset.conv = 'done'; root.classList.remove('converting'); conv.hidden = true;
+      if (v.src.startsWith('blob:')) URL.revokeObjectURL(v.src);
+      v.src = URL.createObjectURL(blob); v.addEventListener('loadedmetadata', () => { try { v.currentTime = at; } catch (e) {} v.play().catch(() => {}); }, { once: true });
+    }, (e) => { job.subs.delete(on); console.warn('video convert', e); if (!gone) viewerFallback(root); });
+  };
+  // Sound but no frames: Chrome without HEVC reports a 0×0 picture; some browsers report a size but never draw a frame
+  const frames = () => { try { if (v.getVideoPlaybackQuality) return v.getVideoPlaybackQuality().totalVideoFrames; if ('webkitDecodedFrameCount' in v) return v.webkitDecodedFrameCount; } catch (e) {} return -1; };
+  const checkPicture = () => { clearTimeout(checkT); checkT = setTimeout(() => { if (!gone && !v.paused && v.currentTime > 0.4 && (v.videoWidth === 0 || frames() === 0)) noPicture(); }, 900); };
+  v.addEventListener('loadedmetadata', () => { fit(); tot.textContent = fmtDur(dur()); scrub.setAttribute('aria-valuemax', Math.round(dur())); noteDur(x.id, dur()); paint(); if (!v.videoWidth && v.duration > 0 && root.dataset.conv !== 'done') noPicture(); });
   v.addEventListener('timeupdate', () => { if (!dragging) paint(); });
   v.addEventListener('progress', paintBuf);
-  v.addEventListener('play', () => { paintPlay(); wake(); }); v.addEventListener('pause', () => { paintPlay(); wake(); }); v.addEventListener('ended', () => { paintPlay(); root.classList.remove('idle'); });
+  v.addEventListener('play', () => { root.classList.remove('fresh'); paintPlay(); wake(); }); v.addEventListener('pause', () => { paintPlay(); wake(); }); v.addEventListener('ended', () => { paintPlay(); root.classList.add('fresh'); root.classList.remove('idle'); });
+  v.addEventListener('playing', checkPicture);
   v.addEventListener('volumechange', () => { paintVol(); try { localStorage.setItem('shelf.vol', JSON.stringify({ v: v.volume, m: v.muted })); } catch (e) {} });
   v.addEventListener('waiting', () => root.classList.add('buffering')); v.addEventListener('playing', () => root.classList.remove('buffering'));
-  v.addEventListener('error', () => viewerFallback(root), { once: true });
+  // A format the browser refuses outright (HEVC in Firefox): convert it too; anything else gets the Download card
+  v.addEventListener('error', () => { if (converting || gone) return; const err = v.error && v.error.code; if (root.dataset.conv !== 'done' && (err === 3 || err === 4) && /\.(mov|mp4|m4v|hevc)$/i.test(x.name)) noPicture(); else viewerFallback(root); });
   v.addEventListener('click', toggle);
   v.addEventListener('dblclick', () => root.querySelector('[data-p="full"]').click());
   root.addEventListener('pointermove', wake); root.addEventListener('pointerleave', () => { if (!v.paused) root.classList.add('idle'); });
@@ -2076,7 +2438,9 @@ function mountVideo(x, url) {
   const end = () => { if (!dragging) return; dragging = false; root.classList.remove('scrubbing'); wake(); };
   scrub.addEventListener('pointerup', end); scrub.addEventListener('pointercancel', end);
   scrub.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); seekTo(v.currentTime + (e.key === 'ArrowRight' ? 5 : -5)); } });
-  v.src = url; paintVol(); paintPlay();
+  // Converted here before: play that copy straight away; otherwise stream the original
+  convCached(x).then((hit) => { if (gone) return; if (hit) { root.dataset.conv = 'done'; v.src = URL.createObjectURL(hit); } else v.src = url; });
+  paintVol(); paintPlay();
   return {
     root, id: x.id,
     // Space / K play-pause, J / L jump 10 s, M mute, F full screen (arrow keys keep moving between files)
@@ -2089,7 +2453,7 @@ function mountVideo(x, url) {
       if (k === 'f') { root.querySelector('[data-p="full"]').click(); return true; }
       return false;
     },
-    destroy() { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {} document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); clearTimeout(hideT); if (ro) ro.disconnect(); },
+    destroy() { gone = true; clearTimeout(checkT); try { v.pause(); if (v.src.startsWith('blob:')) URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load(); } catch (e) {} document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('webkitfullscreenchange', onFs); clearTimeout(hideT); if (ro) ro.disconnect(); },
   };
 }
 // A file the browser can't show (HEIC in Chrome, some MOV codecs): a clean card with Download instead of a broken preview
@@ -2105,6 +2469,50 @@ function navBtns() {
   const nb = (d, cls, icon) => { const y = it(V.ids[V.index + d]); const lbl = `${d < 0 ? 'Previous' : 'Next'} file`; return `<button class="v-nav ${cls} tip" data-v="${cls}" aria-label="${y ? `${lbl}: ${esc(y.name)}` : lbl}" data-tip="${y ? `${lbl} · ${esc(y.name.length > 40 ? y.name.slice(0, 38) + '…' : y.name)}` : lbl}" ${y ? '' : 'disabled'}>${ic(icon)}</button>`; };
   return nb(-1, 'prev', 'chevL') + nb(1, 'next', 'chevR');
 }
+// The time a photo was taken, as the clock where it was taken showed it (with that place's UTC offset when known)
+function fmtTaken(x, long = true) {
+  const m = PMETA.get(x.id) || {}; if (!m.taken) return '';
+  const o = /^([+-])(\d\d):(\d\d)$/.exec(m.tz || ''); const opts = long ? { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' } : { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' };
+  if (!o) return new Date(m.taken).toLocaleString([], opts);
+  const mins = (o[1] === '-' ? -1 : 1) * (+o[2] * 60 + +o[3]);
+  const here = -new Date(m.taken).getTimezoneOffset() === mins;
+  return new Date(m.taken + mins * 60000).toLocaleString([], { ...opts, timeZone: 'UTC' }) + (here ? '' : ` (UTC${o[1] === '-' ? '−' : '+'}${+o[2]}${o[3] !== '00' ? ':' + o[3] : ''})`);
+}
+function infoHtml(x) {
+  const own = mine(x), isPhoto = x.lib === 'photos', m = PMETA.get(x.id) || {};
+  const row = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : '';
+  const who = (id) => esc(id === S.me.id ? `${S.me.name || 'You'} (you)` : personName(id));
+  const type = isClip(x) ? 'Photo (short clip)' : ({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation', zip: 'Archive' }[x.kind] || 'File');
+  const ext = /\.[a-z0-9]{1,6}$/i.test(x.name) ? x.name.split('.').pop().toUpperCase() : (SNIFF.get(x.id) ? 'no extension · ' + SNIFF.get(x.id).label : '');
+  let out = row('Name', esc(x.name));
+  if (isPhoto) {
+    const rot = m.orient >= 5 && m.orient <= 8, w = (rot ? m.h : m.w) || x.w, h = (rot ? m.w : m.h) || x.h;
+    const exp = m.exp ? (m.exp >= 1 ? `${Math.round(m.exp * 10) / 10} s` : `1/${Math.round(1 / m.exp)} s`) : '';
+    const shotBits = [m.fnum ? `f/${Math.round(m.fnum * 10) / 10}` : '', exp, m.iso ? `ISO ${m.iso}` : '', m.f35 ? `${m.f35} mm` : m.focal ? `${Math.round(m.focal * 10) / 10} mm` : ''].filter(Boolean).join(' · ');
+    const place = typeof m.lat === 'number' && typeof m.lon === 'number' ? `<a href="https://www.openstreetmap.org/?mlat=${m.lat.toFixed(5)}&amp;mlon=${m.lon.toFixed(5)}#map=15/${m.lat.toFixed(5)}/${m.lon.toFixed(5)}" target="_blank" rel="noopener noreferrer">${Math.abs(m.lat).toFixed(4)}° ${m.lat < 0 ? 'S' : 'N'}, ${Math.abs(m.lon).toFixed(4)}° ${m.lon < 0 ? 'W' : 'E'}</a>${typeof m.alt === 'number' ? `<small>${Math.round(m.alt)} m above sea level</small>` : ''}` : '';
+    const albums = S.albums.filter((a) => a.photos.includes(x.id));
+    const dupOf = isDup(x) && (photoMeta().groups.find((g) => g.some((y) => y.id === x.id)) || [])[0];
+    out += row('Taken', m.taken ? esc(fmtTaken(x)) : `<span class="muted">${m.v ? 'Not in the file' : 'Reading…'}</span>`)
+      + row('Added', esc(fmtLong(x.created || x.modified)))
+      + (x.kind === 'video' && DUR.get(x.id) ? row('Length', fmtDur(DUR.get(x.id))) : '')
+      + row('Dimensions', w && h ? `${w} × ${h}${x.kind !== 'video' && w * h > 1e6 ? ` <small>${Math.round(w * h / 1e5) / 10} MP</small>` : ''}` : '')
+      + row('Size', fmtSize(x.size)) + row('Type', `${esc(type)}${ext ? ` <small>${esc(ext)}</small>` : ''}`)
+      + row('Camera', esc([m.make && !(m.model || '').startsWith(m.make) ? m.make : '', m.model].filter(Boolean).join(' ')))
+      + row('Lens', esc(m.lens || '')) + row('Exposure', esc(shotBits)) + row('Place', place)
+      + row('Albums', albums.length ? albums.map((a) => `<button class="link-btn" data-v="goalbum" data-id="${a.id}">${esc(a.name)}</button>`).join(', ') : '<span class="muted">None</span>')
+      + (dupOf && dupOf.id !== x.id ? row('Duplicate', `${m.sha && (PMETA.get(dupOf.id) || {}).sha === m.sha ? 'Exact copy of' : 'Looks identical to'} <button class="link-btn" data-v="goorig" data-id="${dupOf.id}">${esc(dupOf.name)}</button>`) : '');
+  } else {
+    const path = x.sharedWithMe && !x.parent ? 'Shared with me' : pathOf(x);
+    out += row('Location', `<button class="link-btn" data-v="gofolder" title="Show in folder">${esc(path)}</button>`)
+      + row('Size', fmtSize(x.size)) + row('Type', `${esc(type)}${ext ? ` <small>${esc(ext)}</small>` : ''}`)
+      + row('Owner', who(x.owner))
+      + row('Added', `${esc(fmtLong(x.created || x.modified))}${x.uploadedBy && x.uploadedBy !== x.owner ? ` <small>by ${who(x.uploadedBy)}</small>` : ''}`)
+      + row('Modified', esc(fmtLong(x.modified)));
+  }
+  out += row('Access', own ? (pubOf(x) ? 'Anyone with the link' : 'Only you') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view'));
+  if (isPhoto) out += row('Owner', who(x.owner));
+  return `<aside class="v-info" aria-label="Info"><h3>Info</h3><dl class="kv">${out}</dl></aside>`;
+}
 function drawViewer() {
   const x = it(V.ids[V.index]); if (!x) return closeViewer();
   noteViewHash(x.id); setTitle();
@@ -2117,7 +2525,7 @@ function drawViewer() {
   V.el.innerHTML = `
     <div class="v-top">
       <button class="icon-btn tip below start" data-v="close" aria-label="Close" data-tip="Close">${ic('x')}</button>
-      <div class="t"><b>${esc(x.name)}</b><span>${fmtLong(x.modified)} · ${fmtSize(x.size)}${V.ids.length > 1 ? ` · File ${V.index + 1} of ${V.ids.length}` : ''}</span></div>
+      <div class="t"><b>${esc(x.name)}${isGenName(x.name) && canEdit(x) ? ` <button class="chip sm v-rename" data-v="rename-suggest">${ic('pencil', 'xs')}Rename</button>` : ''}</b><span>${isPhoto ? (hasTaken(x) ? fmtTaken(x) : `Added ${fmtLong(x.created || x.modified)}`) : `Modified ${fmtLong(x.modified)}`} · ${fmtSize(x.size)}${V.ids.length > 1 ? ` · ${V.index + 1} of ${V.ids.length}` : ''}</span></div>
       <span class="v-acts">
         ${own ? `<button class="icon-btn tip below ${x.starred ? 'on' : ''}" data-v="star" aria-label="${x.starred ? 'Remove from Starred' : 'Add to Starred'}" data-tip="${x.starred ? 'Remove from Starred' : 'Add to Starred'}">${ic('star', x.starred ? 'filled' : '')}</button>` : ''}
         ${own ? `<button class="icon-btn tip below" data-v="share" aria-label="Share" data-tip="Share">${ic('share')}</button>` : ''}
@@ -2132,17 +2540,7 @@ function drawViewer() {
     <div class="v-stage">${stageHtml(x)}
       ${V.ids.length > 1 ? navBtns() : ''}
     </div>
-    ${V.info ? `<aside class="v-info"><h3>Info</h3><dl class="kv">
-      <dt>Name</dt><dd>${esc(x.name)}</dd>
-      <dt>${isPhoto ? 'Taken' : 'Modified'}</dt><dd>${fmtLong(x.modified)}</dd>
-      <dt>Size</dt><dd>${fmtSize(x.size)}</dd>
-      ${isPhoto && x.w ? `<dt>Dimensions</dt><dd>${x.w} × ${x.h}</dd>` : ''}
-      <dt>Type</dt><dd>${isClip(x) ? 'Photo (short clip)' : esc({ image: 'Image', pdf: 'PDF', text: 'Text', audio: 'Audio', video: 'Video', doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation', zip: 'Archive' }[x.kind] || 'File')}</dd>
-      <dt>Location</dt><dd>${esc(loc)}</dd>
-      <dt>Owner</dt><dd>${esc(mine(x) ? S.me.name + ' (you)' : personName(x.owner))}</dd>
-      <dt>Access</dt><dd>${mine(x) ? (pubOf(x) ? 'Public link' : 'Only you') : (x.myPerm === 'edit' || canEdit(x) ? 'You can edit' : 'You can view')}</dd>
-      ${isPhoto ? `<dt>Albums</dt><dd>${esc(S.albums.filter((a) => a.photos.includes(x.id)).map((a) => a.name).join(', ') || 'None')}</dd>` : ''}
-    </dl></aside>` : ''}`;
+    ${V.info ? infoHtml(x) : ''}`;
   V.el.onclick = (e) => {
     const b = e.target.closest('[data-v]');
     // Click-off: only the empty backdrop closes (not the file, the top bar or the arrows)
@@ -2155,12 +2553,17 @@ function drawViewer() {
     else if (a === 'share') shareDialog(x.id);
     else if (a === 'download') download(x.id);
     else if (a === 'info') { V.info = !V.info; drawViewer(); }
+    else if (a === 'rename-suggest') rename(x.id, suggestName(x));
+    else if (a === 'goalbum') { closeViewer(); go('#/photos/album/' + b.dataset.id); }
+    else if (a === 'gofolder') { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); }
+    else if (a === 'goorig') { const i = V.ids.indexOf(b.dataset.id); if (i > -1) { V.index = i; drawViewer(); } else openViewer([b.dataset.id], 0); }
     else if (a === 'delete') { trash(x.id); refreshViewer(); }
     else if (a === 'more') openMenu(b, [
       { label: 'Rename', icon: 'pencil', disabled: !canEdit(x), run: () => rename(x.id) },
       own && !isPhoto && { label: 'Move to…', icon: 'move', run: () => moveDialog(x.id) },
       innerWidth < 720 && { label: 'Download', icon: 'download', run: () => download(x.id) }, // the header has the Download button on bigger screens
       own ? (pubOf(x) ? { label: 'Copy public link', icon: 'link', run: () => copy(pubUrl(pubOf(x)), 'Link copied') } : { label: 'Get a public link…', icon: 'link', run: () => shareDialog(x.id) }) : { label: 'Copy link', icon: 'link', hint: 'For people with access', run: () => copy(shareUrl(x), 'Link copied') },
+      album && ownAlbum(album) && { label: UI.covers[album.id] === x.id ? 'This is the album cover' : `Use as cover of “${album.name}”`, icon: 'album', disabled: UI.covers[album.id] === x.id, run: () => { UI.covers[album.id] = x.id; noteView(); render(); toast(`Cover of “${album.name}” set`); } },
       album && canEditAlbum(album) && { label: `Remove from “${album.name}”`, icon: 'minus', run: async () => { if (await removeFromAlbum(album, [x.id])) { V.ids = V.ids.filter((p) => p !== x.id); refreshViewer(); } } },
       !isPhoto && { label: 'Show in folder', icon: 'drive', disabled: x.sharedWithMe && !x.parent, run: () => { const p = x.parent; closeViewer(); go('#/drive/' + (p || 'root')); setTimeout(() => flash(x.id), 50); } },
     ]);
@@ -2236,6 +2639,7 @@ function albumActions(aid, at) {
     { head: `Shared by ${personName(a.owner)} · ${canEditAlbum(a) ? 'can edit' : 'can view'}` },
     canEditAlbum(a) && !onPage && { label: 'Add photos', icon: 'plus', run: () => addPhotosDialog(aid) },
     canEditAlbum(a) && { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
+    { label: 'Download album', icon: 'download', disabled: !albumPhotos(a).length, run: () => downloadMany(albumPhotos(a), a.name) },
     { sep: true },
     { label: 'Remove from Shared with you', icon: 'x', danger: true, run: () => leaveAlbum(a) },
   ]);
@@ -2244,6 +2648,11 @@ function albumActions(aid, at) {
     !onPage && { label: 'Share', icon: 'share', hint: shareHint(a), run: () => shareDialog(a) },
     !onPage && { label: a.starred ? 'Remove from Starred' : 'Add to Starred', icon: 'star', run: () => starAlbum(aid) },
     { label: 'Rename album', icon: 'pencil', run: () => renameAlbum(a) },
+    { label: 'Download album', icon: 'download', disabled: !albumPhotos(a).length, run: () => downloadMany(albumPhotos(a), a.name) },
+    { sep: true },
+    { head: 'Order' },
+    ...[['new', 'Newest first'], ['old', 'Oldest first'], ['added', 'Order added']].map(([k, l]) => ({ label: l, check: albumOrder(a) === k, run: () => { if (k === 'new') delete UI.albumSort[a.id]; else UI.albumSort[a.id] = k; noteView(); render(); } })),
+    UI.covers[a.id] && { label: 'Use automatic cover', icon: 'album', run: () => { delete UI.covers[a.id]; noteView(); render(); toast('The cover picks itself again'); } },
     { sep: true },
     { label: 'Delete album', icon: 'trash', danger: true, run: () => confirmDialog({ title: 'Delete album?', text: `“${a.name}” will be deleted${pubOf(a) ? ' and its public link stops working' : ''}. The photos stay in your library.`, ok: 'Delete album', run: async () => {
       try { await q(sb.from('shelf_albums').delete().eq('id', a.id)); S.albums.splice(S.albums.indexOf(a), 1); go('#/photos/albums'); toast(`Deleted album “${a.name}”`); } catch (e) { fail(e, 'Couldn’t delete the album'); }
@@ -2259,13 +2668,16 @@ function renameAlbum(a) {
 function addPhotosDialog(aid) {
   const a = albumOf(aid); const pick = new Set();
   const list = photos();
-  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: list.length ? `<p>Select photos from your library.</p><div class="pgrid pick-grid">${list.map((x) => `<div class="ph ${a.photos.includes(x.id) ? 'on in-album' : ''}" data-p="${x.id}" ${a.photos.includes(x.id) ? 'aria-disabled="true"' : ''} role="button" tabindex="0">${x.kind === 'video' ? vthumb(x) + `${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="lazy" decoding="async">`}${fbTile(x)}<span class="pick">${ic('check')}</span></div>`).join('')}</div>` : '<p>Your Photos library is empty. Upload photos straight into this album instead.</p>',
+  openDialog({ title: `Add photos to “${a.name}”`, cls: 'xwide', body: list.length ? `<p>Select photos from your library.</p><div class="pgrid pick-grid" role="group" aria-label="Photos in your library">${list.map((x) => { const inA = a.photos.includes(x.id); const lbl = `${x.kind === 'video' ? 'Video' : 'Photo'} ${x.name}, ${fmtDate(x.modified)}${inA ? ', already in this album' : ''}`; return `<div class="ph ${inA ? 'in-album' : ''}" data-p="${x.id}" role="checkbox" aria-checked="false" ${inA ? 'aria-disabled="true" tabindex="-1"' : 'tabindex="0"'} aria-label="${esc(lbl)}" title="${esc(lbl)}">${x.kind === 'video' ? vthumb(x) + `${vbadge(x)}` : `<img ${isrc(x)} alt="" loading="lazy" decoding="async">`}${fbTile(x)}${inA ? `<span class="in-tag">${ic('check', 'xs')}In album</span>` : `<span class="pick">${ic('check')}</span>`}</div>`; }).join('')}</div>` : '<p>Your Photos library is empty. Upload photos straight into this album instead.</p>',
     foot: `<button class="btn ghost" data-upl>${ic('upload')}Upload new</button><span class="note" id="ap-n">${list.length ? 'Nothing selected' : ''}</span><button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Add</button>`,
     onMount: (d, close) => {
       d.querySelector('[data-upl]').onclick = () => { close(); pickPhotos(aid); };
       if (!list.length) return;
       const ok = d.querySelector('[data-ok]'), n = d.querySelector('#ap-n');
-      d.querySelector('.pgrid').onclick = (e) => { const t = e.target.closest('[data-p]'); if (!t || t.getAttribute('aria-disabled')) return; const id = t.dataset.p; pick.has(id) ? pick.delete(id) : pick.add(id); t.classList.toggle('on'); ok.disabled = !pick.size; ok.textContent = pick.size ? `Add ${pick.size}` : 'Add'; n.textContent = pick.size ? `${pick.size} selected` : 'Nothing selected'; };
+      const grid = d.querySelector('.pgrid');
+      const flip = (t) => { if (!t || t.getAttribute('aria-disabled')) return; const id = t.dataset.p; pick.has(id) ? pick.delete(id) : pick.add(id); t.classList.toggle('on', pick.has(id)); t.setAttribute('aria-checked', pick.has(id)); ok.disabled = !pick.size; ok.textContent = pick.size ? `Add ${pick.size}` : 'Add'; n.textContent = pick.size ? `${pick.size} selected` : 'Nothing selected'; };
+      grid.onclick = (e) => flip(e.target.closest('[data-p]'));
+      grid.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { const t = e.target.closest('[data-p]'); if (t) { e.preventDefault(); flip(t); } } };
       ok.onclick = () => { close(); addToAlbum(aid, [...pick]); };
     } });
 }
@@ -2367,12 +2779,14 @@ function pubBlock(x, pub) {
   const chips = EXP.map(([n, lbl]) => `<button class="${v.days === n ? 'on' : ''}" data-pl="${pre}days-${n}" aria-pressed="${v.days === n}">${lbl}</button>`).join('')
     + (v.days === -1 && l ? `<button class="on" disabled>Until ${fmtDay(l.expires_at)}</button>` : '');
   const status = l ? `<div class="sh-status on"><i></i><b>Link is on</b><span>Created ${fmtDay(l.created_at)} · ${l.expires_at ? 'Expires ' + fmtDay(l.expires_at) : 'Never expires'}</span></div>` : '<div class="sh-status"><i></i><b>Link is off</b><span>Nothing is shared yet</span></div>';
-  return `<p class="sh-lede">Anyone with the link can ${v.dl ? 'view' : 'view and download'} ${what}. No account needed.</p>
+  // What people can do is one choice, shown once: the sentence above it always says the same as the selected option
+  const access = `<div class="pl-opt"><span class="pl-t"><b>People with the link can</b><small>${v.dl ? 'No Download button, and the server refuses download requests for this link.' : 'Open it and save their own copy.'}</small></span><div class="seg chips" role="radiogroup" aria-label="People with the link can">${[[false, 'View and download'], [true, 'View only']].map(([on, lbl]) => `<button role="radio" class="${v.dl === on ? 'on' : ''}" aria-checked="${v.dl === on}" ${v.dl === on ? '' : `data-pl="${pre}dl"`}>${lbl}</button>`).join('')}</div></div>`;
+  return `<p class="sh-lede">${v.dl ? `Anyone with the link can view ${what}, but not download it.` : `Anyone with the link can view and download ${what}.`} No account needed.</p>
     ${status}
     <div class="sh-link ${l ? '' : 'off'}"><span class="url" ${l ? `title="${esc(pubUrl(l))}"` : ''}>${l ? esc(pubUrl(l).replace(/^https?:\/\//, '')) : 'Your link will appear here'}</span>${l ? `<button class="btn primary sm" data-pl="copy-view">${ic('copy')}Copy link</button>` : ''}</div>
     ${l && l.item_trashed ? '<p class="pl-warn">It’s in Trash, so the link shows “not available” until you restore it.</p>' : ''}
     <div class="sh-group">Limits<span>${l ? 'Saved as you change them' : 'Applied when you create the link'}</span></div>
-    <div class="pl-opts">${sw(pre + 'dl', v.dl, 'View only', 'Shelf won’t hand out the file: no Download button, and the server refuses download requests for this link.')}${sw(pre + 'copy', v.copy, 'Discourage copying', 'Turns off text selection on the page. It can’t stop screenshots or someone saving what they can see.')}${sw(pre + 'print', v.print, 'Hide the Print button', 'Removes Print from the page. A browser’s own print or a screenshot still works.')}
+    <div class="pl-opts">${access}${sw(pre + 'copy', v.copy, 'Discourage copying', 'Turns off text selection on the page. It can’t stop screenshots or someone saving what they can see.')}${sw(pre + 'print', v.print, 'Hide the Print button', 'Removes Print from the page. A browser’s own print or a screenshot still works.')}
       <p class="pl-honest">Anyone with the link can still take screenshots or photos of what they see. Turn the link off to stop access completely.</p>
       <div class="pl-opt"><span class="pl-t"><b>Link expires</b><small>${l ? 'The link stops working after this.' : 'Optional. You can change it later.'}</small></span><div class="seg chips" role="group" aria-label="Link expires">${chips}</div></div></div>`;
 }
@@ -2537,6 +2951,17 @@ async function uploadOne(u) {
     }
     u.state = 'done'; u.loaded = u.size;
     renderSide(); renderContent();
+    // A made-up name (a UUID from an export or another app): read the photo's own date, then offer a real name
+    if (isGenName(x.name) && mine(x)) {
+      clearTimeout(genT); GEN_UP.push(x.id);
+      genT = setTimeout(async () => {
+        const ids = GEN_UP.splice(0).filter((id) => it(id) && live(it(id)) && isGenName(it(id).name)); if (!ids.length) return;
+        if (window.ShelfMeta) for (const id of ids) { const y = it(id); if (PMETA.has(id) || (y.kind !== 'image' && y.kind !== 'video')) continue; try { PMETA.set(id, { ...(await ShelfMeta.read(await signedUrl(y), { name: y.name, mime: y.mime })), v: 1 }); metaSaveServer(id); } catch (e) {} }
+        metaChanged();
+        const first = it(ids[0]);
+        toast(ids.length === 1 ? `“${first.name}” has a generated name` : `${ids.length} uploads have generated names`, () => renameGen(ids), ids.length === 1 ? 'Rename' : 'Rename them');
+      }, 1500);
+    }
   } catch (e) {
     if (u.state !== 'canceled') { u.state = 'error'; u.err = errMsg(e); }
     if (row) { try { await q(sb.storage.from(BUCKET).remove([row.storage_path])); } catch (er) {} try { await q(sb.from('shelf_files').delete().eq('id', row.id)); } catch (er) {} }
@@ -2650,7 +3075,9 @@ document.addEventListener('drop', async (e) => {
 // ---------- Settings ----------
 // Edits are staged in DRAFT and only kept when Save Changes is pressed. Theme, thumbnail size and reduce motion
 // preview right away; Discard (or closing without saving) puts the saved settings back.
-const SECTIONS = [['general', 'General', 'user'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['appearance', 'Appearance', 'sun'], ['security', 'Security', 'lock'], ['about', 'About & data', 'info']];
+// One scrolling page with a rail, as in Daylight: the rail jumps to a section and follows the scroll.
+const SECTIONS = [['profile', 'Profile', 'user'], ['appearance', 'Appearance', 'sun'], ['general', 'General', 'gear'], ['storage', 'Storage', 'disk'], ['sharing', 'Sharing', 'shared'], ['connections', 'Connections (MCP)', 'plug'], ['security', 'Security', 'lock'], ['about', 'About & data', 'info']];
+const SEC_DRAW = () => ({ profile: setProfile, appearance: setAppearance, general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, security: setSecurity, about: setAbout });
 // The address assistants connect to. Settings shows it by name ("Shelf MCP server") with a Copy button, never as the
 // raw backend URL on screen.
 const MCP_URL = SB_URL + '/functions/v1/shelf-mcp'; // Daylight's MCP is /functions/v1/mcp on the same project
@@ -2660,51 +3087,71 @@ const urlBreaks = (u) => esc(u).replace(/([/.])(?=[^/])/g, '$1<wbr>');
 let SET = null, DRAFT = null;
 const cfgCopy = (c) => JSON.parse(JSON.stringify(c));
 const isDirty = () => !!DRAFT && (JSON.stringify(DRAFT.cfg) !== JSON.stringify(CFG) || DRAFT.name.trim() !== S.me.name);
-function openSettings(sec = 'general') {
+function openSettings(sec = 'profile') {
   closeMenu();
-  if (SET) { SET.sec = sec; return drawSettings(); }
+  if (!SECTIONS.some((x) => x[0] === sec)) sec = 'profile';
+  if (SET) { goSection(sec); return; }
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
   const wrap = document.createElement('div');
   wrap.innerHTML = `<div class="scrim"></div><div class="settings" role="dialog" aria-modal="true" aria-label="Settings"><nav class="settings-rail"></nav><div class="settings-pane"></div><button class="icon-btn settings-close" aria-label="Close settings">${ic('x')}</button></div>`;
   wrap.style.cssText = `position:relative;z-index:${100 + layers.length}`;
   $('#layer').appendChild(wrap);
-  const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); };
+  const shut = () => { dropLayer(wrap); const i = layers.findIndex((l) => l.settings); if (i > -1) layers.splice(i, 1); SET = null; DRAFT = null; applyCfg(); noteSettingsHash(null); setTitle(); };
+  // As in Daylight: with unsaved changes, closing points at the Save pill (one pulse) instead of opening another popup
   const close = () => {
+    const f = document.activeElement; if (f && f.tagName === 'INPUT' && wrap.contains(f)) f.blur();
     if (!isDirty()) return shut();
-    openDialog({ title: 'Discard unsaved changes?', body: '<p>You changed settings without saving them.</p>',
-      foot: '<button class="btn ghost" data-cancel>Keep editing</button><button class="btn" data-discard>Discard</button><button class="btn primary" data-save>Save changes</button>',
-      onMount: (d, c) => { d.querySelector('[data-discard]').onclick = () => { c(); shut(); toast('Changes discarded'); }; d.querySelector('[data-save]').onclick = async () => { c(); if (await saveSettings()) shut(); }; } });
+    const b = wrap.querySelector('.set-bar'); if (b) { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); }
   };
   layers.push({ close, el: wrap, settings: true });
   wrap.querySelector('.scrim').onclick = close; wrap.querySelector('.settings-close').onclick = close;
-  SET = { wrap, sec, close };
-  wrap.querySelector('.settings-rail').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) { SET.sec = b.dataset.sec; drawSettings(); } };
+  SET = { wrap, sec, close, pin: 0 };
+  wrap.querySelector('.settings-rail').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) goSection(b.dataset.sec, true); };
   const pane = wrap.querySelector('.settings-pane');
   pane.addEventListener('click', settingsClick);
   pane.addEventListener('input', settingsInput);
   pane.addEventListener('change', (e) => { if (e.target.hasAttribute('data-accent-custom')) drawSettings(); });
+  let tick = 0;
+  pane.addEventListener('scroll', () => { if (tick) return; tick = requestAnimationFrame(() => { tick = 0; spySection(); }); }, { passive: true });
   drawSettings();
+  goSection(sec); setTitle();
+}
+// The rail follows the section at the top of the page; the last one wins once the page is scrolled to the end
+function spySection() {
+  if (!SET || Date.now() < SET.pin) return;
+  const pane = SET.wrap.querySelector('.settings-pane'), edge = pane.scrollTop + 40; let cur = SECTIONS[0][0];
+  $$('.set-sec', pane).forEach((el) => { if (el.offsetTop <= edge) cur = el.dataset.sec; });
+  if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) cur = SECTIONS[SECTIONS.length - 1][0];
+  railSel(cur);
+}
+function railSel(sec) {
+  if (!SET) return; if (SET.sec !== sec || !hashSettings()) noteSettingsHash(sec); SET.sec = sec;
+  $$('.settings-rail [data-sec]', SET.wrap).forEach((b) => { const on = b.dataset.sec === sec; b.classList.toggle('sel', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+}
+function goSection(sec, smooth) {
+  if (!SET) return; const pane = SET.wrap.querySelector('.settings-pane'), el = pane.querySelector(`.set-sec[data-sec="${sec}"]`); if (!el) return;
+  railSel(sec); SET.pin = Date.now() + (smooth ? 700 : 120);
+  pane.scrollTo({ top: Math.max(0, el.offsetTop - 28), behavior: smooth && !calmMotion() ? 'smooth' : 'auto' });
 }
 const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-tog="${key}" ${extra}></button>`;
 const seg = (key, val, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-seg="${key}" data-v="${v}" role="radio" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
 // One save pattern in every section (Daylight's): a floating Save pill appears only once something changed.
 // Actions that act right away (sign out, disconnect, links, photo upload) say so with a toast and never use it.
 function saveBar() {
-  const d = isDirty(), noName = !!DRAFT && !DRAFT.name.trim();
-  const note = noName ? 'Enter a display name to save' : 'Unsaved changes';
+  const d = isDirty(), noName = !!DRAFT && !DRAFT.name.trim(), saved = !!SET && SET.saved > Date.now();
+  if (saved && !d) return `<div class="set-bar pill in saved" role="status" aria-live="polite"><span class="sb-note">Changes saved</span><button class="btn sm primary" disabled>${ic('tick')}Saved</button></div>`;
+  const note = noName ? 'Enter your name to save' : 'You have unsaved changes';
   return `<div class="set-bar pill${d ? ' dirty in' : ''}${noName ? ' bad' : ''}" ${d ? '' : 'hidden'} role="region" aria-label="Unsaved changes"><span class="sb-note">${note}</span><button class="btn sm ghost" data-s="discard">Discard</button><button class="btn sm primary" data-s="save" ${noName ? 'disabled' : ''}>Save changes</button></div>`;
 }
 function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
 function drawSettings() {
   const { wrap, sec } = SET;
-  wrap.querySelector('.settings-rail').innerHTML = `<div class="sr-title">Settings</div>` + SECTIONS.map(([k, l, i]) => `<button class="nav ${k === sec ? 'sel' : ''}" data-sec="${k}" title="${l}">${ic(i)}<span class="lbl">${l}</span></button>`).join('');
-  const pane = wrap.querySelector('.settings-pane');
-  const same = pane.dataset.sec === sec, keep = same ? pane.scrollTop : 0;
-  pane.dataset.sec = sec;
-  // Switching sections: the new one eases in from the top; redrawing the same section keeps its place with no motion
-  pane.innerHTML = `<div class="pane-inner${same ? '' : ' enter'}">${({ general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, appearance: setAppearance, security: setSecurity, about: setAbout })[sec]()}</div>${saveBar()}`;
+  wrap.querySelector('.settings-rail').innerHTML = `<div class="sr-title">Settings</div>` + SECTIONS.map(([k, l, i]) => `<button class="nav ${k === sec ? 'sel' : ''}" data-sec="${k}" title="${l}"${k === sec ? ' aria-current="true"' : ''}>${ic(i)}<span class="lbl">${l}</span></button>`).join('');
+  const pane = wrap.querySelector('.settings-pane'), keep = pane.scrollTop, D = SEC_DRAW();
+  // Redraws keep the page where it is (only what changed looks different)
+  pane.innerHTML = `<div class="pane-inner">${SECTIONS.map(([k]) => `<section class="set-sec" data-sec="${k}" aria-label="${esc(SECTIONS.find((x) => x[0] === k)[1])}">${D[k]()}</section>`).join('')}</div>${saveBar()}`;
   pane.scrollTop = keep;
-  if (sec === 'connections' && !CONN.loaded && !CONN.loading) loadConnections();
+  if (!CONN.loaded && !CONN.loading) loadConnections();
 }
 async function saveSettings() {
   if (!DRAFT) return false;
@@ -2713,37 +3160,61 @@ async function saveSettings() {
   const btn = SET && SET.wrap.querySelector('[data-s="save"]'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
   if (name !== S.me.name) {
     try {
+      await saveAccountProfile({ name }); // the account’s name, shared with Daylight
       await q(sb.from('shelf_profiles').update({ display_name: name }).eq('id', S.me.id));
-      const r = await sb.auth.updateUser({ data: { full_name: name } }); // the account's name, shared with Daylight
-      if (!r.error && r.data && r.data.user) META = r.data.user.user_metadata || META;
     }
     catch (e) { fail(e, 'Couldn’t save settings'); if (SET) syncBar(); return false; }
     S.me.name = name; if (S.people[S.me.id]) S.people[S.me.id].name = name;
   }
   const layoutChanged = DRAFT.cfg.defaultLayout !== CFG.defaultLayout;
   const pageChanged = layoutChanged || DRAFT.cfg.showExtensions !== CFG.showExtensions; // theme, accent, size and motion are CSS only
+  const lookChanged = DRAFT.cfg.theme !== CFG.theme || String(DRAFT.cfg.accent).toUpperCase() !== String(CFG.accent).toUpperCase();
+  if (lookChanged) DRAFT.cfg.lookAt = Date.now();
   CFG = cfgCopy(DRAFT.cfg); applyCfg();
+  if (lookChanged) writeLook(CFG.lookAt); // Daylight opens in this theme too
   if (layoutChanged) UI.layout = CFG.defaultLayout;
   SYNC.pending = true; SYNC.localAt = Date.now(); saveCfg();
   const synced = await pushSettings(); // saved to your account, so every device you sign in on gets it
   viewJson = JSON.stringify(viewSnap());
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
-  renderSide(); if (pageChanged) renderContent(); if (SET) drawSettings();
-  toast(synced ? 'Settings saved' : 'Saved here. Shelf will sync it to your account when it’s back online');
+  renderSide(); if (pageChanged) renderContent();
+  // Same feedback as Daylight: the pill says Saved for a moment, then slides away
+  if (SET) { SET.saved = Date.now() + 900; drawSettings(); setTimeout(() => { if (SET && SET.saved && SET.saved <= Date.now()) { const b = SET.wrap.querySelector('.set-bar'); if (b) { b.classList.add('out'); setTimeout(syncBar, 180); } } }, 950); }
+  if (!synced) toast('Saved on this device. Shelf will sync it to your account when it’s back online');
   return true;
 }
-function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); toast('Changes discarded'); }
+function discardSettings() { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; applyCfg(); drawSettings(); }
+// Profile: the account's name and photo, shared with Daylight (account_profiles). Same layout as Daylight's Profile.
+function setProfile() {
+  const has = !!S.me.avatarUrl;
+  return `<h2>Profile</h2><p class="lede">Your name and photo. Changing them here changes them in Daylight too.</p>
+  <div class="set-group"><div class="id-grid">${meAv('s44', initials(DRAFT.name || S.me.name))}
+      <label class="idf"><span class="idf-k">Full name</span><input class="inp idf-in" data-cfg="name" value="${esc(DRAFT.name)}" maxlength="60" autocomplete="name" placeholder="Your name" aria-label="Full name"></label>
+      <div class="idf"><span class="idf-k">Email</span><div class="idf-lock" title="Your sign-in address for Shelf and Daylight. Change it under Security.">${ic('lock')}<span>${esc(S.me.email)}</span></div></div></div>
+    <div class="pic-acts"><button class="btn sm" data-s="avatar">${has ? 'Change photo' : 'Upload photo'}</button>${has ? '<button class="btn sm ghost" data-s="avatar-remove">Remove photo</button>' : ''}</div></div>`;
+}
 function setGeneral() {
   const c = DRAFT.cfg;
-  return `<h2>General</h2><p class="lede">Your profile and how Shelf opens.</p>
-  <div class="set-group"><div class="identity">${meAv('s56', initials(DRAFT.name || S.me.name))}<div class="k"><b>${esc(S.me.name)}</b><span>${esc(S.me.email)}</span></div>
-      <div class="pic-acts"><button class="btn sm" data-s="avatar">${S.me.avatarUrl ? 'Change photo' : 'Upload photo'}</button>${S.me.avatarUrl ? '<button class="btn sm ghost" data-s="avatar-remove">Remove</button>' : ''}</div></div>
-    <div class="set-row"><div class="k"><b>Display name</b><span>Shown in the sidebar and when you share</span></div><input class="inp inline" data-cfg="name" value="${esc(DRAFT.name)}" maxlength="60" aria-label="Display name"></div></div>
+  return `<h2>General</h2><p class="lede">How Shelf opens and shows your files.</p>
   <div class="set-group"><div class="set-group-title">Drive</div>
     <div class="set-row"><div class="k"><b>Start page</b><span>What opens when you launch Shelf</span></div>${seg('startPage', c.startPage, [['drive', 'My Drive'], ['photos', 'Photos']])}</div>
     <div class="set-row"><div class="k"><b>Default layout</b><span>Grid or list for files and folders</span></div>${seg('defaultLayout', c.defaultLayout, [['grid', 'Grid'], ['list', 'List']])}</div>
     <div class="set-row"><div class="k"><b>Show file extensions</b><span>Like .pdf and .jpg after file names</span></div>${tog('showExtensions', c.showExtensions)}</div>
     <div class="set-row"><div class="k"><b>Confirm before deleting forever</b><span>Ask first when you delete from Trash</span></div>${tog('confirmForever', c.confirmForever)}</div></div>`;
+}
+// What the storage total is made of, by where it lives, so the sidebar total and the folder sizes add up:
+// Drive (live files), Photos (incl. Live Photo motion files), Trash, and whatever the server counts beyond those.
+function libBytes() {
+  const mineFiles = every().filter((x) => mine(x) && x.type === 'file');
+  const sum = (f) => mineFiles.filter(f).reduce((a, x) => a + (x.size || 0), 0);
+  const drive = sum((x) => x.lib !== 'photos' && live(x)), photos = sum((x) => x.lib === 'photos' && live(x)), trash = sum((x) => !live(x));
+  const other = Math.max(0, used() - drive - photos - trash);
+  return { drive, photos, trash, other: other > used() * 0.005 ? other : 0 };
+}
+function storageSplitLabel() {
+  if (!UI.loaded) return 'Storage';
+  const l = libBytes();
+  return ['Drive ' + fmtSize(l.drive), 'Photos ' + fmtSize(l.photos), l.trash ? 'Trash ' + fmtSize(l.trash) : '', l.other ? 'Other ' + fmtSize(l.other) : ''].filter(Boolean).join(' · ');
 }
 function breakdown() {
   // Fixed, clearly different hues (not the accent, which can be any color, even white)
@@ -2755,11 +3226,15 @@ function setStorage() {
   const u = used(); const b = breakdown();
   const trashSize = all().filter((x) => x.trashed && mine(x)).reduce((a, x) => a + (x.type === 'folder' ? folderSize(x.id) : x.size || 0), 0);
   // Both libraries, by real size (Live Photo motion files are part of their photo, so they're left out)
-  const big = every().filter((x) => mine(x) && x.type === 'file' && live(x) && !isCompanion(x)).sort((a, c) => c.size - a.size).slice(0, 8);
+  const big = every().filter((x) => mine(x) && x.type === 'file' && live(x) && !isCompanion(x)).sort((a, c) => c.size - a.size).slice(0, 5);
   return `<h2>Storage</h2><p class="lede">Everything you own counts, including Trash and files other people add to folders you own.</p>
   <div class="set-group"><div class="storage-num"><b>${fmtSize(u)}</b><span>of 15 GB used · ${Math.min(100, u / QUOTA * 100).toFixed(0)}%</span></div>
     <div class="big-meter">${b.filter((x) => x.s).map((x) => `<i style="width:${(x.s / QUOTA * 100).toFixed(2)}%;background:${x.c}" title="${x.n}: ${fmtSize(x.s)}"></i>`).join('')}</div>
-    <div class="legend">${b.map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
+    <div class="legend">${b.filter((x) => x.s).map((x) => `<span><i style="background:${x.c}"></i>${x.n}<em>${fmtSize(x.s)}</em></span>`).join('')}</div></div>
+  <div class="set-group"><div class="set-group-title">Where it is</div>${(() => { const l = libBytes(); return [
+    ['drive', 'Drive', 'Files and folders in My Drive', l.drive, '#/drive'], ['photos', 'Photos', 'Photos and videos, with Live Photo motion', l.photos, '#/photos'],
+    ['trash', 'Trash', 'Still counts until it’s deleted forever', l.trash, '#/trash'], l.other ? ['disk', 'Other', 'Thumbnails and uploads that didn’t finish, counted by the server', l.other, ''] : null,
+  ].filter(Boolean).map(([icn, n, sub, v, href]) => `<div class="set-row">${ic(icn, 'fi')}<div class="k"><b>${n}</b><span>${sub}</span></div><span class="v num">${fmtSize(v)}</span>${href ? `<button class="btn sm ghost" data-s="go" data-href="${href}">Open</button>` : '<span class="btn-slot"></span>'}</div>`).join(''); })()}</div>
   <div class="set-group"><div class="set-group-title">Largest files</div>
     ${big.length ? big.map((x) => `<div class="set-row">${ic(x.kind, 'fi')}<div class="k"><b class="ell" title="${esc(x.name)}">${esc(x.name)}</b><span>${fmtSize(x.size)} · ${x.lib === 'photos' ? 'Photos' : 'Drive · ' + esc(pathOf(x))}</span></div><button class="btn sm ghost" data-s="show" data-id="${x.id}">Show</button><button class="btn sm danger" data-s="trash" data-id="${x.id}">Move to Trash</button></div>`).join('') : '<div class="set-row"><div class="k"><span>No files yet. Upload something and it shows up here.</span></div></div>'}</div>
   <div class="set-group"><div class="set-group-title">Trash</div><div class="set-row"><div class="k"><b>In Trash now</b><span>${fmtSize(trashSize)} · items in Trash still count toward storage</span></div><button class="btn sm" data-s="empty" ${trashList().length ? '' : 'disabled'}>Empty trash</button></div>
@@ -2772,7 +3247,7 @@ function setSharing() {
 // One list of every public link. "Edit link" opens the item's share dialog (limits, expiry, turn off).
 function setSharedList() {
   const loading = !PUB.list;
-  if (loading) loadPub().then(() => { if (SET && SET.sec === 'sharing') drawSettings(); });
+  if (loading) loadPub().then(() => { if (SET) drawSettings(); });
   const rows = (PUB.list || []).filter((l) => l.kind === 'view').map((l) => ({ l, x: l.item_type === 'album' ? albumOf(l.item_id) : it(l.item_id) }));
   const icon = (r) => r.l.item_type === 'album' ? ic('album', 'fi') : r.l.item_type === 'folder' ? folderIc((r.x || {}).color) : ic(kindOf(r.l.item_name, r.l.item_kind || ''), 'fi');
   const list = rows.map((r) => `<div class="set-row">${icon(r)}<div class="k"><b class="ell">${esc(r.l.item_name)}</b><span>${esc(pubSummary(r.l))}${r.l.item_trashed ? ' · In Trash, so the link shows “not available”' : ''}</span></div>
@@ -2790,11 +3265,13 @@ const AIS = [
     steps: ['Open Claude and go to Settings → Connectors.', 'Choose Add custom connector.', 'Paste the address you copied above.', 'Choose “Register automatically”.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
   { id: 'chatgpt', name: 'ChatGPT', re: /chatgpt|openai/i, logo: 'assets/ChatGPT-Logo.svg.webp', invert: true,
     steps: ['In ChatGPT, create a new connector.', 'Paste the address you copied above.', 'Leave Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
+  { id: 'other', name: 'Another app', re: /(?!)/, logo: null, other: true, note: 'Any app that can add a remote MCP server with sign-in (OAuth), such as Cursor, VS Code or Claude Code',
+    steps: ['In the app, add a remote MCP server (it may be called a custom connector or MCP integration).', 'Paste the address you copied above.', 'If it asks how to sign in, choose OAuth and leave any Client ID and Client Secret blank.', 'Approve access in Shelf.'] },
 ];
 // Fetch the assistant logos early so Settings → Connections never shows empty tiles
 function preloadArt() { setTimeout(() => AIS.forEach((a) => { const im = new Image(); im.decoding = 'async'; im.src = a.logo; }), 800); }
 const aiFor = (name) => AIS.find((a) => a.re.test(name || '')) || null;
-const aiTile = (ai, small, label) => ai ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt="" decoding="async"${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
+const aiTile = (ai, small, label) => ai && ai.logo ? `<span class="ai-tile${small ? ' sm' : ''}" aria-hidden="true"><img src="${ai.logo}" alt="" decoding="async"${ai.invert ? ' style="filter:invert(1)"' : ''}></span>` : `<span class="ai-tile other${small ? ' sm' : ''}" aria-hidden="true">${esc(((label || '?').trim()[0] || '?').toUpperCase())}</span>`;
 const levelOf = (g) => g.can_delete ? 'Read, write and delete' : g.can_write ? 'Read and write' : 'Read only';
 const CONN = { loaded: false, loading: false, grants: [], oauth: null, log: [], err: '' };
 async function loadConnections() {
@@ -2810,7 +3287,7 @@ async function loadConnections() {
     CONN.loaded = true;
   } catch (e) { CONN.err = errMsg(e); }
   CONN.loading = false;
-  if (SET && SET.sec === 'connections') drawSettings();
+  if (SET) drawSettings();
 }
 function liveConnections() {
   const names = {};
@@ -2840,37 +3317,41 @@ function setConnections() {
     const on = conns.length > 0, g = conns[0];
     const past = CONN.grants.filter((x) => ai ? ai.re.test(x.client_name || '') : conns.some((c) => c.client_id === x.client_id));
     const last = lastFor((on ? conns : past).map((c) => c.client_id));
-    const sub = on ? `Connected ${fmtDate(ms(g.granted_at))} · ${levelOf(g)} · ${last ? 'Last activity ' + fmtAgo(last) : 'No activity yet'}` : (last ? `Disconnected · Last activity ${fmtAgo(last)}` : 'Not connected yet');
-    return `<div class="set-row ai-row">${aiTile(ai, false, label)}<div class="k"><b class="ai-name">${esc(label)}<span class="ai-badge ${on ? 'on' : ''}">${on ? 'Connected' : 'Not connected'}</span></b><span>${esc(sub)}</span></div>
-      ${on ? `<button class="btn sm" data-s="ai-scope" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}" aria-haspopup="menu">Access ${ic('chevD', 'xs')}</button><button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">Connect</button>` : ''}</div>`;
+    const sub = !on && ai && ai.other ? ai.note : on ? `Connected ${fmtDate(ms(g.granted_at))} · ${levelOf(g)} · ${last ? 'Last activity ' + fmtAgo(last) : 'No activity yet'}` : (last ? `Disconnected · Last activity ${fmtAgo(last)}` : 'Connect it with the address above');
+    return `<div class="set-row ai-row">${aiTile(ai, false, label)}<div class="k"><b class="ai-name">${esc(label)}${ai && ai.other && !on ? '' : `<span class="ai-badge ${on ? 'on' : ''}">${on ? 'Connected' : 'Not connected'}</span>`}</b><span>${esc(sub)}</span></div>
+      ${on ? `<button class="btn sm" data-s="ai-scope" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}" aria-haspopup="menu">Access ${ic('chevD', 'xs')}</button><button class="btn sm danger" data-s="ai-disconnect" data-ids="${esc(conns.map((c) => c.client_id).join(' '))}" data-label="${esc(label)}">Disconnect</button>` : ai ? `<button class="btn sm" data-s="ai-connect" data-ai="${ai.id}">${ai.other ? 'How to connect' : `Connect ${esc(ai.name)}`}</button>` : ''}</div>`;
   };
   let rows = '';
   if (CONN.loaded) {
     AIS.forEach((ai) => { const conns = live1.filter((g) => ai.re.test(g._name)); conns.forEach((g) => used.add(g.client_id)); rows += row(ai, ai.name, conns); });
     live1.filter((g) => !used.has(g.client_id)).forEach((g) => { rows += row(null, 'Other connection' + (g._name ? ' · ' + g._name : ''), [g]); });
   }
-  return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
+  return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant or another MCP app work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
   <div class="set-group"><div class="set-group-title">Server address</div>
-    <div class="set-row">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<div class="k"><b>${MCP_NAME}</b><span>Paste this address into your assistant’s custom connector settings</span></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the ${MCP_NAME} address">${ic('copy')}Copy address</button></div></div>
-  <div class="set-group"><div class="set-group-title">Assistants</div>
+    <div class="set-row">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<div class="k"><b>${MCP_NAME}</b><code class="mcp-url" title="Paste this address into your app’s connector settings">${esc(MCP_URL)}</code></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the ${MCP_NAME} address">${ic('copy')}Copy address</button></div></div>
+  <div class="set-group"><div class="set-group-title">Apps</div>
     ${CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
       : !CONN.loaded ? AIS.map((ai) => `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}<span class="sk sk-line sm" style="width:72px"></span></b><span>${SK('180px', 'sm')}</span></div><span class="sk sk-pill"></span></div>`).join('') : rows}</div>
   <div class="set-group"><div class="set-group-title">Recent AI activity</div>
     ${CONN.log.length ? CONN.log.slice(0, CONN.more ? 30 : 10).map((l) => { const ai = aiFor(l.client_name), ok = l.result === 'ok', where = auditWhere(l); return `<div class="set-row ai-act">${aiTile(ai, true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(l.client_name || (ai ? ai.name : 'An AI connection'))} · <code class="tool">${esc(l.tool || '')}</code>${where ? ` · ${esc(where)}` : ''} · ${fmtLong(ms(l.created_at))}</span></div><span class="ai-res ${ok ? 'ok' : 'no'}">${ok ? 'Done' : 'Refused'}</span></div>`; }).join('') + (CONN.log.length > 10 && !CONN.more ? '<div class="set-row"><button class="btn sm ghost" data-s="ai-more">Show more activity</button></div>' : '') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
 }
 function openConnect(ai) {
-  openDialog({ title: `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Server address</label><div class="copy-line"><span class="mcp-name">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<b>${MCP_NAME}</b></span><button class="btn" data-c>${ic('copy')}Copy address</button></div>
+  openDialog({ title: ai.other ? 'Connect another app' : `Connect ${ai.name}`, cls: 'wide', body: `<label class="field-l">Server address</label><div class="copy-line"><span class="mcp-name">${SHELF_TILE.replace('ai-tile shelf', 'ai-tile shelf sm')}<b>${MCP_NAME}</b></span><button class="btn" data-c>${ic('copy')}Copy address</button></div>
     <ol class="ai-steps">${ai.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`,
     foot: '<button class="btn primary" data-cancel>Done</button>',
     onMount: (d) => { d.querySelector('[data-c]').onclick = () => copy(MCP_URL, 'Copied the Shelf address'); } });
 }
-const themeCard = (v, label, cur) => `<button class="theme-card ${cur === v ? 'sel' : ''}" data-seg="theme" data-v="${v}" role="radio" aria-checked="${cur === v}"><div class="tc-preview tc-${v}"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div><div class="tc-label">${label}${cur === v ? ' <small>On</small>' : ''}</div></button>`;
+// Theme cards as in Daylight's Settings: System, Light and Dark, each with a preview, an icon, a caption and a check.
+const THEMES = [['system', 'monitor', 'System', 'Follows your device'], ['light', 'sun', 'Light', 'Bright, white surfaces'], ['dark', 'moon', 'Dark', 'Soft dark, easy at night']];
+const tcMock = (k) => `<div class="tc-half tc-${k}"><div class="tc-side"><i class="tc-line a"></i><i class="tc-line"></i><i class="tc-line"></i></div><div class="tc-main"><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i><i class="tc-tile"></i></div></div>`;
+const themeCard = ([v, icon, label, cap], cur) => `<button class="theme-card ${cur === v ? 'sel' : ''}" data-seg="theme" data-v="${v}" role="radio" aria-checked="${cur === v}" aria-label="Theme: ${label}"><span class="tc-check" aria-hidden="true">${ic('tick')}</span><div class="tc-preview">${v === 'system' ? tcMock('light') + tcMock('dark') : tcMock(v)}</div><div class="tc-label">${ic(icon)}${label}</div><div class="tc-cap">${cap}</div></button>`;
 function setAppearance() {
   const c = DRAFT.cfg;
-  return `<h2>Appearance</h2><p class="lede">Pick a theme. It previews right away and stays once you save.</p>
-  <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${themeCard('dark', 'Dark', c.theme)}${themeCard('light', 'Light', c.theme)}</div></div>
+  return `<h2>Appearance</h2><p class="lede">How Shelf looks. Changes preview right away. Save to keep them. Daylight uses the same theme and accent.</p>
+  <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${THEMES.map((t) => themeCard(t, c.theme)).join('')}</div>
+    <p class="set-help">System follows your device’s light or dark setting. Pick Light or Dark to keep Shelf in that theme all the time.</p></div>
   <div class="set-group"><div class="set-group-title">Accent color</div>
-    <div class="set-row stack"><div class="k"><span>Used for the selected item, buttons, links, the storage bar and focus rings.</span></div>
+    <div class="set-row stack"><div class="k"><span>Used for switches, the selected item and focus rings. The same in Daylight.</span></div>
       <div class="accent-sw" role="radiogroup" aria-label="Accent color">${ACCENTS.map(([h, n]) => `<button class="swatch ${c.accent.toUpperCase() === h ? 'on' : ''}" style="--sw:${h};--sw-check:${onAccent(h)}" data-seg="accent" data-v="${h}" role="radio" aria-checked="${c.accent.toUpperCase() === h}" aria-label="${n}" title="${n}"></button>`).join('')}
         <label class="swatch custom ${ACCENTS.some(([h]) => h === c.accent.toUpperCase()) ? '' : 'on'}" style="--sw:${esc(c.accent)};--sw-check:${onAccent(c.accent)}" title="Custom color"><input type="color" value="${esc(c.accent)}" data-accent-custom aria-label="Custom accent color"><span>${ic('plus', 'xs')}</span></label>
         <span class="sw-name">${esc((ACCENTS.find(([h]) => h === c.accent.toUpperCase()) || [0, 'Custom ' + c.accent.toUpperCase()])[1])}</span></div></div></div>
@@ -2881,23 +3362,25 @@ function setAppearance() {
 // Counts straight from your data: Drive files (and folders), Photos items (photos and videos; Live Photo motion is
 // part of its photo), and the storage the server counts.
 function libCounts() {
-  const d = all().filter((x) => mine(x) && live(x)), files = d.filter((x) => x.type === 'file').length, folders = d.filter((x) => x.type === 'folder').length;
+  // Counted the way you browse: everything reachable from My Drive (so the numbers match the folders you open)
+  let files = 0, folders = 0; const walk = (id) => kids(id).filter(live).forEach((x) => { if (x.type === 'folder') { folders++; walk(x.id); } else files++; }); walk('root');
   const ps = photos(), v = ps.filter((x) => x.kind === 'video').length;
   return { files, folders, photos: ps.length - v, videos: v, items: ps.length };
 }
 const dlName = (n) => String(n || 'file').replace(/[\/\\]/g, '_'); // names may hold "/", a saved file's can't
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+// The version is the app's release number (app.js?v=N in index.html, bumped by every release), plus the commit and
+// date when the deploy wrote build.js
 function buildLabel() {
-  const b = window.SHELF_BUILD;
-  if (!b || !b.sha) return 'Development build';
-  const d = b.date ? new Date(b.date + 'T12:00:00Z') : null;
-  return `Build ${esc(b.sha)}${d && !isNaN(d) ? ' · ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}`;
+  const sc = document.querySelector('script[src*="app.js"]'), m = sc && /[?&]v=(\d+)/.exec(sc.getAttribute('src'));
+  const b = window.SHELF_BUILD, d = b && b.date ? new Date(b.date + 'T12:00:00Z') : null;
+  return [`Version ${m ? '1.' + m[1] : '1'}`, b && b.sha ? esc(b.sha) : '', d && !isNaN(d) ? d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''].filter(Boolean).join(' · ');
 }
 function setAbout() {
   const c = libCounts();
   return `<h2>About & data</h2><p class="lede">What’s in Shelf, and where it lives.</p>
   <div class="set-group">
-    <div class="set-row about-brand"><span class="brand-tile sm"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">${buildLabel()}</span></div>
+    <div class="set-row about-brand"><span class="brand-tile sm">${logoMark()}</span><div class="k"><b>Shelf</b><span>Drive and Photos</span></div><span class="v">${buildLabel()}</span></div>
     <div class="set-row"><div class="k"><b>Drive</b><span>${plural(c.files, 'file')} in ${plural(c.folders, 'folder')}</span></div></div>
     <div class="set-row"><div class="k"><b>Photos</b><span>${plural(c.photos, 'photo')} and ${plural(c.videos, 'video')}</span></div></div>
     <div class="set-row"><div class="k"><b>Storage</b><span>${fmtSize(used())} of 15 GB, stored privately. Only you can open your files unless you turn on a link.</span></div></div>
@@ -2912,9 +3395,10 @@ function setAbout() {
 function setSecurity() {
   return `<h2>Security</h2><p class="lede">How you sign in, and where you’re signed in.</p>
   <div class="set-group"><div class="set-group-title">Sessions</div>
-    <div class="set-row"><div class="k"><b>This device</b><span>${esc(deviceLabel())} · signed in as ${esc(S.me.email)}</span></div><button class="btn sm" data-s="signout">${ic('signout')}Sign out</button></div>
-    <div class="set-row"><div class="k"><b>Other devices</b><span>Sign out every other browser and device where you’re signed in to Shelf. This one stays signed in.</span></div><button class="btn sm danger" data-s="signout-others">Sign out others</button></div></div>
+    <div class="set-row"><div class="k"><b>This device</b><span>${esc(deviceLabel())} · signed in as ${esc(S.me.email)}</span></div><button class="btn sm danger" data-s="signout">${ic('signout')}Log out</button></div>
+    <div class="set-row"><div class="k"><b>Other devices</b><span>Log out every other browser and device. This one stays signed in.</span></div><button class="btn sm danger" data-s="signout-others">${ic('signout')}Log out others</button></div></div>
   <div class="set-group"><div class="set-group-title">Sign-in</div>
+    <div class="set-row"><div class="k"><b>Email</b><span>${esc(S.me.email)} · the same in Daylight</span></div><button class="btn sm" data-s="email">Change email</button></div>
     <div class="set-row"><div class="k"><b>Password</b><span>Choose a new password for ${esc(S.me.email)}</span></div><button class="btn sm" data-s="password">${ic('key')}Change password</button></div>
     <div class="set-row"><div class="k"><b>Passkeys</b><span>Not available yet: Shelf’s sign-in service doesn’t support passkeys for this account type.</span></div></div></div>
   <div class="set-group"><div class="set-group-title">AI access</div>
@@ -2976,22 +3460,58 @@ const contrast = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(
 // stand-in wherever it would otherwise disappear: selected pills, the storage meter, switches, swatch rings.
 function applyAccent(hex) {
   const r = document.documentElement.style, light = document.documentElement.dataset.theme === 'light';
-  r.setProperty('--accent', hex); r.setProperty('--on-accent', onAccent(hex));
+  if (String(hex).toUpperCase() === LOOK_BLUE) hex = light ? '#1A73E8' : '#8AB4F8'; // the default blue is Daylight's, per theme
   const low = Math.min(contrast(hex, light ? '#F6F5F1' : '#121212'), contrast(hex, light ? '#FFFEFA' : '#1E1E1E')) < 1.6;
+  // An accent that disappears on this theme's background (white on Light, near-black on Dark) is drawn in the text
+  // color instead, so primary buttons, switches and checks stay one readable style everywhere
+  const eff = low ? (light ? '#191817' : '#EDEDED') : hex;
+  r.setProperty('--accent', eff); r.setProperty('--on-accent', onAccent(eff));
   document.documentElement.dataset.accent = low ? 'low' : 'ok';
 }
+const prefersLight = () => !!(window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
 function applyTheme(t) {
-  const light = t === 'light';
+  const light = t === 'light' || (t === 'system' && prefersLight());
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = light ? '#F6F5F1' : '#121212';
-  // The favicon follows the app's theme. Browsers only notice a new icon reliably when the <link> is replaced.
-  [16, 32, 192, 180].forEach((n) => {
-    const l = document.getElementById('fav-' + n); if (!l) return;
-    const href = `assets/favicon-${light ? 'light' : 'dark'}-${n}.png?v=10`;
-    if (l.getAttribute('href') === href) return;
-    const c = l.cloneNode(); c.setAttribute('href', href); l.replaceWith(c);
-  });
 }
+// ---------- One look with Daylight ----------
+// Theme (System, Light or Dark) and accent are shared with Daylight (calendar.joeynatale.com) through a cookie on
+// joeynatale.com: both apps read it before they paint and write it when you save a change, so the theme you pick in
+// one is the theme the other opens in. Your Shelf settings keep a copy with the time it was picked (cfg.lookAt), so a
+// change saved on another device still wins when it's newer than this device's cookie.
+// Cookie jn-look = "<system|light|dark>|<#RRGGBB, empty for the default blue>|<ms>". Daylight: dashboard/daylight-look.js.
+const LOOK_BLUE = '#4C8DFF';
+function readLook() {
+  try {
+    const m = document.cookie.match(/(?:^|;\s*)jn-look=([^;]*)/); if (!m) return null;
+    const [mode, accent, at] = decodeURIComponent(m[1]).split('|');
+    if (!['system', 'light', 'dark'].includes(mode)) return null;
+    return { mode, accent: /^#[0-9A-F]{6}$/i.test(accent || '') ? accent.toUpperCase() : LOOK_BLUE, at: Number(at) || 0 };
+  } catch (e) { return null; }
+}
+function writeLook(at) {
+  try {
+    const acc = String(CFG.accent || LOOK_BLUE).toUpperCase(), dom = /(^|\.)joeynatale\.com$/.test(location.hostname) ? '; domain=joeynatale.com' : '';
+    document.cookie = `jn-look=${encodeURIComponent([CFG.theme, acc === LOOK_BLUE ? '' : acc, at != null ? at : (CFG.lookAt || 0)].join('|'))}; path=/; max-age=31536000; samesite=lax${dom}${location.protocol === 'https:' ? '; secure' : ''}`;
+  } catch (e) {}
+}
+const sameLook = (c) => !!c && c.mode === CFG.theme && c.accent === String(CFG.accent || LOOK_BLUE).toUpperCase();
+// Take the newer of this device's cookie (maybe set by Daylight) and Shelf's own copy. Never under an unsaved edit.
+function adoptLook() {
+  if (SET && isDirty()) return false;
+  const c = readLook();
+  const known = !!S.me.id && SYNC.uid === S.me.id && !!SYNC.ready; // your saved settings are loaded (not just defaults)
+  if (!c) { if (known) writeLook(CFG.lookAt || 0); return false; }
+  if (sameLook(c)) return false;
+  if ((CFG.lookAt || 0) > c.at) { if (known) writeLook(CFG.lookAt); return false; } // a tie goes to the cookie: the app opened first sets the shared look
+  CFG = { ...CFG, theme: c.mode, accent: c.accent, lookAt: c.at }; saveCfg(); applyCfg();
+  if (SET) { DRAFT = { cfg: cfgCopy(CFG), name: DRAFT ? DRAFT.name : S.me.name }; drawSettings(); }
+  if (S.me.id && SYNC.uid === S.me.id && SYNC.ready) queueSettings(true);
+  return true;
+}
+window.addEventListener('focus', adoptLook);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) adoptLook(); });
+if (window.matchMedia) matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if ((DRAFT ? DRAFT.cfg : CFG).theme === 'system') applyCfg(); });
 function applyCfg(c) {
   c = c || (DRAFT ? DRAFT.cfg : CFG);
   document.body.classList.toggle('compact', c.thumbSize === 'compact');
@@ -3006,7 +3526,7 @@ function settingsInput(e) {
 }
 function settingsClick(e) {
   const t = e.target.closest('button'); if (!t || t.disabled) return;
-  if (t.dataset.secGo) { SET.sec = t.dataset.secGo; return drawSettings(); }
+  if (t.dataset.secGo) { goSection(t.dataset.secGo, true); return; }
   if (t.dataset.seg) {
     DRAFT.cfg[t.dataset.seg] = t.dataset.seg === 'trashDays' ? Number(t.dataset.v) || 0 : t.dataset.v; applyCfg();
     // Plain segmented controls switch in place (the pill slides); theme and accent redraw their previews
@@ -3022,6 +3542,7 @@ function settingsClick(e) {
   else if (a === 'avatar-remove') removeAvatar();
   else if (a === 'discard') discardSettings();
   else if (a === 'show') { SET.close(); if (!SET) { if (x.lib === 'photos') { go('#/photos'); setTimeout(() => openViewer(photos().map((y) => y.id), Math.max(0, photos().findIndex((y) => y.id === x.id))), 60); } else { go('#/drive/' + x.parent); setTimeout(() => flash(x.id), 60); } } }
+  else if (a === 'go') { const h = t.dataset.href; SET.close(); if (!SET) go(h); }
   else if (a === 'trash') { trash(x.id); drawSettings(); }
   else if (a === 'empty') emptyTrash(() => SET && drawSettings());
   else if (a === 'share') shareDialog(x.id);
@@ -3044,8 +3565,9 @@ function settingsClick(e) {
     } });
   }
   else if (a === 'export-all') exportAll(t);
-  else if (a === 'signout-others') confirmDialog({ title: 'Sign out other devices?', text: 'Every other browser and device signed in to Shelf will be signed out. This device stays signed in.', ok: 'Sign out others', run: async () => { try { const { error } = await sb.auth.signOut({ scope: 'others' }); if (error) throw error; toast('Signed out of your other devices'); } catch (er) { fail(er, 'Couldn’t sign out other devices'); } } });
+  else if (a === 'signout-others') confirmDialog({ title: 'Log out other devices?', text: 'Every other browser and device signed in to Shelf will be logged out. This device stays signed in.', ok: 'Log out others', run: async () => { try { const { error } = await sb.auth.signOut({ scope: 'others' }); if (error) throw error; toast('Logged out of your other devices'); } catch (er) { fail(er, 'Couldn’t log out other devices'); } } });
   else if (a === 'password') passwordDialog();
+  else if (a === 'email') emailDialog();
   else if (a === 'ai-more') { CONN.more = true; drawSettings(); }
   else if (a === 'ai-scope') scopeMenu(t);
   else if (a === 'export') { saveBlob(new Blob([JSON.stringify(CFG, null, 2)], { type: 'application/json' }), 'shelf-settings.json'); toast('Exported shelf-settings.json'); }
@@ -3085,6 +3607,24 @@ function scopeMenu(b) {
     { label: 'Read only', check: cur === 1, hint: 'List, search, read', run: () => set(1) },
     { label: 'Read and write', check: cur === 2, disabled: cur < 2, hint: cur < 2 ? 'Reconnect to raise' : 'Create, rename, move', run: () => set(2) },
     { label: 'Read, write and delete', check: cur === 3, disabled: cur < 3, hint: cur < 3 ? 'Reconnect to raise' : 'Also Trash and delete', run: () => set(3) }]);
+}
+// The account's email (one for Daylight and Shelf). Supabase emails a link to confirm the change; once it's
+// opened the new address shows in all three apps right away (account_profiles follows auth.users.email).
+function emailDialog() {
+  openDialog({ title: 'Change email', body: `<p>You sign in to Shelf and Daylight with this address. We’ll email a link to confirm it; nothing changes until you open it.</p>
+    <label class="field-l" for="ne1">New email</label><input id="ne1" class="inp" type="email" autocomplete="email" placeholder="${esc(S.me.email)}"><div class="err" id="ne-err" role="alert"></div>`,
+    foot: '<button class="btn ghost" data-cancel>Cancel</button><button class="btn primary" data-ok disabled>Send link</button>',
+    onMount: (d, close) => {
+      const a = d.querySelector('#ne1'), ok = d.querySelector('[data-ok]'), err = d.querySelector('#ne-err');
+      const val = () => a.value.trim().toLowerCase();
+      const chk = () => { ok.disabled = !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val()) || val() === String(S.me.email || '').toLowerCase(); err.textContent = ''; };
+      a.oninput = chk; setTimeout(() => a.focus(), 30);
+      ok.onclick = async () => {
+        ok.disabled = true;
+        try { const { error } = await sb.auth.updateUser({ email: val() }, { emailRedirectTo: location.origin + location.pathname }); if (error) throw error; close(); toast(`Check ${val()} for a link to confirm the change`); }
+        catch (e) { err.textContent = authMsg(e); chk(); }
+      };
+    } });
 }
 function passwordDialog() {
   openDialog({ title: 'Change password', body: `<label class="field-l" for="np1">New password</label><input id="np1" class="inp" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
@@ -3145,7 +3685,7 @@ const OAUTH_KEY = 'shelf.oauthConsent';
   const p = new URLSearchParams(location.search); const id = p.get('authorization_id');
   if (id && (p.has('oauth_consent') || /\/oauth\/consent\/?$/.test(location.pathname))) sessionStorage.setItem(OAUTH_KEY, id);
 })();
-const SHELF_TILE = '<span class="ai-tile shelf" aria-label="Shelf"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span>';
+const SHELF_TILE = `<span class="ai-tile shelf" role="img" aria-label="Shelf">${logoMark()}</span>`;
 async function maybeConsent() {
   const id = sessionStorage.getItem(OAUTH_KEY); if (!id) return;
   sessionStorage.removeItem(OAUTH_KEY);
@@ -3225,8 +3765,10 @@ const ACT = {
   more: (b) => itemMenu(b.dataset.id, b),
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
-  apps: (b) => appsMenu(b),
-  profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('general') }, { label: 'Log out', icon: 'signout', danger: true, run: signOut }], { beside: true }),
+  // Account menu, as in Daylight: above the profile row. Daylight is a plain link (no app switcher), in a new tab.
+  profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('profile') },
+    { label: 'Open Daylight', icon: 'calendar', ext: true, title: 'calendar.joeynatale.com', run: () => window.open('https://calendar.joeynatale.com/', '_blank', 'noopener') }, { sep: true },
+    { label: 'Log out', icon: 'signout', danger: true, run: signOut }], { acct: true }),
   'upload-photos': () => pickPhotos(curAlbum()),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
   'sort-menu': (b) => openMenu(b, [{ head: 'Sort by' }, ...[['name', 'Name'], ['date', 'Date ' + dateWord().toLowerCase()], ['size', 'Size']].map(([k, l]) => ({ label: l, check: UI.sort.key === k, run: () => { if (UI.sort.key !== k) { UI.sort.key = k; UI.sort.dir = k === 'name' ? 1 : -1; } renderContent(); } })), { sep: true }, { label: 'Ascending', icon: 'chevU', check: UI.sort.dir > 0, run: () => { UI.sort.dir = 1; renderContent(); } }, { label: 'Descending', icon: 'chevD', check: UI.sort.dir < 0, run: () => { UI.sort.dir = -1; renderContent(); } }]),
@@ -3234,7 +3776,7 @@ const ACT = {
   restore: (b) => restore(b.dataset.id),
   forever: (b) => forever(b.dataset.id),
   'empty-trash': () => emptyTrash(),
-  'clear-search': () => { UI.q = ''; $('#q').value = ''; SF = SF_DEF(); render(); },
+  'clear-search': () => endSearch(),
   'sf-lib': (b) => openMenu(b, [['all', 'Drive and Photos'], ['drive', 'Drive'], ['photos', 'Photos']].map(([v, l]) => ({ label: l, check: SF.lib === v, run: () => { SF.lib = v; renderContent(); } }))),
   'sf-type': (b) => openMenu(b, SF_TYPES.map(([v, l]) => ({ label: l, check: SF.type === v, run: () => { SF.type = v; renderContent(); } }))),
   'sf-date': (b) => openMenu(b, SF_DATES.map(([v, l]) => ({ label: l, check: SF.date === v, run: () => { SF.date = v; renderContent(); } }))),
@@ -3245,6 +3787,8 @@ const ACT = {
   'sel-mode': () => { if (selecting()) UI.sel.clear(); else UI.selMode = true; syncSel(); },
   'sel-all': () => { const ids = selectable(); if (ids.every((id) => UI.sel.has(id))) ids.forEach((id) => UI.sel.delete(id)); else ids.forEach((id) => UI.sel.add(id)); syncSel(); },
   'sel-album': (b) => albumMenu(b, [...UI.sel]),
+  'sel-dl': () => { const ids = [...UI.sel], a = UI.route.tab === 'album' && albumOf(UI.route.album); downloadMany(ids.map(it), a ? `${a.name} (${ids.length})` : `Shelf photos (${ids.length})`); },
+  'dup-select': () => { UI.selMode = true; UI.sel.clear(); UI.selMode = true; photoMeta().groups.forEach((g) => g.filter(live).slice(1).forEach((x) => UI.sel.add(x.id))); syncSel(); },
   'sel-fav': async () => {
     const xs = [...UI.sel].map(it).filter(mine); const allFav = xs.every((x) => x.starred); UI.sel.clear();
     xs.forEach((x) => { x.starred = !allFav; }); render();
@@ -3286,7 +3830,7 @@ document.addEventListener('click', (e) => {
   if (ph) {
     const id = ph.dataset.photo;
     if (selecting() && ph.querySelector('.pick')) return toggleSel(id);
-    const list = UI.route.view === 'starred' ? starredPhotos() : photoList(UI.route); return openViewer(list.map((x) => x.id), list.findIndex((x) => x.id === id), { album: UI.route.tab === 'album' ? UI.route.album : null });
+    const list = UI.route.view === 'starred' ? sorted(starredPhotos()) : photoList(UI.route); return openViewer(list.map((x) => x.id), list.findIndex((x) => x.id === id), { album: UI.route.tab === 'album' ? UI.route.album : null });
   }
   const o = e.target.closest('[data-open]');
   if (o) openItem(o.dataset.open);
@@ -3341,7 +3885,7 @@ $('#side-scrim').onclick = () => document.body.classList.remove('side-open');
 addEventListener('hashchange', onHash);
 
 // ---------- Account: sign in, reset password, sign out (no sign-up: accounts are made in the Supabase dashboard) ----------
-const BRAND = '<span class="brand-tile" aria-hidden="true"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span>';
+const BRAND = `<span class="brand-tile" aria-hidden="true">${logoMark()}</span>`;
 const G_IC = '<svg class="svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12.2c0-.6-.1-1.2-.2-1.7H12v3.3h4.8a4.1 4.1 0 0 1-1.8 2.7v2.2h2.9c1.7-1.6 2.6-3.9 2.6-6.5z"/><path d="M12 21c2.4 0 4.4-.8 5.9-2.2L15 16.5c-.8.5-1.8.9-3 .9-2.3 0-4.3-1.6-5-3.7H4v2.3A9 9 0 0 0 12 21z"/><path d="M7 13.7a5.4 5.4 0 0 1 0-3.4V8H4a9 9 0 0 0 0 8z"/><path d="M12 6.6c1.3 0 2.5.5 3.4 1.3L18 5.4A9 9 0 0 0 4 8l3 2.3c.7-2.1 2.7-3.7 5-3.7z"/></svg>';
 const LINK_KEY = 'shelf.pendingLink';
 let AUTH = null;
@@ -3362,7 +3906,7 @@ function authMsg(e) {
 // is read from the project's public /auth/v1/settings first, so a provider that isn't set up says so instead of an error page.
 const G_COLOR = '<svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.9-.1-1.5-.3-2.2H12v4.3h6.5c-.1 1.1-.8 2.7-2.4 3.8l3.7 2.9c2.3-2.1 3.7-5.2 3.7-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.7-2.9c-1 .7-2.4 1.2-4.2 1.2-3.2 0-5.9-2.1-6.8-5l-3.9 3C3.3 21.3 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.2 14.4c-.2-.7-.4-1.5-.4-2.4s.1-1.7.4-2.4l-3.9-3C.5 8.2 0 10 0 12s.5 3.8 1.3 5.4l3.9-3z"/><path fill="#EA4335" d="M12 4.7c1.8 0 3 .8 3.7 1.4l3.3-3.2C17.9 1.1 15.2 0 12 0 7.3 0 3.3 2.7 1.3 6.6l3.9 3c.9-2.8 3.6-4.9 6.8-4.9z"/></svg>';
 const OAUTH_PENDING = 'shelf.oauthPending';
-const AUTH_MARK = '<span class="auth-mark-img" aria-hidden="true"><img class="mk-d" src="assets/shelf-logo-dark.png" alt=""><img class="mk-l" src="assets/shelf-logo-light.png" alt=""></span>';
+const AUTH_MARK = `<span class="auth-mark-img" aria-hidden="true">${logoMark()}</span>`;
 let authFlash = '';
 // A Google round trip that failed or was abandoned comes back here with a plain message; the form stays usable.
 (function oauthReturn() {
@@ -3422,7 +3966,7 @@ function showAuth(mode = 'in', note = '') {
     paintTb(); tb.onclick = () => { CFG.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; saveCfg(); applyCfg(CFG); paintTb(); };
     setTimeout(() => AUTH && AUTH.classList.remove('is-enter'), 900);
   }
-  AUTH.dataset.mode = mode;
+  AUTH.dataset.mode = mode; setTitle();
   const f = AUTH.querySelector('form'), inner = AUTH.querySelector('.auth-form-inner');
   const keep = (AUTH.querySelector('#au-email') || {}).value || '';
   inner.innerHTML = authInner(mode, note);
@@ -3480,7 +4024,7 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
 }
 function clearData() {
-  stopLive(); stopProfileSync();
+  stopLive(); unwatchAccountProfile(); profKnown = false;
   BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); BSIZE.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; resetThumbsKnown(); BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
   $('#side').innerHTML = ''; $('#content').innerHTML = '';
@@ -3517,13 +4061,16 @@ async function paintWarm(id) {
   const v = await Promise.race([snap, new Promise((r) => setTimeout(() => r(null), 600))]);
   if (!v || UI.loaded || S.me.id !== id) return false;
   try { applyData(JSON.parse(v.sig)); DATA.sig = v.sig; DATA.gen = WGEN; UI.snap = true; } catch (e) { return false; }
+  // The photos on the first screen come with the page (they are on this device), behind the same loading screen
+  await Promise.race([readyThumbs(firstPhotos(parseHash()).slice(0, 18)), new Promise((r) => setTimeout(r, 200))]);
+  if (S.me.id !== id) return false;
   route(); return true;
 }
 // One loading screen for the whole start: the boot screen from index.html, put back if it was already gone
 function showBoot() {
   if ($('#boot')) return;
   const b = document.createElement('div'); b.className = 'boot'; b.id = 'boot';
-  b.innerHTML = `<div class="boot-card">${BRAND}<span class="spin" role="progressbar" aria-label="Loading Shelf"></span></div>`;
+  b.innerHTML = window.SHELF_BOOT_SK ? window.SHELF_BOOT_SK() : '';
   document.body.appendChild(b);
 }
 // After fresh data replaces the copy from this device: same place, same scroll, only what changed
@@ -3554,14 +4101,21 @@ async function enterApp(user) {
   if (!(await memberP)) { if (S.me.id !== user.id) return; const em = user.email || ''; clearData(); showAuth('nomember', em); hideBoot(); return; }
   if (S.me.id !== user.id) return;
   let fresh;
-  try { [fresh] = await Promise.all([loadAll(), pullSettings()]); cleanupStale(); refreshAvatar(); }
+  try {
+    [fresh] = await Promise.all([loadAll(), pullSettings()]); cleanupStale();
+    // First paint on this device: the profile photo and the font are part of it, so nothing swaps in a moment later
+    // (initials then photo, fallback font then Inter). Never waits long: a slow photo just arrives after.
+    const av = refreshAvatar();
+    if (!UI.snap) await Promise.race([Promise.all([av, document.fonts ? document.fonts.ready : null]), new Promise((r) => setTimeout(r, 1200))]);
+  }
   catch (e) {
     if (UI.snap) { toast(`Showing your files from your last visit. ${errMsg(e)}`); return; } // offline: the copy on this device stays usable
-    if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('info', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return;
+    if (!recovering()) hideAuth(); hideBoot(); render(); $('#content').innerHTML = emptyHtml('shelf', 'Couldn’t load your Drive', esc(errMsg(e)), `<button class="btn primary" data-act="reload">Try again</button>`); return;
   }
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
-  startLive(); startProfileSync();
+  if (hashSettings() && !SET) openSettings(hashSettings());
+  startLive(); watchAccountProfile(); photosAhead();
   setTimeout(autoEmptyTrash, 3000);
   loadBanner();
   maybeConsent();
@@ -3592,6 +4146,6 @@ function onAuth(ev, session) {
 }
 
 // ---------- Start ----------
-buildToolbar(); applyCfg(); warmStart(); preloadArt();
+buildToolbar(); adoptLook(); applyCfg(); warmStart(); setTitle(); preloadArt();
 sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => onAuth(ev, session), 0); });
 })();

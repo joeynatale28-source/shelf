@@ -121,8 +121,11 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .signed-out.out { opacity: 0; pointer-events: none; }
 .signed-out > * { animation: riseIn var(--slow) var(--ease); }
 .so-card { display: grid; justify-items: center; gap: 10px; text-align: center; max-width: 380px; }
-.brand-tile { width: 56px; height: 56px; border-radius: 14px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); margin-bottom: 10px; display: block; flex: none; }
-.brand-tile img { width: 100%; height: 100%; display: block; }
+.brand-tile { width: 56px; height: 56px; margin-bottom: 10px; display: block; flex: none; }
+/* The Shelf logo: no tile, no background. Black on Light, white on Dark. It fills whatever box it sits in. */
+.shelf-mark { display: block; fill: #fff; flex: none; }
+.shelf-mark:not([width]) { width: 100%; height: 100%; }
+:root[data-theme="light"] .shelf-mark { fill: #111; }
 .so-card h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
 .so-card p { margin: 0 0 12px; color: var(--ink2); }
 .me .who { flex: 1; overflow: hidden; line-height: 1.3; text-align: left; }
@@ -603,8 +606,7 @@ img.broken { opacity: 0 !important; }
 .auth-brand { display: inline-flex; align-items: center; gap: 9px; min-width: 0; }
 .auth-brand .auth-mark-img { width: 34px; height: 34px; border-radius: 9px; }
 .auth-wordmark { font-size: 16px; font-weight: 800; letter-spacing: -.02em; }
-.auth-mark-img { display: block; overflow: hidden; flex: none; }
-.auth-mark-img img { width: 100%; height: 100%; display: block; }
+.auth-mark-img { display: block; flex: none; }
 .auth-theme-btn { width: 38px; height: 38px; border-radius: 999px; border: 1px solid var(--auth-ghost-border); color: var(--auth-muted); display: inline-flex; align-items: center; justify-content: center; flex: none; transition: background 120ms, color 120ms; }
 .auth-theme-btn:hover { color: var(--auth-text); background: var(--auth-ghost-hover); }
 .auth-theme-btn .svg { width: 17px; height: 17px; }
@@ -762,8 +764,7 @@ body.has-ann .app { padding-top: 0; }
 .ai-tile img { width: 62%; height: 62%; object-fit: contain; display: block; }
 .ai-tile.sm { width: 28px; height: 28px; border-radius: 8px; }
 .ai-tile.other { background: var(--fill); color: var(--ink2); font-weight: 650; font-size: 14px; box-shadow: inset 0 0 0 1px var(--line); }
-.ai-tile.shelf { background: none; box-shadow: inset 0 0 0 1px var(--line); }
-.ai-tile.shelf img { width: 100%; height: 100%; object-fit: cover; }
+.ai-tile.shelf, :root[data-theme="light"] .ai-tile.shelf { background: none; box-shadow: none; overflow: visible; }
 .ai-name { display: inline-flex !important; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ai-badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px 1px 8px; border-radius: var(--pill); background: var(--fill); color: var(--ink3); font-size: 11.5px; font-weight: 600; line-height: 18px; }
 .ai-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }
@@ -945,7 +946,7 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 .vp-big { position: absolute; left: 50%; top: 50%; width: 68px; height: 68px; margin: -34px 0 0 -34px; border-radius: 50%; display: grid; place-items: center; background: rgba(0,0,0,.55); color: #fff; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: opacity var(--mid) var(--ease), transform var(--fast) var(--ease); }
 .vp-big .svg { width: 28px; height: 28px; margin-left: 3px; stroke-width: 0; }
 .vp-big:hover { transform: scale(1.05); }
-.vplayer:not(.paused) .vp-big { opacity: 0; pointer-events: none; transform: scale(.9); }
+.vplayer:not(.paused) .vp-big, .vplayer:not(.fresh) .vp-big, .vplayer.converting .vp-big { opacity: 0; pointer-events: none; transform: scale(.9); }
 .vplayer.buffering:not(.paused) .vp-big { opacity: 1; background: transparent; backdrop-filter: none; }
 .vplayer.buffering:not(.paused) .vp-big .svg { display: none; }
 .vplayer.buffering:not(.paused) .vp-big::after { content: ""; width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; animation: spin .8s linear infinite; }
@@ -1352,9 +1353,9 @@ body.calm .album:hover, body.calm .fcard:hover { transform: none; }
 .pgrid > .ph { content-visibility: auto; contain-intrinsic-size: auto 160px; }
 /* The thumbnail standing in for a preview while the full picture loads */
 .v-stage > img.pv-thumb { object-fit: contain; animation: none; }
-/* One placeholder everywhere: the tile's panel with a quiet shimmer and the file-type icon. Once the picture lands the
-   icon goes. A file this browser can't show keeps the same tile, with its type under the icon. */
-.ph > .m-fb, .thumb > .m-fb, .ct > .m-fb { display: flex; background: transparent; opacity: .55; }
+/* One placeholder everywhere: the tile's plain panel while the picture loads. A file this browser can't show gets the
+   file-type icon with its type under it. */
+.ph > .m-fb, .thumb > .m-fb, .ct > .m-fb { display: none; background: transparent; opacity: .55; } /* Dec 21: no icon while a picture loads (read as ghost tiles); a quiet tile, then the picture fades in */
 .m-fb b { display: none; }
 :is(img, video).loaded ~ .m-fb { display: none; }
 :is(img, video).broken ~ .m-fb, .nofmt > .m-fb { display: flex; opacity: .8; background: transparent; }
@@ -1529,12 +1530,12 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 #side .side-top { flex: none; }
 #side .brand-row { display: flex; align-items: center; gap: 12px; padding: 2px 4px 12px; box-sizing: content-box; height: 38px; }
 #side .brand-home { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; text-align: left; border-radius: 12px; }
-#side .logo-tile { width: 38px; height: 38px; border-radius: 12px; overflow: hidden; display: grid; place-items: center; flex: none; margin-left: 6px; }
-#side .logo-tile img { width: 34px; height: 34px; display: block; }
+#side .logo-tile { width: 38px; height: 38px; display: grid; place-items: center; flex: none; margin-left: 6px; }
+#side .logo-tile .shelf-mark { width: 46px; height: 46px; margin: -4px; } /* the logo file has an empty margin: this fills the 38px slot, as Daylight's mark does */
 #side .brand-text { display: flex; flex-direction: column; min-width: 0; }
 #side .brand-name { font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
 #side .brand-sub { font-size: 12px; color: var(--ink2); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#side .side-collapse { width: 36px; height: 36px; color: var(--ink2); margin-right: 0; }
+#side .side-collapse { width: 36px; height: 36px; color: var(--ink2); margin: 0 0 0 auto; border-radius: 50%; }
 #side .side-collapse:hover { background: var(--side-hover); color: var(--ink); }
 #side .side-collapse .svg { width: 16px; height: 16px; }
 /* New: Daylight's Create pill (sidebar tone, never the accent) */
@@ -1578,12 +1579,13 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
   :root.side-rail #side .brand-home { flex: none; }
   :root.side-rail #side .logo-tile { margin: 0; }
   :root.side-rail #side :is(.brand-text, .side-collapse, .create-label, .create-chev, .side-row .lbl, .side-row .count, .side-storage, .who, .dots) { display: none; }
-  :root.side-rail #side .create-pill { width: 44px; height: 44px; padding: 0; margin: 6px 2px 16px; border-radius: 14px; justify-content: center; box-shadow: none; }
+  :root.side-rail #side .create-pill { width: 44px; height: 44px; padding: 0; margin: 10px 2px 16px; border-radius: 14px; justify-content: center; box-shadow: none; }
   :root.side-rail #side .side-scroll { margin: 0; padding: 0; }
   :root.side-rail #side .side-row { justify-content: center; padding: 9px 0; height: 46px; min-height: 46px; }
   :root.side-rail #side .side-expand { display: flex; }
   :root.side-rail #side .profile-wrap { border-top: 0; padding: 6px 0 0; margin: 0; }
   :root.side-rail #side .profile-row { justify-content: center; padding: 4px 0; height: 46px; }
+  :root.side-rail #side .profile-row .av { margin: 0; }
 }
 @media (max-width: 860px) {
   #side { width: min(340px, 86vw); border-right: 1px solid var(--side-line); padding-top: calc(14px + var(--sat)); padding-bottom: calc(12px + var(--sab)); box-shadow: var(--shadow-pop); }
@@ -1697,11 +1699,11 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 .set-bar.pill { background: var(--menu-bg); box-shadow: inset 0 0 0 1px var(--menu-line), var(--shadow-pop); }
 /* The folder-color row keeps a 30px target per swatch inside a content-sized menu */
 .mswatch { grid-template-columns: repeat(8, 30px); padding: 2px 6px 6px; }
-=======
 /* Empty states (Dec 20): Daylight's .empty-state (badge 52px r16, title 15/600, sub 13 muted, max 340px), centered in the page */
 .es { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 56px 24px; margin: auto 0; min-height: min(420px, 60vh); color: var(--ink2); flex-shrink: 0; }
 .es-badge { width: 52px; height: 52px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); display: grid; place-items: center; color: var(--ink3); margin-bottom: 6px; }
 .es-badge .svg { width: 24px; height: 24px; }
+.es-logo { width: 72px; height: 72px; margin-bottom: 2px; }
 .es-title { font-size: 15px; font-weight: 600; color: var(--ink); letter-spacing: -.01em; }
 .es-sub { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink2); max-width: 340px; text-wrap: balance; }
 .es-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px; }
@@ -1722,7 +1724,6 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 #side .side-row:not(.sel):hover > .svg { color: var(--ink2); }
 /* Section header: Daylight's .side-label (plain 14px/500 label, 18px above, 6px below, 10px in) */
 #side .side-label { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 500; text-transform: none; letter-spacing: 0; height: auto; line-height: 17px; color: var(--ink); padding: 18px 10px 6px; }
-#side .side-bottom .side-label { padding-top: 6px; }
 #side .side-storage { padding: 6px 10px 12px; gap: 8px; }
 /* Profile footer: avatar at 10px in, menu button flush with the row's 8px inset (Daylight 34 / 84 / 251 at 320px) */
 #side .profile-row .av { margin-left: 2px; }
@@ -1735,31 +1736,260 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
   #side .create-pill { margin-bottom: 12px; }
   #side .side-label { padding-top: 14px; }
 }
-@media (min-width: 861px) and (max-height: 799px) {
-  #side { --sb-row: 36px; --sb-row-py: 4px; padding-top: 10px; }
-  #side .brand-row { padding-bottom: 8px; }
+/* Daylight's short-laptop steps (its app.css: 820 / 799 / 740 px tall) */
+@media (min-width: 861px) and (max-height: 820px) {
+  #side { --sb-row: 36px; --sb-row-py: 4px; }
   #side .create-pill { height: 40px; margin-bottom: 6px; }
   #side .side-label { padding: 6px 10px 2px; }
 }
-@media (min-width: 861px) and (max-height: 719px) { #side .brand-row { padding-bottom: 0; } }
+@media (min-width: 861px) and (max-height: 799px) {
+  #side { padding-top: 10px; }
+  #side .brand-row { padding-bottom: 8px; }
+}
+@media (min-width: 861px) and (max-height: 740px) { #side .brand-row { padding-bottom: 0; } }
 @media (min-width: 861px) {
   :root.side-rail #side .side-label { display: none; }
   :root.side-rail #side .side-row { height: 46px; min-height: 46px; padding: 9px 0; }
 }
 
-/* ---------- App switcher (Dec 20): the brand is a selector; its menu lists Joey's apps (APPS in app.js) ---------- */
-#side .app-switch { padding-right: 10px; }
-#side .app-chev { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--ink2); flex: none; margin-left: 2px; transition: color 160ms var(--dl-ease); }
-#side .app-chev .svg { width: 14px; height: 14px; }
-#side .app-switch:hover .app-chev, #side .app-switch[aria-expanded="true"] .app-chev { color: var(--ink); }
-#side .app-switch[aria-expanded="true"] { background: var(--side-hover); }
-#side .app-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.menu.apps { min-width: 248px; }
-.menu .mi.mapp { min-height: 52px; gap: 12px; padding: 0 12px 0 10px; }
-.menu .mapp-ic { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; overflow: hidden; }
-.menu .mapp-ic img { width: 30px; height: 30px; display: block; }
-.menu .mapp .ml { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
-.menu .mapp .ml b { font-size: 14px; font-weight: 600; color: var(--ink); }
-.menu .mapp .ml span { font-size: 12px; color: var(--ink2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.menu .mapp .mck { margin-left: auto; color: var(--ink); }
-@media (min-width: 861px) { :root.side-rail #side .app-chev { display: none; } :root.side-rail #side .app-switch { padding: 2px; margin: 0; } }
+
+/* ---------- Shared with Daylight (Dec 21): Settings, theme cards, profile, account menu, loading, floating bars ----------
+   Values measured from Daylight's live Settings so the two apps read as one system. */
+/* Settings: same geometry as Daylight (900 wide, 36px from the top and bottom), one scrolling page */
+.settings { top: 36px; bottom: 36px; transform: translateX(-50%); height: auto; max-height: none; width: min(900px, calc(100vw - 48px)); }
+.settings-pane { padding: 28px 36px 0; scroll-padding-top: 28px; }
+.settings-pane > .pane-inner { max-width: none; margin: 0; padding: 0; animation: none; }
+.set-sec { padding-bottom: 28px; }
+.set-sec + .set-sec { border-top: 1px solid var(--line); padding-top: 32px; }
+.set-sec:last-child { min-height: calc(100% - 56px); } /* the last section can scroll to the top, so the rail can select it */
+.settings-pane .pane-inner h2 { position: static; background: none; font-size: 20px; font-weight: 650; letter-spacing: -.022em; line-height: 24px; margin: 0 0 6px; padding: 0 48px 0 0; }
+.settings-pane .pane-inner .lede { font-size: 13.5px; line-height: 1.6; color: var(--ink2); margin: 0 0 18px; }
+.settings-rail .sr-title { font-size: 15px; font-weight: 600; letter-spacing: -.015em; padding: 2px 12px 16px; }
+.settings-rail .nav { height: 40px; border-radius: 9px; padding: 0 12px; gap: 11px; font-size: 13.5px; font-weight: 500; color: var(--ink2); }
+.settings-rail .nav.sel, :root[data-accent] .settings-rail .nav.sel { background: var(--set-sel); color: var(--ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.settings-rail .nav.sel > .svg { color: var(--ink); }
+:root[data-accent="low"] .settings-rail .nav.sel { box-shadow: inset 3px 0 0 var(--ink); }
+.set-help { margin: -4px 0 14px; font-size: 13px; line-height: 1.55; color: var(--ink2); }
+@media (max-width: 860px) { .settings { top: calc(8px + var(--sat)); bottom: 8px; width: calc(100vw - 16px); } .settings-pane { padding: 22px 16px 0; } }
+/* Save pill: Daylight's feedback (Saved with a check, then it slides away) and its one pulse when closing with unsaved changes */
+.set-bar.pill.saved .btn .svg { width: 14px; height: 14px; margin-right: 2px; }
+.set-bar.pill.saved .btn:disabled { opacity: 1; background: var(--ink); color: var(--bg); box-shadow: none; }
+.set-bar.pill.out { opacity: 0; transform: translateY(8px); transition: opacity 170ms var(--dl-ease), transform 170ms var(--dl-ease); }
+.set-bar.pill.nudge { animation: setNudge 1100ms var(--dl-ease) both; }
+@keyframes setNudge { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-pop); } 45% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent) 28%, transparent), var(--shadow-pop); } 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow-pop); } }
+body.calm .set-bar.pill.nudge { animation: none; box-shadow: 0 0 0 2px var(--accent), var(--shadow-pop); }
+/* Theme cards: System, Light, Dark, as in Daylight */
+.theme-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 2px 0 16px; }
+.theme-card, :root[data-accent] .theme-card { position: relative; padding: 10px; border-radius: 14px; background: var(--set-group-bg); box-shadow: inset 0 0 0 1.5px var(--line2); transition: box-shadow 150ms var(--dl-ease), transform 150ms var(--dl-ease); }
+.theme-card:hover { transform: translateY(-1px); box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.theme-card.sel, :root[data-accent] .theme-card.sel { background: var(--set-group-bg); box-shadow: inset 0 0 0 1.5px var(--accent), 0 0 0 1px var(--accent), 0 6px 18px color-mix(in srgb, var(--accent) 12%, transparent); }
+:root[data-accent="low"] .theme-card.sel { box-shadow: inset 0 0 0 1.5px var(--ink), 0 0 0 1px var(--ink); }
+.theme-card .tc-preview { display: flex; height: 78px; margin-bottom: 11px; border-radius: 9px; overflow: hidden; box-shadow: inset 0 0 0 1px rgba(127,127,140,.22); }
+.tc-half { flex: 1; display: flex; min-width: 0; }
+.tc-half .tc-main { grid-template-columns: repeat(2, 1fr); }
+.theme-card .tc-preview > .tc-half:only-child .tc-main { grid-template-columns: repeat(3, 1fr); }
+.tc-check { position: absolute; top: 16px; right: 16px; z-index: 1; width: 20px; height: 20px; border-radius: 50%; display: none; place-items: center; background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px rgba(0,0,0,.28); }
+.tc-check .svg { width: 12px; height: 12px; stroke-width: 3; }
+.theme-card.sel .tc-check { display: grid; }
+:root[data-accent="low"] .tc-check { background: var(--ink); color: var(--bg); }
+.theme-card .tc-label { display: flex; align-items: center; justify-content: flex-start; gap: 6px; font-size: 14px; font-weight: 600; padding: 0 2px; }
+.theme-card .tc-label .svg { width: 15px; height: 15px; }
+.theme-card .tc-cap { padding: 2px 2px 0; font-size: 12.5px; color: var(--ink2); }
+@media (max-width: 640px) { .theme-cards { grid-template-columns: 1fr; } }
+/* Profile: Daylight's identity row (photo, full name, email) */
+.id-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; align-items: end; padding: 4px 0 12px; }
+.id-grid > .av { --s: 44px; }
+.idf { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.idf-k { font-size: 10.5px; font-weight: 650; letter-spacing: .09em; text-transform: uppercase; color: var(--ink2); }
+.idf .idf-in { height: 40px; border-radius: 10px; padding: 0 12px; font-size: 13.5px; }
+.idf-lock { height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink3); font-size: 13px; min-width: 0; }
+.idf-lock .svg { width: 14px; height: 14px; flex: none; }
+.idf-lock span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.set-group > .pic-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 16px; }
+.set-group > .pic-acts .btn { height: 32px; padding: 0 13px; font-size: 12.5px; border-radius: var(--pill); }
+@media (max-width: 560px) { .id-grid { grid-template-columns: auto 1fr; } .id-grid .idf:last-child { grid-column: 1 / -1; } }
+/* Account menu: opens above the profile row inside the sidebar (as in Daylight), wide enough for the email */
+.menu.acct { min-width: 248px; }
+.menu.acct .who span { overflow-wrap: anywhere; white-space: normal; }
+.menu .mk.mext { margin-left: auto; color: var(--ink3); display: inline-flex; }
+/* Floating selection bar: centered on the window, like toasts and dialogs (not on the file pane) */
+.selbar.float { position: fixed; left: 50%; bottom: calc(18px + var(--sab)); z-index: 60; max-width: calc(100vw - 32px); }
+/* Loading: skeleton bars in Shelf's own shape, the same color and pulse as Daylight's (no lone spinner) */
+.sk, .ph.sk, .album .cover.sk { background: var(--skel-dl); animation: skPulse 1.2s ease-in-out infinite; }
+:root { --skel-dl: #2E2E2E; }
+:root[data-theme="light"] { --skel-dl: #ECEBE6; }
+@keyframes skPulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+body.calm .sk { animation: none; }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
+.boot { display: block; place-items: normal; }
+.bsk { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); width: 100%; height: 100%; }
+.bsk i.sk { display: block; flex: none; border-radius: 6px; }
+.bsk-side { display: flex; flex-direction: column; padding: 14px 24px 12px; background: var(--side); border-right: 1px solid var(--side-line); min-height: 0; overflow: hidden; }
+.bsk-brand { display: flex; align-items: center; gap: 12px; box-sizing: content-box; flex: none; height: 38px; padding: 2px 4px 12px 10px; }
+.bsk-brand .brand-tile { margin: 0; width: 38px; height: 38px; flex: none; }
+.bsk-brand .brand-tile .shelf-mark { width: 46px; height: 46px; margin: -4px; }
+.bsk-brand b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
+.bsk-brand em { display: block; font-style: normal; font-size: 12px; line-height: 1.2; color: var(--ink2); }
+.bsk-row { display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 10px; }
+.bsk-grow { flex: 1; }
+.bsk-side > .bsk-lbl { padding: 0 10px 18px; }
+.bsk-me { display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 10px; border-top: 1px solid var(--side-line); padding-top: 12px; }
+.bsk-main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.bsk-bar { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 10px 28px; }
+.bsk-title { padding: 22px 28px 26px; }
+.bsk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 14px; padding: 0 28px; }
+.bsk-card { display: flex; flex-direction: column; height: 188px; padding: 10px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--line); }
+.bsk-meta { display: flex; flex-direction: column; gap: 7px; padding: 12px 4px 2px; }
+.bsk-grid.photos { grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 4px; padding-top: 58px; }
+.bsk-grid.photos i.sk { aspect-ratio: 1; border-radius: 4px; }
+:root.side-rail .bsk-side { padding: 9px 8px 10px; align-items: center; }
+:root.side-rail .bsk-side .bsk-lbl, :root.side-rail .bsk-side > i.sk { display: none; }
+:root.side-rail .bsk-brand { padding: 4px 0 12px; }
+@media (min-width: 861px) and (max-height: 859px) { .bsk-row { height: 38px; } }
+@media (max-width: 860px) { .bsk { grid-template-columns: minmax(0, 1fr); } .bsk-side { display: none; } .bsk-bar, .bsk-title, .bsk-grid { padding-left: 16px; padding-right: 16px; } .bsk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .bsk-grid.photos { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding-top: 100px; } }
+
+/* Video player (Dec 21): the box is the picture's shape from the first paint (poster = the saved still), one play control
+   at a time, and a quiet progress card while an HEVC video is converted for this browser */
+.vplayer { background: #000; }
+.vplayer:not(.sized) { width: min(100%, 960px); aspect-ratio: 16 / 9; height: auto; max-height: 100%; }
+.vplayer video[poster] { object-fit: contain; }
+.vplayer.converting .vp-ctl { opacity: .35; pointer-events: none; }
+.vp-conv { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 32px)); padding: 16px 18px; border-radius: var(--pop-r-sm, 12px); background: rgba(0, 0, 0, .72); color: #fff; display: grid; gap: 10px; text-align: center; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.vp-conv[hidden] { display: none; }
+.vp-conv-t { font-size: 13.5px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.vp-conv small { font-size: 12px; color: rgba(255, 255, 255, .72); line-height: 1.4; }
+.vp-conv-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .22); overflow: hidden; }
+.vp-conv-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 2px; transition: width .3s linear; }
+/* Video tiles: a play mark in the middle so a video never passes for a photo (badge keeps the length) */
+.vplay { position: absolute; left: 50%; top: 50%; width: 38px; height: 38px; margin: -19px 0 0 -19px; border-radius: 50%; display: grid; place-items: center; background: rgba(0, 0, 0, .5); color: #fff; z-index: 1; pointer-events: none; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.vplay .svg { width: 16px; height: 16px; margin-left: 2px; stroke-width: 0; }
+.cover .ct .vplay { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
+.cover .ct .vplay .svg { width: 12px; height: 12px; }
+:is(.ph, .thumb, .ct).nofmt .vplay { display: none; }
+/* Info panel (Dec 21): secondary bits under a value, quiet "none" values, links to albums and folders */
+.kv dd small { display: block; margin-top: 2px; color: var(--ink3); font-size: 12px; }
+.kv dd .muted { color: var(--ink3); }
+.kv dd a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line, rgba(127,127,127,.4)); text-underline-offset: 2px; }
+.kv dd .link-btn { font: inherit; text-align: left; }
+.v-top .t b .v-rename { margin-left: 8px; vertical-align: 1px; }
+.ph .dupbadge { left: auto; right: 8px; top: 8px; bottom: auto; }
+/* Transparent pictures (PNG, GIF, WebP, SVG) show a quiet checkerboard behind them, so their edges read */
+.v-stage > img[data-fid] { background-color: #fff; background-image: linear-gradient(45deg, #d9d9d9 25%, transparent 25%), linear-gradient(-45deg, #d9d9d9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d9d9d9 75%), linear-gradient(-45deg, transparent 75%, #d9d9d9 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
+.set-row .k code.mcp-url { display: block; margin-top: 3px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink2); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+
+/* ==============================================================================================
+   Evenness pass (Dec 21, Joey's signed-in review). One tile system, actions you can see (and tap), centered empty
+   states, an attached account menu, a readable rail, and a Settings dialog that fits its content.
+   Later blocks win, so this sits last.
+   ============================================================================================== */
+
+/* ---- One tile system: every grid uses the same column size, so folders, files, albums and photos line up ---- */
+:root { --tile-gap: 14px; }
+.fgrid, .cgrid, .agrid { grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb), 100%), 1fr)); gap: var(--tile-gap); }
+.agrid { row-gap: 18px; }
+.pgrid { grid-template-columns: repeat(auto-fill, minmax(min(var(--thumb), 100%), 1fr)); gap: 4px; }
+.pgrid > .ph { content-visibility: visible; contain-intrinsic-size: none; }
+@media (min-width: 1500px) { .pgrid { grid-template-columns: repeat(auto-fill, minmax(var(--thumb), 1fr)); } }
+@media (max-width: 860px) {
+  .fgrid, .cgrid, .agrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .agrid { row-gap: 14px; }
+  .pgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+  body.compact .pgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 600px) and (max-width: 860px) { .fgrid, .cgrid, .agrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .pgrid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.pick-grid { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)) !important; gap: 4px; }
+
+/* Folder cards: the same width as file cards, the full name line (no hover buttons squeezing it) */
+.fcard { height: 60px; padding: 0 4px 0 14px; gap: 12px; }
+.fcard .nm-w { flex: 1; min-width: 0; }
+.fcard .tile-marks { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--ink3); }
+.fcard .tile-marks:empty { display: none; }
+.fcard > .icon-btn { flex: none; }
+
+/* File cards: two lines for the name, broken between words, the same height on every card */
+.card-b { align-items: flex-start; padding: 9px 4px 10px 12px; gap: 6px; }
+.card-b .t b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; word-break: normal; height: 2.7em; line-height: 1.35; }
+.card-b .t span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card-b .tile-marks { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-top: 2px; color: var(--ink3); }
+.card-b .tile-marks:empty { display: none; }
+.card-b > .icon-btn { margin-top: -4px; flex: none; }
+.tile-marks .star-ic { color: var(--star); width: 14px; height: 14px; }
+
+/* Album tiles: the same footer as file cards: name, details, the star when starred, an always-visible "…" */
+.album { display: flex; flex-direction: column; }
+.album .cover { width: 100%; }
+.album-b { display: flex; align-items: flex-start; gap: 6px; margin-top: 8px; min-width: 0; }
+.album-b .t { flex: 1; min-width: 0; }
+.album-b .t b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; margin: 0; font-size: 14px; font-weight: 500; line-height: 1.35; white-space: normal; overflow: hidden; overflow-wrap: anywhere; }
+.album-b .t span { display: block; font-size: 12.5px; line-height: 1.4; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.album-b .tile-marks { display: inline-flex; margin-top: 3px; }
+.album-b > .icon-btn { margin: -4px -4px 0 0; flex: none; }
+.album.new .album-b { padding-right: 28px; }
+.album:hover, .album:focus-within { transform: none; }
+/* No more floating hover buttons on any tile (share and star live in the "…" menu and the right-click menu) */
+.tile-acts, .fc-acts { display: none !important; }
+
+/* Selected photo: the picture keeps its size; a ring in the accent and a filled check sit on top of it */
+.ph.on, :root[data-accent="low"] .ph.on { box-shadow: none; outline: 3px solid var(--accent); outline-offset: -3px; }
+.ph.on img, .ph.on video, .pgrid.selecting .ph.on:hover img, .pgrid.selecting .ph:hover img { transform: none; border-radius: 0; }
+.ph.on::after { opacity: 1; background: linear-gradient(to bottom, rgba(0,0,0,.28), transparent 34%); }
+.ph.on .pick { background: var(--accent); border-color: var(--accent); }
+.ph .pick .svg, .ph.on .pick .svg { color: var(--on-accent); }
+.ph .pick .svg { color: #fff; }
+.ph.on .pick .svg { color: var(--on-accent); }
+
+/* Photo picker (Add photos): photos already in the album are clearly not choosable */
+.pick-grid .ph.in-album { opacity: 1; cursor: not-allowed; }
+.pick-grid .ph.in-album > img, .pick-grid .ph.in-album > video { filter: grayscale(.6) brightness(.45); }
+.pick-grid .ph.in-album::after { display: none; }
+.pick-grid .ph .in-tag { position: absolute; left: 6px; bottom: 6px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px 0 6px; border-radius: var(--pill); background: rgba(18,18,18,.78); color: #EDEDED; font-size: 11.5px; font-weight: 550; }
+.pick-grid .ph .in-tag .svg { width: 12px; height: 12px; stroke-width: 2.5; }
+.pick-grid .ph:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pick-grid .ph.on { outline: 3px solid var(--accent); outline-offset: -3px; }
+
+/* Folder icons: no color = the accent (readable form); on Light every color is darkened enough to read */
+.svg.fold { color: var(--fc, var(--accent-ink)); }
+:root[data-theme="light"] .svg.fold { color: color-mix(in srgb, var(--fc, var(--accent-ink)) 74%, #000); }
+:root[data-theme="light"] .svg.fold path { fill-opacity: .3; }
+
+/* ---- Empty states: centered in the page, the 404 page too ---- */
+.es { align-self: stretch; width: 100%; margin: auto 0; }
+.es.es-page { min-height: min(520px, 70vh); }
+
+/* ---- Disabled controls: one look everywhere: the same control, dimmed, not clickable ---- */
+.btn[disabled], .btn.primary[disabled], .btn.danger[disabled], .btn.danger.solid[disabled], .icon-btn[disabled], .btn:disabled, .icon-btn:disabled { opacity: .4; pointer-events: none; filter: saturate(.5); }
+.btn.primary[disabled], .btn.primary:disabled { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.v-nav[disabled] { opacity: .3; }
+
+/* ---- Sidebar ---- */
+/* Account menu: attached above the profile row, as wide as it; the full email shows (wraps if it must) */
+.menu.acct { width: auto; }
+.mwho .who span { white-space: normal; overflow-wrap: anywhere; }
+/* Storage: the rail keeps it (an icon with a small meter), and the tooltip splits the total by library */
+#side .side-storage .st-rail { display: none; }
+@media (min-width: 861px) {
+  :root.side-rail #side .side-row > .svg, :root.side-rail #side .create-pill > .svg { width: 22px; height: 22px; }
+  :root.side-rail #side .side-bottom .side-storage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; width: 44px; height: 46px; margin: 4px auto 0; padding: 0; border-radius: 12px; }
+  :root.side-rail #side .side-storage:hover { background: var(--side-hover); }
+  :root.side-rail #side .side-bottom .side-storage .st-text { display: none; }
+  :root.side-rail #side .side-storage .st-rail { display: grid; place-items: center; color: var(--ink2); }
+  :root.side-rail #side .side-storage .st-rail .svg { width: 20px; height: 20px; }
+  :root.side-rail #side .side-storage .meter { width: 24px; height: 3px; margin: 0; }
+}
+
+/* ---- Settings rows ---- */
+/* Storage legend: one even row of the kinds you actually have */
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.legend span { flex: none; }
+.legend em { margin-left: 4px; }
+.set-row .v.num { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--ink2); font-size: 13px; white-space: nowrap; }
+.set-row .btn-slot { width: 62px; flex: none; }
+/* Rows never wrap a button under its text: the text column shrinks, the buttons keep one line */
+.set-row > .k { min-width: 0; }
+.set-row > .btn { flex: none; white-space: nowrap; }
+.about-brand .v { white-space: nowrap; }
+/* .content is a flex column: nothing in it may shrink, or a wrapped page header slides under the grid */
+.content > .page-head, .content > .fgrid, .content > .cgrid, .content > .agrid, .content > .pgrid, .content > .list, .content > .sec-h { flex-shrink: 0; }
+.crumbs .crumb { text-align: left; }
+@media (max-width: 640px) { .set-row [data-s="go"], .set-row .btn-slot { display: none; } }

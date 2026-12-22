@@ -325,7 +325,7 @@ function docFormat(name, mime = '') {
 
 // Office and OpenDocument files: the reader (viewer-office.js) loads the first time one is opened
 let officeP = null;
-const loadOffice = () => { if (!officeP) officeP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = BASE + 'viewer-office.js?v=2'; s.onload = res; s.onerror = () => { officeP = null; rej(new Error('Couldn’t load the document reader')); }; document.head.appendChild(s); }); return officeP; };
+const loadOffice = () => { if (!officeP) officeP = new Promise((res, rej) => { const s = document.createElement('script'); s.src = BASE + 'viewer-office.js?v=3'; s.onload = res; s.onerror = () => { officeP = null; rej(new Error('Couldn’t load the document reader')); }; document.head.appendChild(s); }); return officeP; };
 const mountDoc = (buf, opts) => loadOffice().then(() => SV.mountDocNow(buf, opts));
 const docThumb = (buf, format, edge) => loadOffice().then(() => SV.docThumbNow(buf, format, edge));
 // A small picture of a PDF's first page (grid cards)
