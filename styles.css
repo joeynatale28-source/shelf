@@ -763,7 +763,8 @@ body.has-ann .app { padding-top: 0; }
 :root[data-theme="light"] .ai-tile { background: #26272B; box-shadow: none; }
 .ai-tile img { width: 62%; height: 62%; object-fit: contain; display: block; }
 .ai-tile.sm { width: 28px; height: 28px; border-radius: 8px; }
-.ai-tile.other { background: var(--fill); color: var(--ink2); font-weight: 650; font-size: 14px; box-shadow: inset 0 0 0 1px var(--line); }
+.ai-tile.other, :root[data-theme="light"] .ai-tile.other { background: var(--fill); color: var(--ink2); box-shadow: inset 0 0 0 1px var(--line); }
+.ai-tile.other { font-weight: 650; font-size: 14px; }
 .ai-tile.shelf, :root[data-theme="light"] .ai-tile.shelf { background: none; box-shadow: none; overflow: visible; }
 .ai-name { display: inline-flex !important; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ai-badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px 1px 8px; border-radius: var(--pill); background: var(--fill); color: var(--ink3); font-size: 11.5px; font-weight: 600; line-height: 18px; }
@@ -775,7 +776,6 @@ body.has-ann .app { padding-top: 0; }
 
 /* ---------- Consent popup (Daylight's AI access consent) ---------- */
 .dialog.consent { width: min(480px, calc(100vw - 24px)); }
-.dialog.consent .dlg-h h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .oc-logos { display: flex; justify-content: center; align-items: center; gap: 14px; margin: 4px 0 18px; }
 .oc-logos .ai-tile { width: 56px; height: 56px; border-radius: 14px; font-size: 22px; }
 .oc-swap { color: var(--ink3); display: grid; place-items: center; }
@@ -1462,10 +1462,6 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 .set-bar.pill .sb-note { margin-right: 8px; color: var(--ink2); font-size: 12.5px; }
 @keyframes pillIn { from { opacity: 0; } }
 @media (max-width: 640px) { .set-bar.pill { bottom: calc(12px + var(--sab)); } .set-bar.pill .sb-note { display: inline; } }
-.ai-res { font-size: 12px; font-weight: 550; padding: 3px 8px; border-radius: var(--pill); background: var(--fill); color: var(--ink2); flex: none; }
-.ai-res.no { color: #E0AE57; background: rgba(224,174,87,.12); }
-.ai-act code.tool { font: 500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink3); }
-.mcp-name { display: inline-flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .ai-tile.shelf.sm { width: 32px; height: 32px; }
 
 /* Accent audit: a white (or near-background) accent keeps a visible edge in light mode: swatches, checks, selected pills */
@@ -1876,7 +1872,7 @@ body.calm .sk { animation: none; }
 .ph .dupbadge { left: auto; right: 8px; top: 8px; bottom: auto; }
 /* Transparent pictures (PNG, GIF, WebP, SVG) show a quiet checkerboard behind them, so their edges read */
 .v-stage > img[data-fid] { background-color: #fff; background-image: linear-gradient(45deg, #d9d9d9 25%, transparent 25%), linear-gradient(-45deg, #d9d9d9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d9d9d9 75%), linear-gradient(-45deg, transparent 75%, #d9d9d9 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
-.set-row .k code.mcp-url { display: block; margin-top: 3px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink2); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.set-row .k code.mcp-url { display: block; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink2); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 
 /* ==============================================================================================
    Evenness pass (Dec 21, Joey's signed-in review). One tile system, actions you can see (and tap), centered empty
@@ -1993,3 +1989,12 @@ body.calm .sk { animation: none; }
 .content > .page-head, .content > .fgrid, .content > .cgrid, .content > .agrid, .content > .pgrid, .content > .list, .content > .sec-h { flex-shrink: 0; }
 .crumbs .crumb { text-align: left; }
 @media (max-width: 640px) { .set-row [data-s="go"], .set-row .btn-slot { display: none; } }
+
+/* Connect and consent popups, as in Daylight */
+.dialog.connect { width: min(480px, calc(100vw - 24px)); }
+.oc-switch { margin-top: 4px !important; }
+.oc-switch .link-btn { font: inherit; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.dialog.consent .dlg-h { display: none; }
+.dialog.consent .dlg-b { padding-top: 28px; padding-bottom: 22px; }
+.oc-perms .grant { padding: 12px 0; }
+.oc-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
