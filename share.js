@@ -130,7 +130,7 @@ function note(text) {
 }
 
 // ---------- screens ----------
-const brand = `<span class="brand-tile sm" aria-hidden="true"><svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"><rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/></svg></span>`;
+const brand = `<span class="brand-tile sm" aria-hidden="true"><svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"><path d="M96 120a8 8 0 0 1 8-8h64a8 8 0 0 1 8 8v216H96z"/><path d="M196 184a8 8 0 0 1 8-8h48a8 8 0 0 1 8 8v152h-64z"/><path d="M274 159a8 8 0 0 1 5-10l59-20a8 8 0 0 1 10 5l66 202h-81z"/><rect x="64" y="368" width="384" height="24"/></svg></span>`;
 function card(inner) { root.innerHTML = `<div class="pub-center"><div class="pub-card">${brand}${inner}</div></div>`; }
 function gone() { document.title = 'Shelf'; card(`<h1>This link isn’t available</h1><p>It may have been turned off or expired, or the address is incomplete. Ask the person who sent it for a new link.</p>`); }
 function broken() { card(`<h1>Couldn’t open this link</h1><p>Something went wrong on our side. Try again in a moment.</p><button class="btn primary wide" data-retry>Try again</button>`); $('[data-retry]').onclick = () => load(); }
@@ -138,7 +138,7 @@ function broken() { card(`<h1>Couldn’t open this link</h1><p>Something went wr
 function draw() {
   const d = S.data; if (!d) return; killPdf();
   const { item } = d, dl = S.lim.downloads;
-  document.title = `${item.name} · Shelf`;
+  document.title = `${item.name} - Shelf`;
   const exp = d.link.expires_at ? ` · Link expires ${fmtDate(d.link.expires_at)}` : '';
   const lims = [!dl && 'View only', !S.lim.copy && 'Copying off', !S.lim.print && 'Printing off'].filter(Boolean).join(' · ');
   const meta = (lims ? ' · ' + lims : '') + exp;
