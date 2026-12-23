@@ -1999,9 +1999,11 @@ body.calm .sk { animation: none; }
 .oc-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
 /* ---------- App switcher: Letter's, value for value (letter-app css/sidebar.css and css/app.css) ---------- */
-#side .app-switch { flex: none; display: grid; place-items: center; width: 28px; height: 32px; margin-left: -6px; border-radius: 8px; color: var(--ink2); transition: background-color 160ms, color 160ms; }
-#side .app-switch:hover, #side .app-switch[aria-expanded="true"] { background: var(--side-hover); color: var(--ink); }
-#side .app-switch .svg { width: 16px; height: 16px; }
+#side .app-switch { padding-right: 2px; }
+#side .app-switch[aria-expanded="true"] { background: var(--side-hover); }
+#side .app-chev { flex: none; display: grid; place-items: center; width: 28px; height: 32px; color: var(--ink2); transition: color 160ms; }
+#side .app-switch:is(:hover, [aria-expanded="true"]) .app-chev { color: var(--ink); }
+#side .app-chev .svg { width: 16px; height: 16px; }
 .menu.app-menu { width: 232px; max-width: calc(100vw - 16px) !important; border: 1px solid var(--menu-line); box-shadow: 0 12px 40px rgba(0, 0, 0, .28), 0 2px 8px rgba(0, 0, 0, .12); }
 :root[data-theme="light"] .menu.app-menu { box-shadow: 0 12px 40px rgba(42, 38, 29, .14), 0 2px 8px rgba(42, 38, 29, .08); }
 .menu.app-menu .mi { min-height: 44px; gap: 10px; }
@@ -2010,7 +2012,7 @@ body.calm .sk { animation: none; }
 :root[data-theme="light"] .app-logo { color: #111; }
 @media (min-width: 861px) {
   :root.side-rail #side { padding-top: 14px; }
-  :root.side-rail #side .brand-row { flex-direction: column; gap: 4px; height: auto; padding: 0 0 10px; }
-  :root.side-rail #side .brand-home { padding: 2px; margin: 0; }
-  :root.side-rail #side .app-switch { margin: 0; height: 24px; width: 38px; }
+  :root.side-rail #side .brand-row { height: auto; padding: 0 0 10px; }
+  :root.side-rail #side .app-switch { flex-direction: column; gap: 6px; height: auto; padding: 2px 2px 0; margin: 0; }
+  :root.side-rail #side .app-chev { height: 24px; width: 38px; }
 }

@@ -1321,8 +1321,8 @@ function setRail(on) {
   const f = $(on ? '#side .side-expand' : '#side .side-collapse'); if (f) f.focus({ preventScroll: true });
 }
 // ---------- App switcher ----------
-// The same switcher as Letter's (letter-app js/main.js): a chevron button beside the brand and a menu of the three apps,
-// the one you're in ticked. Marks are drawn in the text colour of the theme (#111 on light, white on dark).
+// The same switcher as Letter's (letter-app js/main.js): a menu of the three apps, the one you're in ticked. The
+// whole brand block (logo, name, chevron) opens it; the menu hangs from the chevron, as Letter's does. Marks are drawn in the text colour of the theme (#111 on light, white on dark).
 const appLogo = (inner) => `<svg class="app-logo" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">${inner}</svg>`;
 const APPS = [
   ['Shelf', '', '<rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/>'],
@@ -1331,7 +1331,7 @@ const APPS = [
 ];
 function appsMenu(b) {
   const busy = UI.uploads.some((u) => u.state === 'up' || u.state === 'queued'); // leaving this tab would stop a running upload
-  openMenu(b, APPS.map(([label, url, mark]) => ({ label, lead: appLogo(mark), check: !url, run: () => { if (!url) return; if (busy) window.open(url, '_blank', 'noopener'); else location.assign(url); } })), { cls: 'app-menu' });
+  openMenu(b, APPS.map(([label, url, mark]) => ({ label, lead: appLogo(mark), check: !url, run: () => { if (!url) return; if (busy) window.open(url, '_blank', 'noopener'); else location.assign(url); } })), { cls: 'app-menu', hang: b.querySelector('.app-chev') });
 }
 function renderSide() {
   queueMicrotask(noteView);
@@ -1344,8 +1344,7 @@ function renderSide() {
   $('#side').innerHTML = `
     <div class="side-top">
       <div class="brand-row">
-        <button class="brand-home" data-go="#/drive" aria-label="Shelf home" title="Shelf home"><span class="logo-tile" aria-hidden="true">${logoMark()}</span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span></button>
-        <button class="app-switch" data-act="apps" title="Switch app" aria-label="Switch app" aria-haspopup="menu" aria-expanded="false">${ic('chevUD')}</button>
+        <button class="brand-home app-switch" data-act="apps" title="Switch app" aria-label="Shelf, switch app" aria-haspopup="menu" aria-expanded="false"><span class="logo-tile" aria-hidden="true">${logoMark()}</span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span><span class="app-chev" aria-hidden="true">${ic('chevUD')}</span></button>
         <button class="icon-btn side-collapse" data-act="rail" data-v="1" aria-label="Collapse sidebar" title="Collapse sidebar">${ic('collapse', 'sm')}</button>
       </div>
       <button class="create-pill" data-act="new-menu" aria-haspopup="menu" aria-label="New" title="New">${ic('plus')}<span class="create-label">New</span><span class="create-chev" aria-hidden="true">${ic('chevD', 'xs')}</span></button>
@@ -1934,7 +1933,7 @@ function openMenu(at, items, opts = {}) {
   m.style.maxWidth = Math.max(200, Math.min(300, hi - lo)) + 'px';
   document.body.appendChild(m); menuEl = m; m._ev = window.event; m._anchor = isEl ? at : null;
   if (isEl && at.setAttribute) at.setAttribute('aria-expanded', 'true');
-  const r = isEl ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
+  const r = isEl ? (opts.hang || at).getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
   const mw = m.offsetWidth, mh = m.offsetHeight, vh = innerHeight;
   // Prefer lining up with the trigger's right edge (cards) or left edge (sidebar, toolbar left side, right-clicks)
   let x = !isEl || side ? r.left : r.right - mw;
@@ -3856,7 +3855,7 @@ document.addEventListener('click', (e) => {
     const onTrigger = menuEl._anchor && menuEl._anchor.contains(e.target);
     const sw = menuEl._anchor && menuEl._anchor.matches('.app-switch') ? menuEl._anchor : null;
     closeMenu();
-    if (sw && sw.isConnected && !e.target.closest('a, button, input, textarea, select, [tabindex]')) sw.focus({ preventScroll: true }); // clicking away hands focus back to the chevron
+    if (sw && sw.isConnected && !e.target.closest('a, button, input, textarea, select, [tabindex]')) sw.focus({ preventScroll: true }); // clicking away hands focus back to the brand
     if (onTrigger) { e.preventDefault(); e.stopPropagation(); return; } // second click on the trigger just closes it
   }
   if (e.target.closest('#layer, .menu, #uploads')) return;
