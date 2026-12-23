@@ -17,8 +17,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700&display=swap">
 <script>
-/* Paint the saved theme before anything shows, so light mode never flashes dark. The look shared with Daylight
-   (cookie jn-look: theme + accent, see "One look with Daylight" in app.js) wins over this device's copy when it's newer. */
+/* Paint the saved theme before anything shows, so light mode never flashes dark. The look shared with Letter
+   and Daylight (cookie jn-look: theme + accent, see look.js) wins over this device's copy when it's newer. */
 try {
   var c = JSON.parse(localStorage.getItem('shelf.settings.v1') || '{}'), mode = ['system', 'light', 'dark'].indexOf(c.theme) > -1 ? c.theme : 'dark', acc = c.accent;
   var lm = document.cookie.match(/(?:^|;\s*)jn-look=([^;]*)/), lp = lm ? decodeURIComponent(lm[1]).split('|') : null;
@@ -76,6 +76,8 @@ document.getElementById('boot').innerHTML = window.SHELF_BOOT_SK();
 <script src="smart.js?v=5"></script>
 <script src="viewer.js?v=4"></script>
 <script src="media-meta.js?v=1"></script>
-<script src="app.js?v=56"></script>
+<script>window.JN_LOOK_OWN_ACCENT = true;</script>
+<script src="look.js?v=1"></script>
+<script src="app.js?v=57"></script>
 </body>
 </html>
