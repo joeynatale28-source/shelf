@@ -705,7 +705,7 @@ async function pullSettings() {
     const st = row.settings || {};
     CFG = cleanCfg(st.cfg); applyView(st.view);
     SYNC = { ...SYNC, uid: S.me.id, at: row.updated_at, pending: false, view: viewSnap(), ready: true }; saveCfg();
-    applyCfg(); adoptLook();
+    applyCfg(); JNLook.settle();
     if (SET) { DRAFT = { cfg: cfgCopy(CFG), name: S.me.name }; drawSettings(); }
     if (UI.loaded) render();
   } catch (e) { console.warn('settings pull', e); }
@@ -3269,9 +3269,8 @@ async function saveSettings() {
   const layoutChanged = DRAFT.cfg.defaultLayout !== CFG.defaultLayout;
   const pageChanged = layoutChanged || DRAFT.cfg.showExtensions !== CFG.showExtensions; // theme, accent, size and motion are CSS only
   const lookChanged = DRAFT.cfg.theme !== CFG.theme || String(DRAFT.cfg.accent).toUpperCase() !== String(CFG.accent).toUpperCase();
-  if (lookChanged) DRAFT.cfg.lookAt = Date.now();
+  if (lookChanged) DRAFT.cfg.lookAt = JNLook.pick(DRAFT.cfg.theme, DRAFT.cfg.accent); // Letter and Daylight follow
   CFG = cfgCopy(DRAFT.cfg); applyCfg();
-  if (lookChanged) writeLook(CFG.lookAt); // Daylight opens in this theme too
   if (layoutChanged) UI.layout = CFG.defaultLayout;
   SYNC.pending = true; SYNC.localAt = Date.now(); saveCfg();
   const synced = await pushSettings(); // saved to your account, so every device you sign in on gets it
@@ -3447,11 +3446,11 @@ const tcMock = (k) => `<div class="tc-half tc-${k}"><div class="tc-side"><i clas
 const themeCard = ([v, icon, label, cap], cur) => `<button class="theme-card ${cur === v ? 'sel' : ''}" data-seg="theme" data-v="${v}" role="radio" aria-checked="${cur === v}" aria-label="Theme: ${label}"><span class="tc-check" aria-hidden="true">${ic('tick')}</span><div class="tc-preview">${v === 'system' ? tcMock('light') + tcMock('dark') : tcMock(v)}</div><div class="tc-label">${ic(icon)}${label}</div><div class="tc-cap">${cap}</div></button>`;
 function setAppearance() {
   const c = DRAFT.cfg;
-  return `<h2>Appearance</h2><p class="lede">How Shelf looks. Changes preview right away. Save to keep them. Daylight uses the same theme and accent.</p>
+  return `<h2>Appearance</h2><p class="lede">How Shelf looks. Changes preview right away. Save to keep them. Theme and accent are the same in Letter, Daylight and Shelf.</p>
   <div class="set-group"><div class="set-group-title">Theme</div><div class="theme-cards" role="radiogroup" aria-label="Theme">${THEMES.map((t) => themeCard(t, c.theme)).join('')}</div>
     <p class="set-help">System follows your device’s light or dark setting. Pick Light or Dark to keep Shelf in that theme all the time.</p></div>
   <div class="set-group"><div class="set-group-title">Accent color</div>
-    <div class="set-row stack"><div class="k"><span>Used for switches, the selected item and focus rings. The same in Daylight.</span></div>
+    <div class="set-row stack"><div class="k"><span>Used for switches, the selected item and focus rings.</span></div>
       <div class="accent-sw" role="radiogroup" aria-label="Accent color">${ACCENTS.map(([h, n]) => `<button class="swatch ${c.accent.toUpperCase() === h ? 'on' : ''}" style="--sw:${h};--sw-check:${onAccent(h)}" data-seg="accent" data-v="${h}" role="radio" aria-checked="${c.accent.toUpperCase() === h}" aria-label="${n}" title="${n}"></button>`).join('')}
         <label class="swatch custom ${ACCENTS.some(([h]) => h === c.accent.toUpperCase()) ? '' : 'on'}" style="--sw:${esc(c.accent)};--sw-check:${onAccent(c.accent)}" title="Custom color"><input type="color" value="${esc(c.accent)}" data-accent-custom aria-label="Custom accent color"><span>${ic('plus', 'xs')}</span></label>
         <span class="sw-name">${esc((ACCENTS.find(([h]) => h === c.accent.toUpperCase()) || [0, 'Custom ' + c.accent.toUpperCase()])[1])}</span></div></div></div>
@@ -3574,43 +3573,33 @@ function applyTheme(t) {
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = light ? '#F6F5F1' : '#121212';
 }
-// ---------- One look with Daylight ----------
-// Theme (System, Light or Dark) and accent are shared with Daylight (calendar.joeynatale.com) through a cookie on
-// joeynatale.com: both apps read it before they paint and write it when you save a change, so the theme you pick in
-// one is the theme the other opens in. Your Shelf settings keep a copy with the time it was picked (cfg.lookAt), so a
-// change saved on another device still wins when it's newer than this device's cookie.
-// Cookie jn-look = "<system|light|dark>|<#RRGGBB, empty for the default blue>|<ms>". Daylight: dashboard/daylight-look.js.
+// ---------- One look for Letter, Daylight and Shelf (look.js) ----------
+// Theme (System, Light or Dark) and accent belong to the account: look.js keeps them in the shared profile and in a cookie
+// every app reads before it paints, and the most recent pick wins. Your Shelf settings keep a copy with the time it was
+// picked (cfg.lookAt), which is how a look saved before the profile had one still counts.
 const LOOK_BLUE = '#4C8DFF';
-function readLook() {
-  try {
-    const m = document.cookie.match(/(?:^|;\s*)jn-look=([^;]*)/); if (!m) return null;
-    const [mode, accent, at] = decodeURIComponent(m[1]).split('|');
-    if (!['system', 'light', 'dark'].includes(mode)) return null;
-    return { mode, accent: /^#[0-9A-F]{6}$/i.test(accent || '') ? accent.toUpperCase() : LOOK_BLUE, at: Number(at) || 0 };
-  } catch (e) { return null; }
+const lookReady = () => !!S.me.id && SYNC.uid === S.me.id && !!SYNC.ready; // your saved settings are loaded (not just defaults)
+function startLook() {
+  JNLook.connect({
+    own: () => ({ mode: CFG.theme, accent: CFG.accent, at: lookReady() ? CFG.lookAt : 0 }),
+    apply: (l) => {
+      CFG = { ...CFG, theme: l.mode, accent: l.accent || LOOK_BLUE, lookAt: l.at }; saveCfg();
+      if (SET) DRAFT = { cfg: cfgCopy(CFG), name: DRAFT ? DRAFT.name : S.me.name }; // an open Settings page shows the new look
+      applyCfg(); if (SET) drawSettings();
+      if (lookReady()) queueSettings(true);
+    },
+    save: async (data) => { const r = await sb.auth.updateUser({ data }); if (r.error) throw r.error; },
+    busy: () => !!SET && isDirty(), // never under an unsaved edit
+  });
 }
-function writeLook(at) {
-  try {
-    const acc = String(CFG.accent || LOOK_BLUE).toUpperCase(), dom = /(^|\.)joeynatale\.com$/.test(location.hostname) ? '; domain=joeynatale.com' : '';
-    document.cookie = `jn-look=${encodeURIComponent([CFG.theme, acc === LOOK_BLUE ? '' : acc, at != null ? at : (CFG.lookAt || 0)].join('|'))}; path=/; max-age=31536000; samesite=lax${dom}${location.protocol === 'https:' ? '; secure' : ''}`;
-  } catch (e) {}
+// The saved sign-in can be older than the account, so the look is read from the server when Shelf opens and when you come back
+let lookT = 0;
+async function refreshLook() {
+  if (!S.me.id || !lookReady() || Date.now() - lookT < 3000) return; lookT = Date.now();
+  try { const { data, error } = await sb.auth.getUser(); if (!error && data && data.user && data.user.id === S.me.id) JNLook.account(data.user.id, data.user.user_metadata, true); } catch (e) {}
 }
-const sameLook = (c) => !!c && c.mode === CFG.theme && c.accent === String(CFG.accent || LOOK_BLUE).toUpperCase();
-// Take the newer of this device's cookie (maybe set by Daylight) and Shelf's own copy. Never under an unsaved edit.
-function adoptLook() {
-  if (SET && isDirty()) return false;
-  const c = readLook();
-  const known = !!S.me.id && SYNC.uid === S.me.id && !!SYNC.ready; // your saved settings are loaded (not just defaults)
-  if (!c) { if (known) writeLook(CFG.lookAt || 0); return false; }
-  if (sameLook(c)) return false;
-  if ((CFG.lookAt || 0) > c.at) { if (known) writeLook(CFG.lookAt); return false; } // a tie goes to the cookie: the app opened first sets the shared look
-  CFG = { ...CFG, theme: c.mode, accent: c.accent, lookAt: c.at }; saveCfg(); applyCfg();
-  if (SET) { DRAFT = { cfg: cfgCopy(CFG), name: DRAFT ? DRAFT.name : S.me.name }; drawSettings(); }
-  if (S.me.id && SYNC.uid === S.me.id && SYNC.ready) queueSettings(true);
-  return true;
-}
-window.addEventListener('focus', adoptLook);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) adoptLook(); });
+window.addEventListener('focus', refreshLook);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshLook(); });
 if (window.matchMedia) matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => { if ((DRAFT ? DRAFT.cfg : CFG).theme === 'system') applyCfg(); });
 function applyCfg(c) {
   c = c || (DRAFT ? DRAFT.cfg : CFG);
@@ -4210,6 +4199,7 @@ function softRoute() {
 }
 async function enterApp(user) {
   if (!user) return;
+  JNLook.account(user.id, user.user_metadata);
   if (S.me.id === user.id) { const prev = JSON.stringify([sharedName(), sharedAvatar()]); META = user.user_metadata || {}; if (JSON.stringify([sharedName(), sharedAvatar()]) !== prev && UI.loaded) { if (sharedName()) S.me.name = sharedName(); refreshAvatar(); renderSide(); } }
   else META = user.user_metadata || {};
   const warm = S.me.id === user.id && S.me.warm;
@@ -4243,7 +4233,7 @@ async function enterApp(user) {
   if (UI.snap) { UI.snap = false; if (fresh === true) softRoute(); } else route();
   if (!recovering()) hideAuth(); hideBoot();
   if (hashSettings() && !SET) openSettings(hashSettings());
-  startLive(); watchAccountProfile(); photosAhead();
+  startLive(); refreshLook(); watchAccountProfile(); photosAhead();
   setTimeout(autoEmptyTrash, 3000);
   loadBanner();
   if (window.ShelfSmart) ShelfSmart.init({ sb, me: () => S.me, item: it, myFiles: () => every().filter((x) => x.type === 'file' && mine(x) && !x.trashed), fetchObject, loadPdfjs, pdfAbs, busy: () => UI.uploads.some((u) => u.state === 'up'), onStatus: onSmartStatus });
@@ -4267,12 +4257,12 @@ function onAuth(ev, session) {
     BOOT = null; try { localStorage.removeItem(BOOT_KEY); } catch (e) {}
     try { if ('caches' in window) { caches.delete(HEIC_CACHE); caches.delete(THUMB_CACHE); } } catch (e) {} // converted photos and thumbnails stay with the account that saw them
     snapClear();
-    showAuth('in'); clearData(); hideBoot();
+    JNLook.signedOut(); showAuth('in'); clearData(); hideBoot();
     if (wasIn) { history.replaceState(null, '', location.pathname); toast('Signed out'); }
   }
 }
 
 // ---------- Start ----------
-buildToolbar(); adoptLook(); applyCfg(); warmStart(); setTitle(); preloadArt();
+buildToolbar(); startLook(); applyCfg(); warmStart(); setTitle(); preloadArt();
 sb.auth.onAuthStateChange((ev, session) => { setTimeout(() => onAuth(ev, session), 0); });
 })();
