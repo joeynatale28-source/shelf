@@ -81,7 +81,7 @@ export function headTags(x: Described, pageUrl: string, pictureUrl: string) {
   const m = (p: string, c: string) => `<meta property="${p}" content="${esc(c)}">`
   const n = (p: string, c: string) => `<meta name="${p}" content="${esc(c)}">`
   const t = [
-    `<title>${esc(x.title)} · Shelf</title>`,
+    `<title>${esc(x.title)} - Shelf</title>`,
     n('description', x.description),
     m('og:site_name', 'Shelf'), m('og:type', 'website'), m('og:url', pageUrl),
     m('og:title', x.title), m('og:description', x.description),
