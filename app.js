@@ -49,7 +49,6 @@ const P = {
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   monitor: '<rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/>',
   calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
-  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   tick: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   box: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
@@ -75,6 +74,7 @@ const P = {
   full: '<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
   unfull: '<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
   check2: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  chevUD: '<path d="m7 9 5-5 5 5"/><path d="m7 15 5 5 5-5"/>',
   collapse: '<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>', expand: '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
   dotsV: '<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
   sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/>',
@@ -1320,6 +1320,19 @@ function setRail(on) {
   closeMenu(); document.documentElement.classList.toggle('side-rail', on); renderSide();
   const f = $(on ? '#side .side-expand' : '#side .side-collapse'); if (f) f.focus({ preventScroll: true });
 }
+// ---------- App switcher ----------
+// The same switcher as Letter's (letter-app js/main.js): a menu of the three apps, the one you're in ticked. The
+// whole brand block (logo, name, chevron) opens it; the menu hangs from the chevron, as Letter's does. Marks are drawn in the text colour of the theme (#111 on light, white on dark).
+const appLogo = (inner) => `<svg class="app-logo" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">${inner}</svg>`;
+const APPS = [
+  ['Shelf', '', '<rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/>'],
+  ['Daylight', 'https://calendar.joeynatale.com/', '<path d="M96 336a160 160 0 0 1 320 0z"/><rect x="64" y="368" width="384" height="24"/>'],
+  ['Letter', 'https://mail.joeynatale.com/', '<mask id="app-letter-m"><rect width="512" height="512" fill="white"/><path d="M112 176l144 104 144-104v36L256 316 112 212z" fill="black"/></mask><rect x="96" y="152" width="320" height="208" rx="12" mask="url(#app-letter-m)"/><rect x="64" y="392" width="384" height="24"/>'],
+];
+function appsMenu(b) {
+  const busy = UI.uploads.some((u) => u.state === 'up' || u.state === 'queued'); // leaving this tab would stop a running upload
+  openMenu(b, APPS.map(([label, url, mark]) => ({ label, lead: appLogo(mark), check: !url, run: () => { if (!url) return; if (busy) window.open(url, '_blank', 'noopener'); else location.assign(url); } })), { cls: 'app-menu', hang: b.querySelector('.app-chev') });
+}
 function renderSide() {
   queueMicrotask(noteView);
   const r = UI.route, q = UI.q, rail = railOn();
@@ -1331,7 +1344,7 @@ function renderSide() {
   $('#side').innerHTML = `
     <div class="side-top">
       <div class="brand-row">
-        <button class="brand-home" data-go="#/drive" aria-label="Shelf home" title="Shelf home"><span class="logo-tile" aria-hidden="true">${logoMark()}</span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span></button>
+        <button class="brand-home app-switch" data-act="apps" title="Switch app" aria-label="Shelf, switch app" aria-haspopup="menu" aria-expanded="false"><span class="logo-tile" aria-hidden="true">${logoMark()}</span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span><span class="app-chev" aria-hidden="true">${ic('chevUD')}</span></button>
         <button class="icon-btn side-collapse" data-act="rail" data-v="1" aria-label="Collapse sidebar" title="Collapse sidebar">${ic('collapse', 'sm')}</button>
       </div>
       <button class="create-pill" data-act="new-menu" aria-haspopup="menu" aria-label="New" title="New">${ic('plus')}<span class="create-label">New</span><span class="create-chev" aria-hidden="true">${ic('chevD', 'xs')}</span></button>
@@ -1894,7 +1907,7 @@ function closeMenu() {
 function openMenu(at, items, opts = {}) {
   if (menuEl && at && menuEl._anchor === at) return closeMenu();
   closeMenu();
-  const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu');
+  const m = document.createElement('div'); m.className = opts.cls ? `menu ${opts.cls}` : 'menu'; m.setAttribute('role', 'menu');
   const checks = items.some((o) => o && 'check' in o); if (checks) m.classList.add('has-check'); // a reserved checkmark column, so labels line up
   items.filter(Boolean).forEach((o) => {
     if (o.sep) { m.insertAdjacentHTML('beforeend', '<div class="msep"></div>'); return; }
@@ -1907,7 +1920,7 @@ function openMenu(at, items, opts = {}) {
     }
     const b = document.createElement('button'); b.className = `mi ${o.danger ? 'danger' : ''}`; b.setAttribute('role', 'check' in o ? 'menuitemradio' : 'menuitem'); if ('check' in o) b.setAttribute('aria-checked', !!o.check);
     if (o.disabled) b.disabled = true;
-    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}${o.ext ? `<span class="mk mext">${ic('external', 'sm')}</span>` : ''}`; if (o.title) b.title = o.title;
+    b.innerHTML = `<span class="mic">${o.lead || (o.icon ? ic(o.icon, 'sm') : '')}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
     b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
     m.appendChild(b);
   });
@@ -1920,7 +1933,7 @@ function openMenu(at, items, opts = {}) {
   m.style.maxWidth = Math.max(200, Math.min(300, hi - lo)) + 'px';
   document.body.appendChild(m); menuEl = m; m._ev = window.event; m._anchor = isEl ? at : null;
   if (isEl && at.setAttribute) at.setAttribute('aria-expanded', 'true');
-  const r = isEl ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
+  const r = isEl ? (opts.hang || at).getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
   const mw = m.offsetWidth, mh = m.offsetHeight, vh = innerHeight;
   // Prefer lining up with the trigger's right edge (cards) or left edge (sidebar, toolbar left side, right-clicks)
   let x = !isEl || side ? r.left : r.right - mw;
@@ -3787,9 +3800,10 @@ const ACT = {
   more: (b) => itemMenu(b.dataset.id, b),
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
-  // Account menu, as in Daylight: above the profile row. Daylight is a plain link (no app switcher), in a new tab.
+  apps: (b) => appsMenu(b),
+  // Account menu, as in Daylight: above the profile row. Other apps live in the switcher at the top of the sidebar.
   profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('profile') },
-    { label: 'Open Daylight', icon: 'calendar', ext: true, title: 'calendar.joeynatale.com', run: () => window.open('https://calendar.joeynatale.com/', '_blank', 'noopener') }, { sep: true },
+    { sep: true },
     { label: 'Log out', icon: 'signout', danger: true, run: signOut }], { acct: true }),
   'upload-photos': () => pickPhotos(curAlbum()),
   'new-menu': (b) => openMenu(b, [{ head: `In ${folderLabel(uploadTarget())}` }, { label: 'New folder', icon: 'folderPlus', run: () => newFolder() }, { sep: true }, { label: 'Upload files', icon: 'upload', run: () => $('#pick-files').click() }, { label: 'Upload folder', icon: 'drive', run: () => $('#pick-folder').click() }]),
@@ -3839,7 +3853,9 @@ const ACT = {
 document.addEventListener('click', (e) => {
   if (menuEl && !e.target.closest('.menu') && menuEl._ev !== e) {
     const onTrigger = menuEl._anchor && menuEl._anchor.contains(e.target);
+    const sw = menuEl._anchor && menuEl._anchor.matches('.app-switch') ? menuEl._anchor : null;
     closeMenu();
+    if (sw && sw.isConnected && !e.target.closest('a, button, input, textarea, select, [tabindex]')) sw.focus({ preventScroll: true }); // clicking away hands focus back to the brand
     if (onTrigger) { e.preventDefault(); e.stopPropagation(); return; } // second click on the trigger just closes it
   }
   if (e.target.closest('#layer, .menu, #uploads')) return;
