@@ -2987,7 +2987,7 @@ function applyTheme(t) {
   // The favicon follows the app's theme. Browsers only notice a new icon reliably when the <link> is replaced.
   [16, 32, 192, 180].forEach((n) => {
     const l = document.getElementById('fav-' + n); if (!l) return;
-    const href = `assets/favicon-${light ? 'light' : 'dark'}-${n}.png?v=10`;
+    const href = `assets/favicon-${light ? 'light' : 'dark'}-${n}.png?v=11`;
     if (l.getAttribute('href') === href) return;
     const c = l.cloneNode(); c.setAttribute('href', href); l.replaceWith(c);
   });
