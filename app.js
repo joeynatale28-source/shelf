@@ -1322,16 +1322,16 @@ function setRail(on) {
 }
 // ---------- App switcher ----------
 // The same switcher as Letter's (letter-app js/main.js): a menu of the three apps, the one you're in ticked. The
-// whole brand block (logo, name, chevron) opens it; the menu hangs from the chevron, as Letter's does. Marks are drawn in the text colour of the theme (#111 on light, white on dark).
+// whole brand block (logo, name, chevron) opens it, and the menu lines up with the block's left edge. Marks are drawn in the text colour of the theme (#111 on light, white on dark).
 const appLogo = (inner) => `<svg class="app-logo" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">${inner}</svg>`;
 const APPS = [
-  ['Shelf', '', '<rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/>'],
   ['Daylight', 'https://calendar.joeynatale.com/', '<path d="M96 336a160 160 0 0 1 320 0z"/><rect x="64" y="368" width="384" height="24"/>'],
+  ['Shelf', '', '<rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/>'],
   ['Letter', 'https://mail.joeynatale.com/', '<mask id="app-letter-m"><rect width="512" height="512" fill="white"/><path d="M112 176l144 104 144-104v36L256 316 112 212z" fill="black"/></mask><rect x="96" y="152" width="320" height="208" rx="12" mask="url(#app-letter-m)"/><rect x="64" y="392" width="384" height="24"/>'],
 ];
 function appsMenu(b) {
   const busy = UI.uploads.some((u) => u.state === 'up' || u.state === 'queued'); // leaving this tab would stop a running upload
-  openMenu(b, APPS.map(([label, url, mark]) => ({ label, lead: appLogo(mark), check: !url, run: () => { if (!url) return; if (busy) window.open(url, '_blank', 'noopener'); else location.assign(url); } })), { cls: 'app-menu', hang: b.querySelector('.app-chev') });
+  openMenu(b, APPS.map(([label, url, mark]) => ({ label, lead: appLogo(mark), check: !url, run: () => { if (!url) return; if (busy) window.open(url, '_blank', 'noopener'); else location.assign(url); } })), { cls: 'app-menu' });
 }
 function renderSide() {
   queueMicrotask(noteView);
@@ -1369,6 +1369,9 @@ function renderSide() {
         <button class="profile-row" data-act="profile" aria-haspopup="menu" aria-label="Account: ${esc(S.me.name)}" title="Account">${meAv('s38')}<span class="who"><b>${esc(S.me.name)}</b><span>${esc(S.me.email || '')}</span></span><span class="dots" aria-hidden="true">${ic('dotsV', 'sm')}</span></button>
       </div>
     </div>`;
+  // A redraw (a sync, an upload) replaces the buttons: an open sidebar menu keeps working from its new one
+  const was = menuEl && menuEl._anchor;
+  if (was && !was.isConnected && was.dataset.act) { const now = $(`#side [data-act="${was.dataset.act}"]`); if (now) { menuEl._anchor = now; now.setAttribute('aria-expanded', 'true'); } }
 }
 
 // ---------- Render: toolbar ----------
@@ -1933,7 +1936,7 @@ function openMenu(at, items, opts = {}) {
   m.style.maxWidth = Math.max(200, Math.min(300, hi - lo)) + 'px';
   document.body.appendChild(m); menuEl = m; m._ev = window.event; m._anchor = isEl ? at : null;
   if (isEl && at.setAttribute) at.setAttribute('aria-expanded', 'true');
-  const r = isEl ? (opts.hang || at).getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
+  const r = isEl ? at.getBoundingClientRect() : { left: at.x, right: at.x, top: at.y, bottom: at.y };
   const mw = m.offsetWidth, mh = m.offsetHeight, vh = innerHeight;
   // Prefer lining up with the trigger's right edge (cards) or left edge (sidebar, toolbar left side, right-clicks)
   let x = !isEl || side ? r.left : r.right - mw;
@@ -1947,11 +1950,12 @@ function openMenu(at, items, opts = {}) {
     else { m.style.maxWidth = 'none'; m.style.width = Math.round(r.width) + 'px'; x = r.left; y = Math.max(8, r.top - m.offsetHeight - 6); }
     up = true;
   }
-  m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(y) + 'px';
+  if (opts.cls === 'app-menu') x = Math.max(8, Math.min(r.left, innerWidth - mw - 8)); // flush with the brand block; it may run past the sidebar, over the page
+  m.style.left = (opts.cls === 'app-menu' ? x : Math.round(x)) + 'px'; m.style.top = Math.round(y) + 'px';
   // Grow out of the trigger
   const ox = Math.max(0, Math.min(mw, (isEl ? (r.left + r.right) / 2 : r.left) - x));
   m.style.transformOrigin = `${Math.round(ox)}px ${up ? '100%' : '0'}`;
-  const first = m.querySelector('.mi'); if (first) first.focus({ preventScroll: true });
+  const first = (opts.cls === 'app-menu' && m.querySelector('[aria-checked="true"]')) || m.querySelector('.mi'); if (first) first.focus({ preventScroll: true });
 }
 
 // ---------- Dialogs ----------
@@ -3855,7 +3859,7 @@ document.addEventListener('click', (e) => {
     const onTrigger = menuEl._anchor && menuEl._anchor.contains(e.target);
     const sw = menuEl._anchor && menuEl._anchor.matches('.app-switch') ? menuEl._anchor : null;
     closeMenu();
-    if (sw && sw.isConnected && !e.target.closest('a, button, input, textarea, select, [tabindex]')) sw.focus({ preventScroll: true }); // clicking away hands focus back to the brand
+    if (sw && sw.isConnected && !e.target.closest('input, textarea, select')) sw.focus({ preventScroll: true }); // clicking away hands focus back to the brand
     if (onTrigger) { e.preventDefault(); e.stopPropagation(); return; } // second click on the trigger just closes it
   }
   if (e.target.closest('#layer, .menu, #uploads')) return;
