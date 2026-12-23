@@ -1321,14 +1321,18 @@ function setRail(on) {
   const f = $(on ? '#side .side-expand' : '#side .side-collapse'); if (f) f.focus({ preventScroll: true });
 }
 // ---------- App switcher ----------
-// Joey's apps, current one first. They share one sign-in, so switching is a plain link in the same tab. Marks are each
-// app's own logo (Letter: letter-app/assets/letter-*.svg, Daylight: the sun arc in its favicon and dashboard).
+// The same switcher as Letter's (letter-app js/main.js): a chevron button beside the brand and a menu of the three apps,
+// the one you're in ticked. Marks are drawn in the text colour of the theme (#111 on light, white on dark).
+const appLogo = (inner) => `<svg class="app-logo" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">${inner}</svg>`;
 const APPS = [
-  { name: 'Shelf', sub: 'Drive and Photos', host: 'drive.joeynatale.com', current: true, mark: logoMark() },
-  { name: 'Daylight', sub: 'Calendar', host: 'calendar.joeynatale.com', mark: '<svg class="shelf-mark" viewBox="0 0 498 498" aria-hidden="true"><path d="M100 326a149 149 0 0 1 298 0z"/><path d="M36 339h426v12H36z"/></svg>' },
-  { name: 'Letter', sub: 'Mail', host: 'mail.joeynatale.com', mark: '<svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"><mask id="letter-fold"><rect width="512" height="512" fill="#fff"/><path d="M112 176l144 104 144-104v36L256 316 112 212z" fill="#000"/></mask><rect x="96" y="152" width="320" height="208" rx="12" mask="url(#letter-fold)"/><rect x="64" y="392" width="384" height="24"/></svg>' },
+  ['Shelf', '', '<rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/>'],
+  ['Daylight', 'https://calendar.joeynatale.com/', '<path d="M96 336a160 160 0 0 1 320 0z"/><rect x="64" y="368" width="384" height="24"/>'],
+  ['Letter', 'https://mail.joeynatale.com/', '<mask id="app-letter-m"><rect width="512" height="512" fill="white"/><path d="M112 176l144 104 144-104v36L256 316 112 212z" fill="black"/></mask><rect x="96" y="152" width="320" height="208" rx="12" mask="url(#app-letter-m)"/><rect x="64" y="392" width="384" height="24"/>'],
 ];
-const goHome = () => { document.body.classList.remove('side-open'); if (UI.q) { UI.q = ''; $('#q').value = ''; } go('#/drive'); };
+function appsMenu(b) {
+  const busy = UI.uploads.some((u) => u.state === 'up' || u.state === 'queued'); // leaving this tab would stop a running upload
+  openMenu(b, APPS.map(([label, url, mark]) => ({ label, lead: appLogo(mark), check: !url, run: () => { if (!url) return; if (busy) window.open(url, '_blank', 'noopener'); else location.assign(url); } })), { cls: 'app-menu' });
+}
 function renderSide() {
   queueMicrotask(noteView);
   const r = UI.route, q = UI.q, rail = railOn();
@@ -1340,7 +1344,8 @@ function renderSide() {
   $('#side').innerHTML = `
     <div class="side-top">
       <div class="brand-row">
-        <button class="brand-home app-switch" data-act="apps" aria-haspopup="menu" aria-expanded="false" aria-label="Shelf, switch app" title="Switch app"><span class="logo-tile" aria-hidden="true">${logoMark()}</span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span><span class="app-chev" aria-hidden="true">${ic('chevUD', 'xs')}</span></button>
+        <button class="brand-home" data-go="#/drive" aria-label="Shelf home" title="Shelf home"><span class="logo-tile" aria-hidden="true">${logoMark()}</span><span class="brand-text"><span class="brand-name">Shelf</span><span class="brand-sub">Drive and Photos</span></span></button>
+        <button class="app-switch" data-act="apps" title="Switch app" aria-label="Switch app" aria-haspopup="menu" aria-expanded="false">${ic('chevUD')}</button>
         <button class="icon-btn side-collapse" data-act="rail" data-v="1" aria-label="Collapse sidebar" title="Collapse sidebar">${ic('collapse', 'sm')}</button>
       </div>
       <button class="create-pill" data-act="new-menu" aria-haspopup="menu" aria-label="New" title="New">${ic('plus')}<span class="create-label">New</span><span class="create-chev" aria-hidden="true">${ic('chevD', 'xs')}</span></button>
@@ -1903,7 +1908,7 @@ function closeMenu() {
 function openMenu(at, items, opts = {}) {
   if (menuEl && at && menuEl._anchor === at) return closeMenu();
   closeMenu();
-  const m = document.createElement('div'); m.className = `menu ${opts.apps ? 'apps' : ''}`; m.setAttribute('role', 'menu'); if (opts.apps) m.setAttribute('aria-label', 'Switch app');
+  const m = document.createElement('div'); m.className = opts.cls ? `menu ${opts.cls}` : 'menu'; m.setAttribute('role', 'menu');
   const checks = items.some((o) => o && 'check' in o); if (checks) m.classList.add('has-check'); // a reserved checkmark column, so labels line up
   items.filter(Boolean).forEach((o) => {
     if (o.sep) { m.insertAdjacentHTML('beforeend', '<div class="msep"></div>'); return; }
@@ -1914,18 +1919,9 @@ function openMenu(at, items, opts = {}) {
       COLORS.forEach((c, i) => { const b = document.createElement('button'); b.className = `sw ${c ? '' : 'none'} ${o.value === c ? 'on' : ''}`; b.style.setProperty('--c', c || 'transparent'); b.innerHTML = '<i></i>'; b.title = COLOR_NAMES[i]; b.setAttribute('aria-label', COLOR_NAMES[i]); b.onclick = () => { closeMenu(); o.pick(c, i); }; row.appendChild(b); });
       m.appendChild(row); return;
     }
-    if (o.app) {
-      // A real link, so opening an app in a new tab works too; the current app goes to My Drive
-      const a = o.app, b = document.createElement(a.current ? 'button' : 'a'); b.className = 'mi mapp'; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', !!a.current);
-      if (!a.current) b.href = `https://${a.host}/`; b.title = a.host;
-      if (!a.current && UI.uploads.some((u) => u.state === 'up' || u.state === 'queued')) { b.target = '_blank'; b.rel = 'noopener'; } // leaving this tab would stop a running upload
-      b.innerHTML = `<span class="mapp-ic" aria-hidden="true">${a.mark}</span><span class="ml"><b>${esc(a.name)}</b><span>${esc(a.sub)}</span></span><span class="mck">${a.current ? ic('check', 'sm') : ''}</span>`;
-      b.onclick = (e) => { e.stopPropagation(); closeMenu(); if (a.current) goHome(); };
-      m.appendChild(b); return;
-    }
     const b = document.createElement('button'); b.className = `mi ${o.danger ? 'danger' : ''}`; b.setAttribute('role', 'check' in o ? 'menuitemradio' : 'menuitem'); if ('check' in o) b.setAttribute('aria-checked', !!o.check);
     if (o.disabled) b.disabled = true;
-    b.innerHTML = `<span class="mic">${o.icon ? ic(o.icon, 'sm') : ''}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
+    b.innerHTML = `<span class="mic">${o.lead || (o.icon ? ic(o.icon, 'sm') : '')}</span><span class="ml">${esc(o.label)}</span>${o.check ? `<span class="mck">${ic('check', 'sm')}</span>` : checks ? '<span class="mck" aria-hidden="true"></span>' : ''}${o.hint ? `<span class="mk">${esc(o.hint)}</span>` : ''}`;
     b.onclick = (e) => { e.stopPropagation(); closeMenu(); o.run && o.run(); };
     m.appendChild(b);
   });
@@ -1952,8 +1948,6 @@ function openMenu(at, items, opts = {}) {
     else { m.style.maxWidth = 'none'; m.style.width = Math.round(r.width) + 'px'; x = r.left; y = Math.max(8, r.top - m.offsetHeight - 6); }
     up = true;
   }
-  // The app switcher drops under the brand; from the collapsed rail it opens beside it
-  if (opts.apps && side && innerWidth > 860 && railOn()) { x = Math.min(col.getBoundingClientRect().right + 8, innerWidth - mw - 8); y = r.top; }
   m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(y) + 'px';
   // Grow out of the trigger
   const ox = Math.max(0, Math.min(mw, (isEl ? (r.left + r.right) / 2 : r.left) - x));
@@ -3807,7 +3801,7 @@ const ACT = {
   more: (b) => itemMenu(b.dataset.id, b),
   toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
-  apps: (b) => openMenu(b, APPS.map((app) => ({ app })), { apps: true }),
+  apps: (b) => appsMenu(b),
   // Account menu, as in Daylight: above the profile row. Other apps live in the switcher at the top of the sidebar.
   profile: (b) => openMenu(b, [{ who: { name: S.me.name, email: S.me.email } }, { sep: true }, { label: 'Settings', icon: 'gear', run: () => openSettings('profile') },
     { sep: true },
@@ -3860,7 +3854,9 @@ const ACT = {
 document.addEventListener('click', (e) => {
   if (menuEl && !e.target.closest('.menu') && menuEl._ev !== e) {
     const onTrigger = menuEl._anchor && menuEl._anchor.contains(e.target);
+    const sw = menuEl._anchor && menuEl._anchor.matches('.app-switch') ? menuEl._anchor : null;
     closeMenu();
+    if (sw && sw.isConnected && !e.target.closest('a, button, input, textarea, select, [tabindex]')) sw.focus({ preventScroll: true }); // clicking away hands focus back to the chevron
     if (onTrigger) { e.preventDefault(); e.stopPropagation(); return; } // second click on the trigger just closes it
   }
   if (e.target.closest('#layer, .menu, #uploads')) return;
@@ -3897,8 +3893,6 @@ document.addEventListener('keydown', (e) => {
     const n = e.key === 'Home' ? 0 : e.key === 'End' ? its.length - 1 : e.key === 'ArrowDown' ? (i + 1) % its.length : (i <= 0 ? its.length - 1 : i - 1);
     its[n].focus({ preventScroll: true }); return;
   }
-  if (menuEl && e.key === ' ' && e.target.matches('a.mi')) { e.preventDefault(); return e.target.click(); } // links in a menu answer Space like its buttons
-  if (!menuEl && e.key === 'ArrowDown' && e.target.matches('.app-switch')) { e.preventDefault(); return e.target.click(); }
   if (e.key === 'Escape' && menuEl) { const a = menuEl._anchor; closeMenu(); if (a && a.isConnected && a.focus) a.focus({ preventScroll: true }); return; }
   if (topViewer && !menuEl && V.pdf && V.pdf.key(e)) return; // the PDF viewer's own keys (pages, zoom, search)
   if (topViewer && !menuEl && V.video && V.video.root.isConnected && V.video.key(e)) return; // the video player's keys
