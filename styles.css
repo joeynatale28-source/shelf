@@ -1014,7 +1014,6 @@ img.fit { object-fit: contain !important; padding: 9%; box-sizing: border-box; }
 .pane-inner.enter { animation: paneIn var(--mid) var(--ease); }
 .pane-inner h2 { position: sticky; top: 0; z-index: 3; margin: 0 -36px 6px; padding: 26px 72px 10px 36px; background: var(--panel); line-height: 32px; }
 @media (max-width: 640px) { .pane-inner h2 { margin: 0 -16px 6px; padding: 16px 56px 8px 16px; } }
-.copy-line code.wrap.url { word-break: normal; overflow-wrap: normal; white-space: normal; user-select: all; }
 .legend i { box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
 .big-meter i:not(:last-child) { margin-right: 0; }
 .ai-tile img { opacity: 0; transition: opacity var(--mid) var(--ease); }
@@ -1871,7 +1870,6 @@ body.calm .sk { animation: none; }
 .ph .dupbadge { left: auto; right: 8px; top: 8px; bottom: auto; }
 /* Transparent pictures (PNG, GIF, WebP, SVG) show a quiet checkerboard behind them, so their edges read */
 .v-stage > img[data-fid] { background-color: #fff; background-image: linear-gradient(45deg, #d9d9d9 25%, transparent 25%), linear-gradient(-45deg, #d9d9d9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d9d9d9 75%), linear-gradient(-45deg, transparent 75%, #d9d9d9 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; }
-.set-row .k code.mcp-url { display: block; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink2); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 
 /* ==============================================================================================
    Evenness pass (Dec 21, Joey's signed-in review). One tile system, actions you can see (and tap), centered empty
@@ -2015,3 +2013,65 @@ body.calm .sk { animation: none; }
   :root.side-rail #side .app-switch { flex-direction: column; gap: 4px; height: auto; padding: 2px; margin: 0; }
   :root.side-rail #side .app-chev { margin: 0; }
 }
+
+/* ==============================================================================================
+   Letter's level (Dec 23): counts and collapsed badges, the search panel and chips, Settings as Letter's dialog with
+   its search box, one-line addresses. Values from letter-app css/sidebar.css and css/app.css.
+   ============================================================================================== */
+/* Sidebar counts: a quiet number at the end of the row; collapsed, Letter's badge on the icon's corner */
+#side .side-row .count { font-variant-numeric: tabular-nums; }
+#side .rail-badge { display: none; }
+@media (min-width: 861px) {
+  :root.side-rail #side .side-row { position: relative; overflow: visible; }
+  :root.side-rail #side .rail-badge { display: block; position: absolute; top: 3px; left: 50%; margin-left: 4px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 9.5px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--side); }
+}
+
+/* Search box: "/" while it's empty, a clear button once there's text */
+.search input::-webkit-search-cancel-button { display: none; }
+.search-x { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: var(--ink2); }
+.search-x:hover { background: var(--side-sel); color: var(--ink); }
+.search-x .svg { width: 14px; height: 14px; }
+.search input:placeholder-shown ~ .search-x, .search input:not(:placeholder-shown) ~ kbd { display: none; }
+/* The panel under it: recent searches and one-tap filters */
+.spop { position: fixed; z-index: 90; padding: 6px; border-radius: 12px; background: var(--menu-bg); border: 1px solid var(--menu-line); box-shadow: var(--shadow-pop); max-height: min(460px, 70vh); overflow-y: auto; }
+.spop .mh { padding: 8px 10px 4px; font-size: 12px; font-weight: 550; color: var(--ink2); text-transform: none; letter-spacing: 0; }
+.sp-rec { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 10px; border-radius: 8px; text-align: left; font-size: 13.5px; color: var(--ink); }
+.sp-rec .svg { width: 16px; height: 16px; flex: none; color: var(--ink2); }
+.sp-rec span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-rec:hover, .sp-rec.kb { background: var(--menu-hover); }
+.sp-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 10px 8px; }
+/* One chip, in the panel and above the results: outlined, filled while it's on */
+.sp-chips .chip, .filters .chip { height: 30px; padding: 0 12px; gap: 6px; font-size: 12.5px; font-weight: 500; background: transparent; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--line2); }
+.sp-chips .chip:hover, .sp-chips .chip.kb, .filters .chip:hover { background: var(--menu-hover); color: var(--ink); }
+.sp-chips .chip.on, .filters .chip.on { background: var(--set-sel); color: var(--ink); box-shadow: none; font-weight: 600; }
+.sp-chips .chip .svg { width: 13px; height: 13px; }
+@media (pointer: coarse) { .sp-chips .chip { height: 38px; } .sp-rec { height: 44px; } }
+
+/* Empty states sit just above the middle of the page, where the eye lands, on a tile that shows in both themes */
+.content > .es { margin: 0; min-height: min(560px, calc(100dvh - 240px)); padding: 24px 24px 72px; }
+.es-badge { background: var(--set-sel); box-shadow: none; color: var(--ink); }
+
+/* Settings: Letter's dialog (centered, 900 x 660) with "Search settings" at the top of the rail */
+@media (min-width: 861px) {
+  .settings { top: 50%; bottom: auto; transform: translate(-50%, -50%); width: min(900px, 94vw); height: min(660px, 92dvh); max-height: 92dvh; border-radius: 20px; }
+}
+.settings-rail .sr-find { flex: none; width: 100%; height: 36px; margin: 0 0 10px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: var(--btn-bg); color: var(--ink); font-size: 13.5px; }
+.settings-rail .sr-find::placeholder { color: var(--ink2); }
+.settings-rail .sr-find:focus { outline: none; border-color: var(--accent); }
+:root[data-accent="low"] .settings-rail .sr-find:focus { border-color: var(--ink2); }
+.sr-list { display: flex; flex-direction: column; gap: 3px; }
+.sr-none { margin: 0; padding: 6px 12px; font-size: 13px; color: var(--ink2); }
+.set-row.found { background: color-mix(in srgb, var(--ink) 7%, transparent); box-shadow: 0 0 0 0 transparent, -12px 0 0 color-mix(in srgb, var(--ink) 7%, transparent), 12px 0 0 color-mix(in srgb, var(--ink) 7%, transparent); }
+.set-sec:last-child { min-height: calc(var(--pane-h, 0px) + 8px); }
+@media (max-width: 640px) { .settings-rail .sr-find { display: none; } }
+
+/* A long address stays on one line; the middle gives way and its last part always shows */
+.url-line { display: flex; min-width: 0; white-space: nowrap; font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink2); user-select: all; -webkit-user-select: all; }
+.url-line > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.url-line > span:last-child { flex: none; }
+.copy-line .url-line { flex: 1; font-size: 12px; }
+.settings-rail .nav.sel, .settings-rail .nav.sel:hover, :root[data-accent] .settings-rail .nav.sel { box-shadow: none; }
+.sp-chips .chip { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
+.settings-pane { overflow-anchor: none; }
+.es-btns .btn:not(.primary) { background: var(--create-bg); box-shadow: inset 0 0 0 1px var(--line2); }
+.es-btns .btn:not(.primary):hover { background: var(--create-hover); }

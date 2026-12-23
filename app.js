@@ -82,9 +82,9 @@ const P = {
   fitP: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><path d="M9.5 8h5M9.5 11.5h5M9.5 15h3"/>',
   print: '<path d="M7 9V4h10v5M7 17H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/>',
 };
-// The Shelf logo (assets/shelf-logo-light.svg and -dark.svg, same shapes). Drawn inline so it follows the theme at once and
+// The Shelf logo: books on a shelf, on the horizon line all three apps share (assets/shelf-logo-light.svg and -dark.svg, same shapes). Drawn inline so it follows the theme at once and
 // never waits for a file: black on Light, white on Dark, no background. logoMark(24) sets a size; without one CSS decides.
-const logoMark = (size) => `<svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"${size ? ` width="${size}" height="${size}"` : ""}><rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/></svg>`;
+const logoMark = (size) => `<svg class="shelf-mark" viewBox="0 0 512 512" aria-hidden="true"${size ? ` width="${size}" height="${size}"` : ""}><path d="M96 120a8 8 0 0 1 8-8h64a8 8 0 0 1 8 8v216H96z"/><path d="M196 184a8 8 0 0 1 8-8h48a8 8 0 0 1 8 8v152h-64z"/><path d="M274 159a8 8 0 0 1 5-10l59-20a8 8 0 0 1 10 5l66 202h-81z"/><rect x="64" y="368" width="384" height="24"/></svg>`;
 const ic = (name, cls = '') => `<svg class="svg ${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[name] || P.file}</svg>`;
 const folderIc = (color, cls = 'fi') => `<svg class="svg ${cls} fold" viewBox="0 0 24 24" aria-hidden="true"${color ? ` style="--fc:${color}"` : ''}><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v7a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" fill-opacity=".22"/></svg>`;
 const COLORS = [null, '#4C8DFF', '#4DBDB3', '#7CB86A', '#E0AE57', '#E5534B', '#E57FA6', '#A58BEF'];
@@ -179,7 +179,7 @@ function saveBoot(now) {
   const write = () => { if (!S.me.id || !UI.loaded) return; try { localStorage.setItem(BOOT_KEY, JSON.stringify(BOOT)); } catch (e) { /* full storage: drop the cached shapes and try once more */ try { BOOT.shapes = {}; localStorage.setItem(BOOT_KEY, JSON.stringify(BOOT)); } catch (er) {} } };
   if (!S.me.id || !UI.loaded) return;
   const prev = BOOT && BOOT.uid === S.me.id ? BOOT : { shapes: {} };
-  BOOT = { ...prev, uid: S.me.id, name: S.me.name, email: S.me.email, bytes: S.usage.bytes, quota: S.usage.quota, trash: trashCountNow(), shapes: prev.shapes || {} };
+  BOOT = { ...prev, uid: S.me.id, name: S.me.name, email: S.me.email, bytes: S.usage.bytes, quota: S.usage.quota, counts: sideCounts(), shapes: prev.shapes || {} };
   if (now) write(); else bootT = setTimeout(write, 400);
 }
 // The session supabase-js keeps on this device (read synchronously, only to decide what to paint first)
@@ -194,7 +194,7 @@ const UI = {
 };
 
 // One sort control per section; the Sort button and list headers share it
-Object.defineProperty(UI, 'sort', { get() { const k = UI.q ? 'search' : UI.route.view; return UI.sorts[k] || (UI.sorts[k] = { key: 'name', dir: 1 }); } });
+Object.defineProperty(UI, 'sort', { get() { const k = searching() ? 'search' : UI.route.view; return UI.sorts[k] || (UI.sorts[k] = { key: 'name', dir: 1 }); } });
 
 // ---------- Model ----------
 const it = (id) => S.items[id];
@@ -1158,7 +1158,7 @@ const hashBase = () => location.hash.replace(/\?.*$/, '');
 const hashNoView = () => { const i = location.hash.indexOf('?'); if (i < 0) return location.hash; const p = new URLSearchParams(location.hash.slice(i + 1)); p.delete('view'); p.delete('settings'); const t = p.toString().replace(/\+/g, '%20'); return location.hash.slice(0, i) + (t ? '?' + t : ''); };
 const hashParams = () => { const i = location.hash.indexOf('?'); return new URLSearchParams(i < 0 ? '' : location.hash.slice(i + 1)); };
 function searchHash() {
-  const p = new URLSearchParams(); p.set('q', UI.q);
+  const p = new URLSearchParams(); if (UI.q) p.set('q', UI.q);
   if (SF.lib !== 'all') p.set('in', SF.lib); if (SF.type !== 'any') p.set('type', SF.type); if (SF.starred) p.set('starred', '1'); if (SF.date !== 'any') p.set('date', SF.date);
   return '#/search?' + p.toString().replace(/\+/g, '%20');
 }
@@ -1246,16 +1246,16 @@ function route() {
   if (r.view === 'search') {
     // A search address (typed, reloaded, shared or reached with Back): the results over the page it was made from
     const p = hashParams(), q = (p.get('q') || '').trim();
-    if (!q) { history.replaceState(null, '', '#/drive'); return route(); }
     SF = SF_DEF(); const lib = p.get('in'), type = p.get('type'), date = p.get('date');
     if (['drive', 'photos'].includes(lib)) SF.lib = lib; if (SF_TYPES.some((t) => t[0] === type)) SF.type = type; if (SF_DATES.some((t) => t[0] === date)) SF.date = date; SF.starred = p.get('starred') === '1';
+    if (!q && !sfOn()) { history.replaceState(null, '', '#/drive'); return route(); }
     UI.q = q; const s = $('#q'); if (s && s.value.trim() !== q) s.value = q;
     if (!UI.route || UI.route.view === 'search' || UI.route.view === 'missing') UI.route = { view: 'drive', id: 'root' };
     UI.sel.clear(); dropMenus(); document.body.classList.remove('side-open');
     render(); $('#content').scrollTop = 0; VIEW_BASE = hashNoView(); syncViewerToHash(); return;
   }
   UI.route = r; UI.sel.clear(); dropMenus();
-  if (UI.q) { UI.q = ''; SF = SF_DEF(); SEARCH_PUSHED = false; const s = $('#q'); if (s) s.value = ''; }
+  if (searching()) { UI.q = ''; SF = SF_DEF(); SEARCH_PUSHED = false; const s = $('#q'); if (s) s.value = ''; }
   document.body.classList.remove('side-open');
   render(); $('#content').scrollTop = 0;
   VIEW_BASE = hashNoView(); syncViewerToHash();
@@ -1294,20 +1294,22 @@ function setTitle() {
     const p = rawRoute(), t = storedUid() && !(p.view === 'drive' && p.id !== 'root') ? PAGE_TITLE(p) : ''; document.title = t ? `${t} - Shelf` : 'Shelf'; return;
   }
   if (consentFor) { document.title = `Connect ${consentFor} - Shelf`; return; }
-  if (SET) { document.title = 'Settings - Shelf'; return; }
-  if (UI.q) { document.title = `“${UI.q}” - Search - Shelf`; return; }
+  if (searching()) { document.title = UI.q ? `“${UI.q}” - Search - Shelf` : 'Search - Shelf'; return; }
   document.title = `${PAGE_TITLE(r) || 'Shelf'} - Shelf`;
 }
 function uploadTarget() {
   const r = UI.route;
-  if (r.view === 'drive' && !UI.q) { const f = it(r.id); if (r.id === 'root' || (f && canEdit(f))) return r.id; }
+  if (r.view === 'drive' && !searching()) { const f = it(r.id); if (r.id === 'root' || (f && canEdit(f))) return r.id; }
   return 'root';
 }
 const folderLabel = (id) => id === 'root' ? 'My Drive' : (it(id) ? it(id).name : 'My Drive');
 
 // ---------- Render: sidebar ----------
 // Sidebar: Google Drive-style buttons. No folder tree: folders open from the grid and breadcrumbs.
-const trashCountNow = () => all().filter((x) => x.trashed && mine(x) && !(it(x.parent) && isGone(it(x.parent)))).length;
+// Each number is what you find on that page: files in Drive (in every folder), photos and videos, and the items
+// listed under Shared, Starred, Recent and Trash. Nothing there = no number.
+const sideCounts = () => ({ drive: all().filter((x) => x.type === 'file' && mine(x) && live(x)).length, photos: photos().length, shared: all().filter((x) => x.sharedWithMe && !x.parent && live(x)).length, starred: starredDrive().length + starredPhotos().length, recent: recentList().length, trash: trashList().length });
+const COUNT_WORD = { drive: 'file', photos: 'photo or video', recent: 'recent file' };
 // Sharing is links-only now; older person shares may still give access to someone else's items, so the section
 // stays reachable only while there is something in it
 const hasSharedWithMe = () => all().some((x) => x.sharedWithMe && !x.parent && live(x));
@@ -1326,7 +1328,7 @@ function setRail(on) {
 const appLogo = (inner) => `<svg class="app-logo" viewBox="0 0 512 512" fill="currentColor" aria-hidden="true">${inner}</svg>`;
 const APPS = [
   ['Daylight', 'https://calendar.joeynatale.com/', '<path d="M96 336a160 160 0 0 1 320 0z"/><rect x="64" y="368" width="384" height="24"/>'],
-  ['Shelf', '', '<rect x="136" y="120" width="240" height="56" rx="8"/><rect x="112" y="200" width="288" height="56" rx="8"/><rect x="136" y="280" width="240" height="56" rx="8"/><rect x="64" y="368" width="384" height="24"/>'],
+  ['Shelf', '', '<path d="M96 120a8 8 0 0 1 8-8h64a8 8 0 0 1 8 8v216H96z"/><path d="M196 184a8 8 0 0 1 8-8h48a8 8 0 0 1 8 8v152h-64z"/><path d="M274 159a8 8 0 0 1 5-10l59-20a8 8 0 0 1 10 5l66 202h-81z"/><rect x="64" y="368" width="384" height="24"/>'],
   ['Letter', 'https://mail.joeynatale.com/', '<mask id="app-letter-m"><rect width="512" height="512" fill="white"/><path d="M112 176l144 104 144-104v36L256 316 112 212z" fill="black"/></mask><rect x="96" y="152" width="320" height="208" rx="12" mask="url(#app-letter-m)"/><rect x="64" y="392" width="384" height="24"/>'],
 ];
 function appsMenu(b) {
@@ -1335,11 +1337,12 @@ function appsMenu(b) {
 }
 function renderSide() {
   queueMicrotask(noteView);
-  const r = UI.route, q = UI.q, rail = railOn();
+  const r = UI.route, q = searching(), rail = railOn();
   document.documentElement.classList.toggle('side-rail', rail);
   // Until the first load lands, the numbers come from this device's last visit (never a placeholder)
-  const trashCount = UI.loaded ? trashCountNow() : (BOOT && BOOT.uid === S.me.id ? BOOT.trash || 0 : 0);
-  const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav side-row ${sel ? 'sel' : ''}" data-go="${hash}" title="${label}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${key === 'trash' && trashCount ? `<span class="count">${trashCount}</span>` : ''}</button>`; };
+  const counts = UI.loaded ? sideCounts() : (BOOT && BOOT.uid === S.me.id && BOOT.counts) || {};
+  const count = (key) => { const n = counts[key] || 0; return n ? `<span class="count" aria-label="${plural(n, COUNT_WORD[key] || 'item', key === 'photos' ? 'photos and videos' : '')}">${n > 999 ? '999+' : n}</span><b class="rail-badge" aria-hidden="true">${n > 99 ? '99+' : n}</b>` : ''; };
+  const nav = (key, label, icon, hash, extra = '') => { const sel = !q && r.view === key; return `<button class="nav side-row ${sel ? 'sel' : ''}" data-go="${hash}" title="${label}" ${sel ? 'aria-current="page"' : ''} ${extra}>${ic(icon)}<span class="lbl">${label}</span>${count(key)}</button>`; };
   const u = used(), pct = u > 0 ? Math.min(100, Math.max(1.5, u / QUOTA * 100)).toFixed(1) : 0;
   $('#side').innerHTML = `
     <div class="side-top">
@@ -1378,7 +1381,7 @@ function renderSide() {
 function buildToolbar() {
   $('#toolbar').innerHTML = `
     <button class="icon-btn menu-btn" data-act="side" aria-label="Open navigation">${ic('menu')}</button>
-    <label class="search">${ic('search', 'sm')}<input id="q" type="search" placeholder="Search in Shelf" autocomplete="off" aria-label="Search"><kbd>/</kbd></label>
+    <label class="search">${ic('search', 'sm')}<input id="q" type="search" placeholder="Search in Shelf" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="spop" aria-label="Search"><button type="button" class="search-x" data-act="clear-search" aria-label="Clear search" title="Clear search">${ic('x', 'xs')}</button><kbd>/</kbd></label>
     <span class="spacer"></span>
     <div class="seg icons" id="layout-seg" role="group" aria-label="Layout">
       <button data-act="layout" data-v="grid" aria-label="Grid view" title="Grid view">${ic('grid', 'sm')}</button>
@@ -1392,20 +1395,60 @@ function buildToolbar() {
   // search starts or ends
   let qRaf = 0;
   q.addEventListener('input', () => {
-    if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = !!UI.q; if (v === UI.q) return; if (!v) return endSearch(); UI.q = v; if (was !== !!v) renderSide(); renderContent(); });
+    if (qRaf) return; qRaf = requestAnimationFrame(() => { qRaf = 0; const v = q.value.trim(), was = searching(); if (v === UI.q) return; if (!v && !sfOn()) return endSearch(); UI.q = v; if (!was) renderSide(); renderContent(); });
   });
-  q.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menuEl) { q.blur(); endSearch(); } });
+  q.addEventListener('input', () => { if (q.value) closeSearchPop(); else openSearchPop(); });
+  q.addEventListener('focus', openSearchPop); q.addEventListener('click', openSearchPop);
+  q.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== q) closeSearchPop(); }, 120));
+  q.addEventListener('keydown', (e) => {
+    const its = SPOP ? $$('[data-pi]', SPOP) : [], cur = its.findIndex((x) => x.classList.contains('kb'));
+    if (its.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault(); const n = e.key === 'ArrowDown' ? (cur + 1) % its.length : (cur <= 0 ? its.length : cur) - 1;
+      its.forEach((x, i) => x.classList.toggle('kb', i === n)); q.setAttribute('aria-activedescendant', its[n].id); its[n].scrollIntoView({ block: 'nearest' }); return;
+    }
+    if (e.key === 'Enter') { if (cur > -1) { e.preventDefault(); return pickSearch(its[cur]); } rememberSearch(q.value); closeSearchPop(); }
+    if (e.key === 'Escape' && !menuEl) { if (SPOP) { e.stopPropagation(); return closeSearchPop(); } q.blur(); endSearch(); }
+  });
 }
+// The panel under the search box, as in Letter: recent searches and one-tap filters. It steps aside as you type.
+const RECENT_KEY = 'shelf.searches';
+const recentSearches = () => { try { const l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l.filter((x) => typeof x === 'string') : []; } catch (e) { return []; } };
+function rememberSearch(v) { v = String(v || '').trim(); if (v.length < 2) return; try { localStorage.setItem(RECENT_KEY, JSON.stringify([v, ...recentSearches().filter((x) => x.toLowerCase() !== v.toLowerCase())].slice(0, 5))); } catch (e) {} }
+const SF_QUICK = [['type', 'folder', 'Folders'], ['type', 'doc', 'Documents'], ['type', 'pdf', 'PDFs'], ['type', 'image', 'Photos and images'], ['type', 'video', 'Videos'], ['starred', true, 'Starred'], ['date', '7', 'Past 7 days'], ['date', '30', 'Past 30 days']];
+let SPOP = null;
+function closeSearchPop() { if (!SPOP) return; SPOP.remove(); SPOP = null; const q = $('#q'); q.setAttribute('aria-expanded', 'false'); q.removeAttribute('aria-activedescendant'); }
+function openSearchPop() {
+  const q = $('#q'); if (!UI.loaded || searching() || document.activeElement !== q) return; // the results page has the same chips itself
+  if (!SPOP) {
+    SPOP = document.createElement('div'); SPOP.className = 'spop'; SPOP.id = 'spop'; SPOP.setAttribute('role', 'listbox'); SPOP.setAttribute('aria-label', 'Search suggestions');
+    SPOP.addEventListener('mousedown', (e) => { e.preventDefault(); }); // the search box keeps the focus
+    SPOP.addEventListener('click', (e) => { const b = e.target.closest('[data-pi]'); if (b) pickSearch(b); });
+    document.body.appendChild(SPOP);
+  }
+  const has = q.value.trim().toLowerCase(), rec = recentSearches().filter((x) => x.toLowerCase() !== has); let n = 0;
+  const opt = (on) => `data-pi id="sp-${n++}" role="option" aria-selected="${on}" tabindex="-1"`;
+  SPOP.innerHTML = (rec.length ? `<div class="mh">Recent</div>${rec.map((x) => `<button class="sp-rec" ${opt(false)} data-set="${esc(x)}">${ic('recent', 'sm')}<span>${esc(x)}</span></button>`).join('')}` : '')
+    + `<div class="mh">Filters</div><div class="sp-chips">${SF_QUICK.map(([k, v, l], i) => { const on = SF[k] === v; return `<button class="chip ${on ? 'on' : ''}" ${opt(on)} data-qf="${i}">${k === 'starred' ? ic('star', 'xs' + (on ? ' filled' : '')) : ''}${l}</button>`; }).join('')}</div>`;
+  const r = q.closest('.search').getBoundingClientRect(); SPOP.style.left = r.left + 'px'; SPOP.style.top = r.bottom + 6 + 'px'; SPOP.style.width = r.width + 'px';
+  q.setAttribute('aria-expanded', 'true');
+}
+function pickSearch(b) {
+  const q = $('#q'); closeSearchPop();
+  if (b.dataset.set != null) { q.value = UI.q = b.dataset.set; rememberSearch(UI.q); }
+  else { const [k, v] = SF_QUICK[b.dataset.qf]; SF[k] = SF[k] === v ? SF_DEF()[k] : v; }
+  sfChanged();
+}
+addEventListener('resize', closeSearchPop);
 function updateToolbar() {
   const v = UI.route.view;
-  const hideLayout = !UI.q && (v === 'photos' || v === 'trash');
+  const hideLayout = !searching() && (v === 'photos' || v === 'trash');
   $('#layout-seg').hidden = hideLayout;
   // Only actions that apply here: New folder and Upload belong to a Drive folder you can add to; Upload photos to Photos
-  const photosV = !UI.q && v === 'photos', driveV = !UI.q && v === 'drive';
+  const photosV = !searching() && v === 'photos', driveV = !searching() && v === 'drive';
   const canAdd = driveV && (UI.route.id === 'root' || canEdit(it(UI.route.id) || {}));
   const al = photosV && UI.route.tab === 'album' ? albumOf(UI.route.album) : null;
   $('#tb-new').hidden = !canAdd; $('#tb-up').hidden = !canAdd; $('#tb-upp').hidden = !photosV || (al && !canEditAlbum(al));
-  $('#layout-seg').hidden = hideLayout || (!UI.q && (v === 'missing' || (v === 'starred' && !starredDrive().length && !starredPhotos().length)));
+  $('#layout-seg').hidden = hideLayout || (!searching() && (v === 'missing' || (v === 'starred' && !starredDrive().length && !starredPhotos().length)));
   $$('#layout-seg button').forEach((b) => b.classList.toggle('on', b.dataset.v === UI.layout));
 }
 
@@ -1444,13 +1487,13 @@ function renderContent() {
   const c = $('#content'); const r = UI.route; imgN = 0;
   updateToolbar();
   // A new section or layout eases in; a refresh of the same view swaps in place with no motion
-  const vk = (UI.q ? 'q' : viewKey()) + '|' + UI.layout;
+  const vk = (searching() ? 'q' : viewKey()) + '|' + UI.layout;
   if (vk !== lastView && lastView) { c.classList.remove('view-anim'); void c.offsetWidth; c.classList.add('view-anim'); }
-  PMEMO.key = ''; PROG.q = []; clearTimeout(PROG.t); PROG.on = vk !== lastView || (!!UI.q && UI.q !== lastQ); lastQ = UI.q; PROG.budget = UI.q ? 60 : PROG_FIRST; // the same search redrawn (content results arriving) keeps its scroll
+  PMEMO.key = ''; PROG.q = []; clearTimeout(PROG.t); const sq = searching() ? searchHash() : ''; PROG.on = vk !== lastView || (!!sq && sq !== lastQ); lastQ = sq; PROG.budget = sq ? 60 : PROG_FIRST; // the same search redrawn (content results arriving) keeps its scroll
   lastView = vk;
-  c.dataset.view = UI.q ? 'search' : r.view;
+  c.dataset.view = searching() ? 'search' : r.view;
   if (!UI.loaded) { setTitle(); return c.innerHTML = skeletonView(); }
-  if (UI.q) { c.innerHTML = searchView(); syncSearchHash(); setTitle(); return pumpRest(); }
+  if (searching()) { c.innerHTML = searchView(); syncSearchHash(); setTitle(); return pumpRest(); }
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);
   else if (r.view === 'shared') c.innerHTML = sharedView();
@@ -1474,7 +1517,7 @@ function selBarHtml() {
 }
 function syncSel() {
   const main = $('#main'); if (!main) return;
-  const on = UI.loaded && !UI.q && UI.route.view === 'photos' && UI.route.tab !== 'albums' && selecting() && selectable().length > 0;
+  const on = UI.loaded && !searching() && UI.route.view === 'photos' && UI.route.tab !== 'albums' && selecting() && selectable().length > 0;
   if (!on && (UI.sel.size || UI.selMode) && UI.route.view !== 'photos') UI.sel.clear();
   // Only tiles whose state changed are touched
   const setA = (el, k, v) => { v = String(v); if (el.getAttribute(k) !== v) el.setAttribute(k, v); };
@@ -1507,7 +1550,7 @@ function toggleSel(id, force) { const s = force === undefined ? !UI.sel.has(id) 
 const viewKey = () => { const r = UI.route; return r.view === 'drive' ? 'drive/' + r.id : r.view === 'photos' ? 'photos/' + (r.tab === 'album' ? 'album/' + r.album : r.tab) : r.view; };
 // After a real render, note the page's shape (its header and how many cards of each kind) for the next first paint
 function rememberShape() {
-  if (!BOOT || BOOT.uid !== S.me.id || UI.q) return;
+  if (!BOOT || BOOT.uid !== S.me.id || searching()) return;
   const c = $('#content'), out = [];
   [...c.children].forEach((el) => {
     const k = el.classList;
@@ -1556,7 +1599,7 @@ function skeletonView() {
 }
 function sorted(list) {
   const { key, dir } = UI.sort;
-  const v = UI.q ? 'search' : UI.route.view;
+  const v = searching() ? 'search' : UI.route.view;
   const when = (x) => v === 'trash' ? (x.trashedAt || x.modified) : v === 'shared' && x.sharedAt ? x.sharedAt : x.modified;
   const val = (x) => key === 'name' ? x.name.toLowerCase() : key === 'date' ? when(x) : (x.type === 'folder' ? folderSize(x.id) : x.size || 0);
   return list.slice().sort((a, b) => {
@@ -1565,7 +1608,7 @@ function sorted(list) {
     return (A < B ? -1 : A > B ? 1 : 0) * dir || a.name.localeCompare(b.name);
   });
 }
-const dateWord = () => ({ trash: 'Deleted', shared: 'Shared' }[UI.q ? '' : UI.route.view] || 'Modified');
+const dateWord = () => ({ trash: 'Deleted', shared: 'Shared' }[searching() ? '' : UI.route.view] || 'Modified');
 const sortLabel = () => ({ name: 'Name', date: dateWord(), size: 'Size' }[UI.sort.key]);
 // In list view the column headers are the sort control, so this button only shows where the headers are hidden (phones)
 const sortBtn = (list = UI.layout === 'list') => `<button class="btn sm ghost sort-btn ${list ? 'list-dup' : ''}" data-act="sort-menu">${sortLabel()} ${ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs')}</button>`;
@@ -1684,7 +1727,7 @@ const starredPhotos = () => photos().filter((x) => x.starred);
 function starredView() {
   const d = sorted(starredDrive()), p = sorted(starredPhotos());
   const head = `<div class="page-head"><div class="grow"><h1>Starred</h1><div class="sub">${[d.length ? `${plural(d.length, 'item')} in Drive` : '', p.length ? `${countLabel(p)} in Photos` : ''].filter(Boolean).join(' · ') || 'Drive and Photos'}</div></div>${d.length || p.length ? sortBtn() : ''}</div>`;
-  if (!d.length && !p.length) return head + emptyHtml('star', 'Nothing starred yet', 'Star a file, folder or photo to find it here quickly.');
+  if (!d.length && !p.length) return head + emptyHtml('star', 'Nothing starred yet', 'Star a file, folder or photo to find it here quickly.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button><button class="btn" data-go="#/drive">Go to My Drive</button>`);
   return head + (d.length ? `<div class="sec-h lib-h">Drive <em>${d.length}</em></div>${itemsBlock(d, { where: true, noHeads: true, sub: (x) => esc(pathOf(x)) })}` : '')
     + (p.length ? `<div class="sec-h lib-h">Photos <em>${p.length}</em></div>${UI.layout === 'list' ? `<div class="list">${listHead('Location')}${p.map((x) => listRow(x, { where: true })).join('')}</div>` : `<div class="pgrid">${p.map((x, i) => photoTile(x, i, true)).join('')}</div>`}` : '');
 }
@@ -1693,7 +1736,7 @@ const recentList = () => every().filter((x) => x.type === 'file' && mine(x) && l
 function recentView() {
   const list = sorted(recentList());
   const head = `<div class="page-head"><div class="grow"><h1>Recent</h1><div class="sub">Files and photos added or changed lately, in Drive and Photos</div></div>${sortBtn()}</div>`;
-  if (!list.length) return head + emptyHtml('recent', 'No recent files', 'Files you open or change show up here.');
+  if (!list.length) return head + emptyHtml('recent', 'No recent files', 'Files and photos you add or change show up here.', `<button class="btn primary" data-act="upload">${ic('upload')}Upload</button>`);
   // The date first, so a long folder path is what gets cut short, never the date
   const sub = (x) => `${fmtDate(x.modified)} · ${esc(pathOf(x))}`;
   if (UI.sort.key !== 'date') return head + itemsBlock(list, { where: true, sub });
@@ -1712,7 +1755,7 @@ function trashView() {
   const days = Number(CFG.trashDays) || 0;
   const rule = days ? `Items are deleted forever after ${days} days in Trash` : 'Items stay until you delete them forever. Auto-delete is off';
   const head = `<div class="page-head"><div class="grow"><h1>Trash</h1><div class="sub">${rule} · <button class="link-btn" data-act="settings" data-sec="storage">${days ? 'Change' : 'Turn on'}</button></div></div>${sortBtn(true)}${list.length ? `<button class="btn danger" data-act="empty-trash">${ic('trash')}Empty trash</button>` : ''}</div>`;
-  if (!list.length) return head + emptyHtml('trash', 'Trash is empty', days ? `Deleted files and folders wait here for ${days} days, then they’re deleted forever.` : 'Deleted files and folders wait here until you delete them forever.');
+  if (!list.length) return head + emptyHtml('trash', 'Trash is empty', days ? `Deleted files and folders wait here for ${days} days, then they’re deleted forever.` : 'Deleted files and folders wait here until you delete them forever.', '<button class="btn" data-go="#/drive">Go to My Drive</button>');
   const h = (key, label) => `<button data-act="sort" data-k="${key}" class="${UI.sort.key === key ? 'on' : ''}">${label}${UI.sort.key === key ? ic(UI.sort.dir > 0 ? 'chevU' : 'chevD', 'xs') : ''}</button>`;
   return head + `<div class="list trash"><div class="lhead">${h('name', 'Name')}${h('date', 'Deleted')}${h('size', 'Size')}<span></span></div>${list.map((x) => `
     <div class="lrow" data-ctx="${x.id}"><div class="n">${x.type === 'folder' ? folderIc(x.color) : ic(x.kind, 'fi')}<span class="nt"><b title="${esc(x.name)}">${esc(displayName(x))}</b><small>Deleted ${fmtDate(x.trashedAt || x.modified)} · from ${esc(x.lib === 'photos' ? 'Photos' : x.parent === 'root' ? 'My Drive' : (it(x.parent) || {}).name || 'My Drive')}</small></span></div>
@@ -1743,7 +1786,7 @@ function searchStatus() {
 const SF_DEF = () => ({ lib: 'all', type: 'any', starred: false, date: 'any' });
 let SF = SF_DEF();
 const SF_TYPES = [['any', 'Any type'], ['folder', 'Folders'], ['doc', 'Documents'], ['pdf', 'PDFs'], ['image', 'Photos and images'], ['video', 'Videos'], ['other', 'Other']];
-const SF_DATES = [['any', 'Any time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['365', 'Last year']];
+const SF_DATES = [['any', 'Any time'], ['7', 'Past 7 days'], ['30', 'Past 30 days'], ['365', 'Past year']];
 function sfMatch(x) {
   if (SF.lib !== 'all' && (x.lib === 'photos' ? 'photos' : 'drive') !== SF.lib) return false;
   if (SF.starred && !(x.starred && mine(x))) return false;
@@ -1756,6 +1799,8 @@ function sfMatch(x) {
   return x.kind === t;
 }
 const sfOn = () => SF.lib !== 'all' || SF.type !== 'any' || SF.starred || SF.date !== 'any';
+const searching = () => !!UI.q || sfOn(); // a search is words, filters, or both
+function sfChanged() { if (!searching()) return endSearch(); renderSide(); renderContent(); }
 function sfBar() {
   const lbl = (arr, v) => (arr.find((o) => o[0] === v) || arr[0])[1];
   const chip = (k, text, on) => `<button class="chip ${on ? 'on' : ''}" data-act="sf-${k}" ${k === 'starred' ? `aria-pressed="${on}"` : 'aria-haspopup="menu"'}>${text}${k === 'starred' ? '' : ic('chevD', 'xs')}</button>`;
@@ -1766,7 +1811,7 @@ function searchView() {
   const pool = searchPool().filter(sfMatch);
   const byName = sorted(pool.filter((x) => x.name.toLowerCase().includes(q)));
   const seen = new Set(byName.map((x) => x.id));
-  const ent = smartFor(UI.q);
+  const ent = UI.q ? smartFor(UI.q) : { off: true };
   const rows = ent.off ? [] : ent.semDone || ent.lexDone;
   const loading = !ent.off && rows === undefined;
   const hits = [];
@@ -1780,17 +1825,18 @@ function searchView() {
   const drive = all2.filter((x) => x.lib !== 'photos'), pics = all2.filter((x) => x.lib === 'photos');
   SEARCH_IDS = drive.concat(pics).filter((x) => x.type === 'file').map((x) => x.id);
   // Albums match by name (and photos inside them by the album's name, so "Louie" finds the Louie album and its photos)
-  const albumHits = SF.lib === 'drive' || !['any', 'image', 'video'].includes(SF.type) || SF.date !== 'any' ? [] : S.albums.filter((a) => a.name.toLowerCase().includes(q) && (!SF.starred || a.starred));
+  const albumHits = !(q || SF.starred) || SF.lib === 'drive' || !['any', 'image', 'video'].includes(SF.type) || SF.date !== 'any' ? [] : S.albums.filter((a) => a.name.toLowerCase().includes(q) && (!SF.starred || a.starred));
   const n = all2.length + albumHits.length;
   const sub = (x) => `${esc(pathOf(x))} · ${why.get(x.id) || fmtDate(x.modified)}`;
   const scope = SF.lib === 'drive' ? 'Drive' : SF.lib === 'photos' ? 'Photos' : 'Drive and Photos';
-  const head = `<div class="page-head"><div class="grow"><h1 class="ell" title="Results for “${esc(UI.q)}”">Results for “${esc(UI.q)}”</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${plural(n, 'item')} in ${scope}`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>${sfBar()}`;
-  if (!n && !loading) return head + emptyHtml('search', 'No matches', sfOn() ? 'Try clearing a filter, or a different word.' : 'Try a different word, or check the spelling.');
+  const title = UI.q ? `Results for “${esc(UI.q)}”` : 'Search';
+  const head = `<div class="page-head"><div class="grow"><h1 class="ell" title="${title}">${title}</h1><div class="sub" id="search-sub">${loading && !n ? 'Searching…' : `${plural(n, 'item')} in ${scope}`}${esc(searchStatus())}</div></div>${sortBtn()}<button class="btn sm ghost" data-act="clear-search">${ic('x')}Clear</button></div>${sfBar()}`;
+  if (!n && !loading) return head + emptyHtml('search', UI.q ? `No matches for “${esc(UI.q)}”` : 'No matches', sfOn() ? 'Nothing fits these filters. Clear them, or try a different word.' : 'Try a different word, or check the spelling.', `<button class="btn primary" data-act="clear-search">Clear search</button>${UI.q && sfOn() ? '<button class="btn" data-act="sf-reset">Clear filters</button>' : ''}`);
   const group = (label, list) => list.length ? `<div class="sec-h lib-h">${label} <em>${list.length}</em></div>${itemsBlock(list, { where: true, noHeads: true, sub, whyList: (x) => why.get(x.id) })}` : '';
   const albumsHtml = albumHits.length ? `<div class="sec-h lib-h">Albums <em>${albumHits.length}</em></div><div class="agrid">${albumHits.map(albumTile).join('')}</div>` : '';
   return head + `<div id="smart-res">${albumsHtml}${group('Drive', drive)}${group('Photos', pics)}</div>`;
 }
-function onSmartStatus() { const el = $('#search-sub'); if (!el || !UI.q) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Indexing \d+ more).*$/, '') + searchStatus(); }
+function onSmartStatus() { const el = $('#search-sub'); if (!el || !searching()) return; el.textContent = el.textContent.replace(/ · (Getting smart search ready|Indexing \d+ more).*$/, '') + searchStatus(); }
 
 // ---------- Photos ----------
 function photoList(r) {
@@ -2024,7 +2070,7 @@ function openFile(id) {
   const x = it(id);
   const r = UI.route;
   let ctx;
-  if (UI.q) ctx = SEARCH_IDS.map(it).filter((y) => live(y) && y.type === 'file');
+  if (searching()) ctx = SEARCH_IDS.map(it).filter((y) => live(y) && y.type === 'file');
   else if (r.view === 'drive') ctx = sorted(kids(r.id).filter((y) => live(y) && y.type === 'file'));
   else if (r.view === 'shared') ctx = sorted(all().filter((y) => y.sharedWithMe && live(y) && y.type === 'file'));
   else if (r.view === 'starred') ctx = x.lib === 'photos' ? sorted(starredPhotos()) : sorted(starredDrive().filter((y) => y.type === 'file'));
@@ -3046,7 +3092,7 @@ function uploadMenu(at) {
 $('#pick-photos').addEventListener('change', (e) => { const al = UI.pickAlbum; UI.pickAlbum = null; startUploads([...e.target.files].map((file) => ({ file, path: [] })), 'root', 'photos', al); e.target.value = ''; });
 // Upload photos: inside an album they go straight into that album (and Photos)
 function pickPhotos(album = null) { UI.pickAlbum = album; $('#pick-photos').click(); }
-const curAlbum = () => !UI.q && UI.route.view === 'photos' && UI.route.tab === 'album' ? UI.route.album : null;
+const curAlbum = () => !searching() && UI.route.view === 'photos' && UI.route.tab === 'album' ? UI.route.album : null;
 $('#pick-files').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: [] }))); e.target.value = ''; });
 $('#pick-folder').addEventListener('change', (e) => { startUploads([...e.target.files].map((file) => ({ file, path: (file.webkitRelativePath || file.name).split('/').slice(0, -1) }))); e.target.value = ''; });
 
@@ -3084,7 +3130,7 @@ document.addEventListener('drop', async (e) => {
   } else if (isFiles(e)) {
     e.preventDefault();
     const ok = t && t.dataset.drop !== 'trash' && (t.dataset.drop === 'root' || (it(t.dataset.drop) && mine(it(t.dataset.drop))));
-    if (UI.route.view === 'photos' && !UI.q) return startUploads(await entriesFromDrop(e.dataTransfer), 'root', 'photos', curAlbum());
+    if (UI.route.view === 'photos' && !searching()) return startUploads(await entriesFromDrop(e.dataTransfer), 'root', 'photos', curAlbum());
     const target = ok ? t.dataset.drop : uploadTarget();
     startUploads(await entriesFromDrop(e.dataTransfer), target);
   }
@@ -3098,15 +3144,17 @@ const SECTIONS = [['profile', 'Profile', 'user'], ['appearance', 'Appearance', '
 const SEC_DRAW = () => ({ profile: setProfile, appearance: setAppearance, general: setGeneral, storage: setStorage, sharing: setSharing, connections: setConnections, security: setSecurity, about: setAbout });
 // The address assistants connect to. Settings and the connect popup show it as text, with a Copy button.
 const MCP_URL = SB_URL + '/functions/v1/shelf-mcp'; // Daylight's MCP is /functions/v1/mcp on the same project
-// Long addresses wrap only after a slash or dot, never in the middle of a word
-const urlBreaks = (u) => esc(u).replace(/([/.])(?=[^/])/g, '$1<wbr>');
+// Always one line: when space runs out the middle gives way ("https://…/shelf-mcp"), never the end that names the server.
+// Selecting it and pressing Copy still copies the whole address.
+const urlLine = (u) => { const i = u.lastIndexOf('/'); return `<code class="url-line" data-url="${esc(u)}" title="${esc(u)}"><span>${esc(u.slice(0, i))}</span><span>${esc(u.slice(i))}</span></code>`; };
+document.addEventListener('copy', (e) => { const s = getSelection(), n = s && s.rangeCount && s.anchorNode, u = n && (n.nodeType === 1 ? n : n.parentElement).closest('.url-line'); if (u && u.contains(s.focusNode)) { e.preventDefault(); e.clipboardData.setData('text/plain', u.dataset.url); } });
 let SET = null, DRAFT = null;
 const cfgCopy = (c) => JSON.parse(JSON.stringify(c));
 const isDirty = () => !!DRAFT && (JSON.stringify(DRAFT.cfg) !== JSON.stringify(CFG) || DRAFT.name.trim() !== S.me.name);
 function openSettings(sec = 'profile') {
   closeMenu();
   if (!SECTIONS.some((x) => x[0] === sec)) sec = 'profile';
-  if (SET) { goSection(sec); return; }
+  if (SET) { noteSettingsHash(null); goSection(sec); return; }
   DRAFT = { cfg: cfgCopy(CFG), name: S.me.name };
   const wrap = document.createElement('div');
   wrap.innerHTML = `<div class="scrim"></div><div class="settings" role="dialog" aria-modal="true" aria-label="Settings"><nav class="settings-rail"></nav><div class="settings-pane"></div><button class="icon-btn settings-close" aria-label="Close settings">${ic('x')}</button></div>`;
@@ -3121,7 +3169,8 @@ function openSettings(sec = 'profile') {
   };
   layers.push({ close, el: wrap, settings: true });
   wrap.querySelector('.scrim').onclick = close; wrap.querySelector('.settings-close').onclick = close;
-  SET = { wrap, sec, close, pin: 0 };
+  SET = { wrap, sec, close, goal: null };
+  noteSettingsHash(null); // a ?settings= link opens the dialog, then the address goes back to the page under it
   wrap.querySelector('.settings-rail').onclick = (e) => { const b = e.target.closest('[data-sec]'); if (b) goSection(b.dataset.sec, true); };
   const pane = wrap.querySelector('.settings-pane');
   pane.addEventListener('click', settingsClick);
@@ -3129,25 +3178,51 @@ function openSettings(sec = 'profile') {
   pane.addEventListener('change', (e) => { if (e.target.hasAttribute('data-accent-custom')) drawSettings(); });
   let tick = 0;
   pane.addEventListener('scroll', () => { if (tick) return; tick = requestAnimationFrame(() => { tick = 0; spySection(); }); }, { passive: true });
+  // Scrolling by hand hands the rail back to the scroll position
+  ['wheel', 'touchmove', 'pointerdown', 'keydown'].forEach((ev) => pane.addEventListener(ev, () => { if (SET) SET.goal = null; }, { passive: true }));
+  const size = new ResizeObserver(() => { if (!SET) return size.disconnect(); sizePane(); if (SET.goal) landSection(false); }); size.observe(pane);
   drawSettings();
-  goSection(sec); setTitle();
+  goSection(sec);
 }
-// The rail follows the section at the top of the page; the last one wins once the page is scrolled to the end
+// Where a section starts in the scrolling page: its heading, SEC_GAP below the top edge
+const SEC_GAP = 28;
+const secOf = (pane, sec) => pane.querySelector(`.set-sec[data-sec="${sec}"]`);
+function offsetIn(pane, el) { let y = 0; while (el && el !== pane) { y += el.offsetTop; el = el.offsetParent; } return y; }
+const secTop = (pane, el) => Math.max(0, offsetIn(pane, el.querySelector('h2') || el) - SEC_GAP);
+// The last section is at least as tall as the window, so it can reach the top like every other one
+function sizePane() { const p = SET.wrap.querySelector('.settings-pane'); p.style.setProperty('--pane-h', p.clientHeight + 'px'); }
+// The rail follows the section being read. After a click it stays on the section that was asked for until you scroll.
 function spySection() {
-  if (!SET || Date.now() < SET.pin) return;
-  const pane = SET.wrap.querySelector('.settings-pane'), edge = pane.scrollTop + 40; let cur = SECTIONS[0][0];
-  $$('.set-sec', pane).forEach((el) => { if (el.offsetTop <= edge) cur = el.dataset.sec; });
-  if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 2) cur = SECTIONS[SECTIONS.length - 1][0];
+  if (!SET || SET.goal) return;
+  const pane = SET.wrap.querySelector('.settings-pane'); let cur = SECTIONS[0][0];
+  $$('.set-sec', pane).forEach((el) => { if (secTop(pane, el) <= pane.scrollTop + 72) cur = el.dataset.sec; });
   railSel(cur);
 }
 function railSel(sec) {
-  if (!SET) return; if (SET.sec !== sec || !hashSettings()) noteSettingsHash(sec); SET.sec = sec;
+  if (!SET) return; SET.sec = sec;
   $$('.settings-rail [data-sec]', SET.wrap).forEach((b) => { const on = b.dataset.sec === sec; b.classList.toggle('sel', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
 }
 function goSection(sec, smooth) {
-  if (!SET) return; const pane = SET.wrap.querySelector('.settings-pane'), el = pane.querySelector(`.set-sec[data-sec="${sec}"]`); if (!el) return;
-  railSel(sec); SET.pin = Date.now() + (smooth ? 700 : 120);
-  pane.scrollTo({ top: Math.max(0, el.offsetTop - 28), behavior: smooth && !calmMotion() ? 'smooth' : 'auto' });
+  if (!SET || !secOf(SET.wrap, sec)) return;
+  railSel(sec); SET.goal = sec; landSection(smooth);
+  clearTimeout(SET.land); SET.land = setTimeout(() => { if (SET && SET.goal) landSection(false); }, 1000);
+}
+function landSection(smooth) {
+  const pane = SET.wrap.querySelector('.settings-pane'), el = secOf(pane, SET.goal);
+  if (el) pane.scrollTo({ top: secTop(pane, el), behavior: smooth && !calmMotion() ? 'smooth' : 'auto' });
+}
+// Search settings, as in Letter: the rail narrows to the sections that mention the words, the page goes to the first
+// match, and the matching rows are marked.
+function findSettings(jump) {
+  if (!SET) return; const { wrap } = SET, pane = wrap.querySelector('.settings-pane'), v = wrap.querySelector('.sr-find').value.trim().toLowerCase();
+  const hits = SECTIONS.filter(([k, l]) => !v || l.toLowerCase().includes(v) || secOf(pane, k).textContent.toLowerCase().includes(v));
+  wrap.querySelector('.sr-list').innerHTML = hits.map(([k, l, i]) => `<button class="nav" data-sec="${k}" title="${l}">${ic(i)}<span class="lbl">${l}</span></button>`).join('') || '<p class="sr-none">Nothing matches.</p>';
+  $$('.set-row', pane).forEach((x) => x.classList.toggle('found', v.length > 1 && x.textContent.toLowerCase().includes(v)));
+  if (!jump || !v || !hits.length) return railSel(SET.sec);
+  // A section named like the search wins over one that only mentions it
+  goSection((hits.find(([, l]) => l.toLowerCase().includes(v)) || hits[0])[0]);
+  const row = secOf(pane, SET.goal).querySelector('.set-row.found');
+  if (row && offsetIn(pane, row) + row.offsetHeight > pane.scrollTop + pane.clientHeight - 24) { SET.goal = null; row.scrollIntoView({ block: 'center' }); }
 }
 const tog = (key, on, extra = '') => `<button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on}" data-tog="${key}" ${extra}></button>`;
 const seg = (key, val, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<button class="${val === v ? 'on' : ''}" data-seg="${key}" data-v="${v}" role="radio" aria-checked="${val === v}">${l}</button>`).join('')}</div>`;
@@ -3161,12 +3236,21 @@ function saveBar() {
 }
 function syncBar() { if (!SET) return; const b = SET.wrap.querySelector('.set-bar'); if (b) b.outerHTML = saveBar(); }
 function drawSettings() {
-  const { wrap, sec } = SET;
-  wrap.querySelector('.settings-rail').innerHTML = `<div class="sr-title">Settings</div>` + SECTIONS.map(([k, l, i]) => `<button class="nav ${k === sec ? 'sel' : ''}" data-sec="${k}" title="${l}"${k === sec ? ' aria-current="true"' : ''}>${ic(i)}<span class="lbl">${l}</span></button>`).join('');
-  const pane = wrap.querySelector('.settings-pane'), keep = pane.scrollTop, D = SEC_DRAW();
-  // Redraws keep the page where it is (only what changed looks different)
+  const { wrap } = SET, rail = wrap.querySelector('.settings-rail');
+  if (!rail.firstChild) {
+    rail.innerHTML = '<div class="sr-title">Settings</div><input class="sr-find" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"><div class="sr-list"></div>';
+    const f = rail.querySelector('.sr-find'); f.oninput = () => findSettings(true);
+    f.onkeydown = (e) => { if (e.key === 'Escape' && f.value) { e.stopPropagation(); f.value = ''; findSettings(); } };
+  }
+  const pane = wrap.querySelector('.settings-pane'), D = SEC_DRAW();
+  // Redraws keep the page where it is, measured from the section being read: rows that arrive above it (connections,
+  // links) don't push it away, and a jump that is still on its way lands.
+  const at = pane.scrollTop, was = secOf(pane, SET.sec), off = was ? at - was.offsetTop : 0;
   pane.innerHTML = `<div class="pane-inner">${SECTIONS.map(([k]) => `<section class="set-sec" data-sec="${k}" aria-label="${esc(SECTIONS.find((x) => x[0] === k)[1])}">${D[k]()}</section>`).join('')}</div>${saveBar()}`;
-  pane.scrollTop = keep;
+  sizePane();
+  pane.scrollTop = SET.goal || !was ? at : secOf(pane, SET.sec).offsetTop + off;
+  if (SET.goal) landSection(false); // a redraw stops a smooth jump part-way: finish it
+  findSettings();
   if (!CONN.loaded && !CONN.loading) loadConnections();
 }
 async function saveSettings() {
@@ -3342,7 +3426,7 @@ function setConnections() {
   const max = CONN.more ? 30 : 8;
   return `<h2>Connections (MCP)</h2><p class="lede">Let an AI assistant work with your Drive. You choose what it can do, and you can disconnect it any time.</p>
   <div class="set-group"><div class="set-group-title">Shelf server address</div>
-    <div class="set-row"><div class="k"><code class="mcp-url">${esc(MCP_URL)}</code></div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the Shelf address">${ic('copy')}Copy</button></div></div>
+    <div class="set-row"><div class="k">${urlLine(MCP_URL)}</div><button class="btn sm" data-s="copy" data-v="${MCP_URL}" data-what="the Shelf address">${ic('copy')}Copy</button></div></div>
   <div class="set-group"><div class="set-group-title">Assistants</div>
     ${CONN.loaded ? rows() : CONN.err ? `<div class="set-row"><div class="k"><span>Couldn’t load your AI connections: ${esc(CONN.err)}</span></div><button class="btn sm" data-s="conn-reload">Try again</button></div>`
       : AIS.map((ai) => `<div class="set-row ai-row">${aiTile(ai, false, ai.name)}<div class="k"><b class="ai-name">${esc(ai.name)}${ai.other ? '' : '<span class="sk sk-line sm" style="width:72px"></span>'}</b><span>${ai.other ? esc(ai.note) : SK('180px', 'sm')}</span></div><span class="sk sk-pill"></span></div>`).join('')}</div>
@@ -3350,7 +3434,7 @@ function setConnections() {
     ${CONN.log.length ? CONN.log.slice(0, max).map((l) => { const where = auditWhere(l); return `<div class="set-row ai-act">${aiTile(aiFor(l.client_name), true, l.client_name)}<div class="k"><b>${esc(toolText(l))}</b><span>${esc(l.client_name || 'An AI connection')}${where ? ` · ${esc(where)}` : ''} · ${fmtLong(ms(l.created_at))}</span></div></div>`; }).join('') + (CONN.log.length > max ? '<div class="set-row"><button class="btn sm ghost" data-s="ai-more">Show more activity</button></div>' : '') : (CONN.loaded ? '<div class="set-row"><div class="k"><span>No AI activity yet.</span></div></div>' : [0, 1].map(() => `<div class="set-row ai-act"><span class="ai-tile sm sk"></span><div class="k"><b>${SK('46%')}</b><span>${SK('30%', 'sm')}</span></div></div>`).join(''))}</div>`;
 }
 function openConnect(ai) {
-  openDialog({ title: ai.other ? 'Connect another app' : `Connect ${ai.name}`, cls: 'connect', body: `<label class="field-l">Shelf server address</label><div class="copy-line"><code class="wrap">${esc(MCP_URL)}</code><button class="btn" data-c>Copy</button></div>
+  openDialog({ title: ai.other ? 'Connect another app' : `Connect ${ai.name}`, cls: 'connect', body: `<label class="field-l">Shelf server address</label><div class="copy-line">${urlLine(MCP_URL)}<button class="btn" data-c>Copy</button></div>
     <ol class="ai-steps">${ai.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`,
     foot: '<button class="btn primary" data-cancel>Done</button>',
     onMount: (d) => { const c = d.querySelector('[data-c]'); c.onclick = () => copy(MCP_URL, 'Copied the Shelf address'); setTimeout(() => c.focus(), 30); } });
@@ -3802,7 +3886,7 @@ const ACT = {
   'new-folder': () => newFolder(),
   upload: (b) => uploadMenu(b),
   more: (b) => itemMenu(b.dataset.id, b),
-  toggle: (b) => { const id = b.dataset.id; if (UI.q || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
+  toggle: (b) => { const id = b.dataset.id; if (searching() || UI.route.view !== 'drive') { UI.expanded.add(id); return go(id === 'root' ? '#/drive' : '#/drive/' + id); } UI.expanded.has(id) ? UI.expanded.delete(id) : UI.expanded.add(id); renderSide(); },
   settings: (b) => openSettings(b.dataset.sec),
   apps: (b) => appsMenu(b),
   // Account menu, as in Daylight: above the profile row. Other apps live in the switcher at the top of the sidebar.
@@ -3817,11 +3901,11 @@ const ACT = {
   forever: (b) => forever(b.dataset.id),
   'empty-trash': () => emptyTrash(),
   'clear-search': () => endSearch(),
-  'sf-lib': (b) => openMenu(b, [['all', 'Drive and Photos'], ['drive', 'Drive'], ['photos', 'Photos']].map(([v, l]) => ({ label: l, check: SF.lib === v, run: () => { SF.lib = v; renderContent(); } }))),
-  'sf-type': (b) => openMenu(b, SF_TYPES.map(([v, l]) => ({ label: l, check: SF.type === v, run: () => { SF.type = v; renderContent(); } }))),
-  'sf-date': (b) => openMenu(b, SF_DATES.map(([v, l]) => ({ label: l, check: SF.date === v, run: () => { SF.date = v; renderContent(); } }))),
-  'sf-starred': () => { SF.starred = !SF.starred; renderContent(); },
-  'sf-reset': () => { SF = SF_DEF(); renderContent(); },
+  'sf-lib': (b) => openMenu(b, [['all', 'Drive and Photos'], ['drive', 'Drive'], ['photos', 'Photos']].map(([v, l]) => ({ label: l, check: SF.lib === v, run: () => { SF.lib = v; sfChanged(); } }))),
+  'sf-type': (b) => openMenu(b, SF_TYPES.map(([v, l]) => ({ label: l, check: SF.type === v, run: () => { SF.type = v; sfChanged(); } }))),
+  'sf-date': (b) => openMenu(b, SF_DATES.map(([v, l]) => ({ label: l, check: SF.date === v, run: () => { SF.date = v; sfChanged(); } }))),
+  'sf-starred': () => { SF.starred = !SF.starred; sfChanged(); },
+  'sf-reset': () => { SF = SF_DEF(); sfChanged(); },
   pick: (b) => { UI.selMode = true; toggleSel(b.dataset.id); },
   'sel-clear': () => { UI.sel.clear(); syncSel(); },
   'sel-mode': () => { if (selecting()) UI.sel.clear(); else UI.selMode = true; syncSel(); },
@@ -3867,7 +3951,7 @@ document.addEventListener('click', (e) => {
   if (a && a.matches('.star-btn') && !shownEnough(a)) a = null;
   if (a && ACT[a.dataset.act]) { e.preventDefault(); e.stopPropagation(); return ACT[a.dataset.act](a, e); }
   const g = e.target.closest('[data-go]');
-  if (g) { if (UI.q) { UI.q = ''; $('#q').value = ''; } return go(g.dataset.go); }
+  if (g) { if (searching()) { UI.q = ''; SF = SF_DEF(); $('#q').value = ''; } return go(g.dataset.go); }
   const ph = e.target.closest('[data-photo]');
   if (ph) {
     const id = ph.dataset.photo;
@@ -4066,6 +4150,7 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { fail(e, 'Couldn’t sign out'); }
 }
 function clearData() {
+  try { localStorage.removeItem(RECENT_KEY); } catch (e) {} closeSearchPop();
   stopLive(); unwatchAccountProfile(); profKnown = false;
   BLOBS.forEach((u) => URL.revokeObjectURL(u)); BLOBS.clear(); BSIZE.clear(); THUMBS.forEach((u) => URL.revokeObjectURL(u)); THUMBS.clear(); TH.clear(); thumbsOn = true; thumbsReady = false; resetThumbsKnown(); BF.first = []; BF.tried.clear(); clearTimeout(BF.t); TQ.length = 0; tPending.clear(); FIT.clear(); RATIO.clear(); try { localStorage.removeItem(FIT_KEY); } catch (e) {} if (S.me.avatarUrl && S.me.avatarUrl.startsWith('blob:')) URL.revokeObjectURL(S.me.avatarUrl); avatarKey = null; pending.clear(); PUB.list = null;
   S = { items: {}, albums: [], people: {}, me: { id: null, email: '', name: '' }, usage: { bytes: 0, quota: QUOTA } }; UI.loaded = false; UI.sel.clear(); closeViewer();
