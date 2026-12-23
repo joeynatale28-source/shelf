@@ -1287,16 +1287,16 @@ function PAGE_TITLE(r) {
 }
 function setTitle() {
   const x = V && it(V.ids[V.index]); const r = UI.route;
-  if (x) { document.title = `${x.name} · Shelf`; return; }
+  if (x) { document.title = `${x.name} - Shelf`; return; }
   if (!UI.loaded || !S.me.id) {
     // Signed out, or still loading: the sign-in page's name, or the page being opened (names of folders and albums follow)
-    if (AUTH) { document.title = 'Sign in · Shelf'; return; }
-    const p = rawRoute(), t = storedUid() && !(p.view === 'drive' && p.id !== 'root') ? PAGE_TITLE(p) : ''; document.title = t ? `${t} · Shelf` : 'Shelf'; return;
+    if (AUTH) { document.title = 'Sign in - Shelf'; return; }
+    const p = rawRoute(), t = storedUid() && !(p.view === 'drive' && p.id !== 'root') ? PAGE_TITLE(p) : ''; document.title = t ? `${t} - Shelf` : 'Shelf'; return;
   }
-  if (consentFor) { document.title = `Connect ${consentFor} · Shelf`; return; }
-  if (SET) { document.title = 'Settings · Shelf'; return; }
-  if (UI.q) { document.title = `“${UI.q}” · Search · Shelf`; return; }
-  document.title = `${PAGE_TITLE(r) || 'Shelf'} · Shelf`;
+  if (consentFor) { document.title = `Connect ${consentFor} - Shelf`; return; }
+  if (SET) { document.title = 'Settings - Shelf'; return; }
+  if (UI.q) { document.title = `“${UI.q}” - Search - Shelf`; return; }
+  document.title = `${PAGE_TITLE(r) || 'Shelf'} - Shelf`;
 }
 function uploadTarget() {
   const r = UI.route;
@@ -1449,7 +1449,7 @@ function renderContent() {
   PMEMO.key = ''; PROG.q = []; clearTimeout(PROG.t); PROG.on = vk !== lastView || (!!UI.q && UI.q !== lastQ); lastQ = UI.q; PROG.budget = UI.q ? 60 : PROG_FIRST; // the same search redrawn (content results arriving) keeps its scroll
   lastView = vk;
   c.dataset.view = UI.q ? 'search' : r.view;
-  if (!UI.loaded) return c.innerHTML = skeletonView();
+  if (!UI.loaded) { setTitle(); return c.innerHTML = skeletonView(); }
   if (UI.q) { c.innerHTML = searchView(); syncSearchHash(); setTitle(); return pumpRest(); }
   if (r.view === 'drive') c.innerHTML = driveView(r.id);
   else if (r.view === 'photos') c.innerHTML = photosView(r);

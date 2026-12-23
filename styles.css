@@ -1527,7 +1527,7 @@ body:has(.tip:hover) .tip:focus-visible:not(:hover)::after { opacity: 0; }
 #side .brand-row { display: flex; align-items: center; gap: 12px; padding: 2px 4px 12px; box-sizing: content-box; height: 38px; }
 #side .brand-home { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; text-align: left; border-radius: 12px; }
 #side .logo-tile { width: 38px; height: 38px; display: grid; place-items: center; flex: none; margin-left: 6px; }
-#side .logo-tile .shelf-mark { width: 46px; height: 46px; margin: -4px; } /* the logo file has an empty margin: this fills the 38px slot, as Daylight's mark does */
+#side .logo-tile .shelf-mark { width: 38px; height: 38px; } /* as Letter draws its mark */
 #side .brand-text { display: flex; flex-direction: column; min-width: 0; }
 #side .brand-name { font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
 #side .brand-sub { font-size: 12px; color: var(--ink2); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1822,7 +1822,7 @@ body.calm .sk { animation: none; }
 .bsk-side { display: flex; flex-direction: column; padding: 14px 24px 12px; background: var(--side); border-right: 1px solid var(--side-line); min-height: 0; overflow: hidden; }
 .bsk-brand { display: flex; align-items: center; gap: 12px; box-sizing: content-box; flex: none; height: 38px; padding: 2px 4px 12px 10px; }
 .bsk-brand .brand-tile { margin: 0; width: 38px; height: 38px; flex: none; }
-.bsk-brand .brand-tile .shelf-mark { width: 46px; height: 46px; margin: -4px; }
+.bsk-brand .brand-tile .shelf-mark { width: 38px; height: 38px; }
 .bsk-brand b { display: block; font-size: 16px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
 .bsk-brand em { display: block; font-style: normal; font-size: 12px; line-height: 1.2; color: var(--ink2); }
 .bsk-row { display: flex; align-items: center; gap: 14px; height: 46px; padding: 0 10px; }
@@ -1839,7 +1839,7 @@ body.calm .sk { animation: none; }
 .bsk-grid.photos i.sk { aspect-ratio: 1; border-radius: 4px; }
 :root.side-rail .bsk-side { padding: 14px 8px 10px; align-items: center; }
 :root.side-rail .bsk-side .bsk-lbl, :root.side-rail .bsk-side > i.sk { display: none; }
-:root.side-rail .bsk-brand { padding: 2px 0 40px; } /* leaves room for the app switcher under the logo */
+:root.side-rail .bsk-brand { padding: 2px 0 32px; } /* leaves room for the app switcher under the logo */
 @media (min-width: 861px) and (max-height: 859px) { .bsk-row { height: 38px; } }
 @media (max-width: 860px) { .bsk { grid-template-columns: minmax(0, 1fr); } .bsk-side { display: none; } .bsk-bar, .bsk-title, .bsk-grid { padding-left: 16px; padding-right: 16px; } .bsk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 860px) { .bsk-grid.photos { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding-top: 100px; } }
@@ -1998,21 +1998,20 @@ body.calm .sk { animation: none; }
 .oc-perms .grant { padding: 12px 0; }
 .oc-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 
-/* ---------- App switcher: Letter's, value for value (letter-app css/sidebar.css and css/app.css) ---------- */
-#side .app-switch { padding-right: 2px; }
+/* ---------- App switcher: the same as in Letter (css/sidebar.css) and Daylight (.dl-appmenu in dashboard/app.css) ---------- */
 #side .app-switch[aria-expanded="true"] { background: var(--side-hover); }
-#side .app-chev { flex: none; display: grid; place-items: center; width: 28px; height: 32px; color: var(--ink2); transition: color 160ms; }
+#side .app-chev { flex: none; display: grid; place-items: center; width: 16px; margin-left: -4px; color: var(--ink2); transition: color 160ms; }
 #side .app-switch:is(:hover, [aria-expanded="true"]) .app-chev { color: var(--ink); }
 #side .app-chev .svg { width: 16px; height: 16px; }
 .menu.app-menu { width: 232px; max-width: calc(100vw - 16px) !important; border: 1px solid var(--menu-line); box-shadow: 0 12px 40px rgba(0, 0, 0, .28), 0 2px 8px rgba(0, 0, 0, .12); }
 :root[data-theme="light"] .menu.app-menu { box-shadow: 0 12px 40px rgba(42, 38, 29, .14), 0 2px 8px rgba(42, 38, 29, .08); }
-.menu.app-menu .mi { min-height: 44px; gap: 10px; }
-.menu.app-menu .mic { width: 18px; }
+.menu.app-menu .mi { min-height: 44px; gap: 12px; padding: 0 12px; font-size: 15px; font-weight: 500; } /* rows as in Daylight's switcher */
+.menu.app-menu .mic { width: 20px; }
 .app-logo { width: 20px; height: 20px; display: block; color: #fff; }
 :root[data-theme="light"] .app-logo { color: #111; }
 @media (min-width: 861px) {
   :root.side-rail #side { padding-top: 14px; }
   :root.side-rail #side .brand-row { height: auto; padding: 0 0 10px; }
-  :root.side-rail #side .app-switch { flex-direction: column; gap: 6px; height: auto; padding: 2px 2px 0; margin: 0; }
-  :root.side-rail #side .app-chev { height: 24px; width: 38px; }
+  :root.side-rail #side .app-switch { flex-direction: column; gap: 4px; height: auto; padding: 2px; margin: 0; }
+  :root.side-rail #side .app-chev { margin: 0; }
 }

@@ -138,7 +138,7 @@ function broken() { card(`<h1>Couldn’t open this link</h1><p>Something went wr
 function draw() {
   const d = S.data; if (!d) return; killPdf();
   const { item } = d, dl = S.lim.downloads;
-  document.title = `${item.name} · Shelf`;
+  document.title = `${item.name} - Shelf`;
   const exp = d.link.expires_at ? ` · Link expires ${fmtDate(d.link.expires_at)}` : '';
   const lims = [!dl && 'View only', !S.lim.copy && 'Copying off', !S.lim.print && 'Printing off'].filter(Boolean).join(' · ');
   const meta = (lims ? ' · ' + lims : '') + exp;
