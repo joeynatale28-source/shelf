@@ -2756,6 +2756,8 @@ async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); toast(msg); }
   catch (e) { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (er) {} t.remove(); toast(ok ? msg : 'Couldn’t copy. Select the text and copy it.'); }
 }
+// Accounts that sign in with a short name instead of an email (the sample-data test account)
+const LOGIN_NAMES = { testshelf: 'testshelf@example.com' };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 // Sharing is links only: one public view link per file, folder or album. The dialog is the same for all three.
 function shareDialog(id) {
@@ -4051,7 +4053,7 @@ function authPill(id, label, input, eye) {
 function authInner(mode, note) {
   const flash = (txt, kind = 'error') => txt ? `<div class="auth-msg is-${kind}" role="${kind === 'error' ? 'alert' : 'status'}"><span class="m-ic">${ic(kind === 'error' ? 'info' : 'check')}</span><span>${esc(txt)}</span></div>` : '';
   const head = (h, sub) => `<div class="auth-mark">${AUTH_MARK}</div><h1 class="auth-headline">${h}</h1>${sub ? `<p class="auth-subline">${esc(sub)}</p>` : ''}`;
-  const email = authPill('au-email', 'Email', '<input class="auth-pill-input" id="au-email" type="email" autocomplete="email" inputmode="email" placeholder="Email address" required>');
+  const email = authPill('au-email', 'Email', `<input class="auth-pill-input" id="au-email" type="${mode === 'in' ? 'text' : 'email'}" autocomplete="${mode === 'in' ? 'username' : 'email'}" autocapitalize="none" spellcheck="false" inputmode="email" placeholder="Email address" required>`);
   if (mode === 'sent') return head('Check your email') + `<div class="auth-sent"><span class="auth-sent-ic">${ic('check')}</span><p>${esc(note)}</p></div><button type="button" class="auth-primary" data-mode="in">Back to sign in</button>`;
   if (mode === 'nomember') return head('No Shelf here yet', '') + `<div class="auth-sent"><p>You’re signed in as <b>${esc(note)}</b>, but this account doesn’t have a Shelf. Ask the Shelf owner, or sign in with a different account.</p></div><button type="button" class="auth-primary" data-signout>Sign out</button>`;
   if (mode === 'reset') return head('Forgot password?', 'Enter the email for your account and we’ll send you a link to reset it.') + `<div class="auth-fields">${email}</div><div class="auth-err" id="au-err" role="alert"></div><button type="submit" class="auth-primary">Send reset link</button><div class="auth-back-row"><button type="button" class="auth-back" data-mode="in">Back to sign in</button></div>`;
@@ -4116,7 +4118,7 @@ function showAuth(mode = 'in', note = '') {
   f.onsubmit = async (e) => {
     e.preventDefault(); err.textContent = '';
     if (mode === 'sent' || mode === 'nomember') return;
-    const email = (AUTH.querySelector('#au-email') || {}).value?.trim().toLowerCase(), pw = (AUTH.querySelector('#au-pw') || {}).value || '';
+    const typed = (AUTH.querySelector('#au-email') || {}).value?.trim().toLowerCase(), email = (mode === 'in' && Object.hasOwn(LOGIN_NAMES, typed || '') && LOGIN_NAMES[typed]) || typed, pw = (AUTH.querySelector('#au-pw') || {}).value || '';
     if (mode !== 'newpw' && !EMAIL_RE.test(email || '')) { err.textContent = 'Enter a valid email address'; return; }
     if (mode === 'newpw' && pw.length < 8) { err.textContent = 'Use at least 8 characters'; return; }
     if (mode === 'in' && !pw) { err.textContent = 'Enter your password'; return; }
